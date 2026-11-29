@@ -30,6 +30,6 @@ describe("matchOwners (made-up users)", () => {
     ])
     expect(out.find((o) => o.en === "Kung")).toMatchObject({ name: "Aaa Bbb", email: "aaa.b@example.com" })
     expect(out.find((o) => o.en === "Ben")).toMatchObject({ name: null, email: null })
-    expect(out.find((o) => o.en === "Cake")).toMatchObject({ name: null, email: null })
+    expect(out.find((o) => o.en === "Khanomcake")).toMatchObject({ name: null, email: null })
   })
 })

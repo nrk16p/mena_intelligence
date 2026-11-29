@@ -1,11 +1,12 @@
 /** Who looks after each fleet (user list 29/11/2569). Fleet keys are ATMS ฟลีท names as in fleet-budget-2569.json.
  *  `en` is the nickname as people write it in their Google name, e.g. "Firstname Lastname (Kung)": the real name and
- *  email are looked up from atms.app_users at request time, so no address lives in this (public) repository. */
+ *  email are looked up from atms.app_users at request time, so no address lives in this (public) repository.
+ *  Owners are Vehicle Services (VS) staff only: เค้ก is "Khanomcake" in VS, not the "Cake" in HR. */
 export const OWNERS = [
   { nick: "กุ้ง", en: "Kung", fleets: ["Asia", "Asia MS", "Acon"] },
   { nick: "เบญ", en: "Ben", fleets: ["Scco ML", "Scco MS", "Fast", "UMO"] },
   { nick: "บัส", en: "Bas", fleets: ["Cpac ML", "Cpac MS"] },
-  { nick: "เค้ก", en: "Cake", fleets: ["ที.เอ็น.ซีเมนต์บล็อค", "Kpac ML"] },
+  { nick: "เค้ก", en: "Khanomcake", fleets: ["ที.เอ็น.ซีเมนต์บล็อค", "Kpac ML"] },
 ] as const
 
 export type Owner = { nick: string; en: string; fleets: readonly string[] }
