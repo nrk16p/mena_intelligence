@@ -6,6 +6,7 @@ import { isBiUser } from "@/lib/bi"
 import { useEffect, useMemo, useState } from "react"
 import { ChevronLeft, ChevronRight, Info, RefreshCw } from "lucide-react"
 import AgeSplitTab from "./AgeSplitTab"
+import CheckTab from "./CheckTab"
 import FleetBudgetTab from "./FleetBudgetTab"
 import fleetBudget from "./fleet-budget-2569.json"
 import { CATEGORIES, fleetPivot, type FleetBudgetFile, type FleetCellIn } from "@/lib/budget-check"
@@ -73,7 +74,7 @@ export default function BudgetControlPage() {
   const [data, setData] = useState<Snapshot | null>(null)
   const [state, setState] = useState<"loading" | "ok" | "error">("loading")
   const [error, setError] = useState("")
-  const [tab, setTab] = useState<"overview" | "age" | "fleet">("overview")
+  const [tab, setTab] = useState<"overview" | "check" | "age" | "fleet">("overview")
   const [view, setView] = useState<"group" | "fleet">("group")
   const { data: session } = useSession()
   const bi = isBiUser(session?.user?.email) // BI preview: new views only for the BI team until opened to everyone
@@ -166,6 +167,7 @@ export default function BudgetControlPage() {
             <div role="tablist" className="flex min-w-max items-end gap-6 px-1">
               {([
                 ["ภาพรวม", [["overview", "งบคงเหลือ", null]]],
+                ["ขาซื้อ · PR", [["check", "เช็กงบจากเลข PR", "bi"]]],
                 ["ตั้งงบ", [["age", "ปันตามอายุรถ", null], ["fleet", "งบรายฟลีท", "bi"]]],
               ] as const).map(([cap, all], gi) => [cap, all.filter((it) => bi || it[2] !== "bi"), gi] as const).filter(([, items]) => items.length).map(([cap, items, gi]) => (
                 <div key={cap} className={`flex flex-col ${gi ? "border-l border-gray-200 pl-6 dark:border-white/10" : ""}`}>
@@ -196,6 +198,7 @@ export default function BudgetControlPage() {
           )}
           {tab === "overview" && (view === "group" || !bi) && <Pivot rows={data.rows} />}
           {tab === "overview" && bi && view === "fleet" && <FleetPivot cells={data.by_fleet} month={data.month} groupIds={BRANCH_GROUPS[data.branch] ?? ["ML", "MS"]} />}
+          {tab === "check" && <CheckTab />}
           {tab === "age" && <AgeSplitTab />}
           {tab === "fleet" && <FleetBudgetTab />}
         </>
