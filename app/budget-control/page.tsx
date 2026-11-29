@@ -13,7 +13,7 @@ import { CATEGORIES, fleetPivot, type FleetBudgetFile, type FleetCellIn } from "
 
 // ── Snapshot shape (written by mena-backend-services job `budget-control`) ──
 type Category = "ซ่อม" | "PM" | "ยาง"
-type Row = { group: string; category: Category; budget: number; wd: number; wd_yesterday: number; dd_open: number; pr_open: number; pr_approved: number; pr_pending: number }
+type Row = { group: string; category: Category; budget: number; wd: number; wd_yesterday: number; dd_open: number; pr_open: number; pr_approved: number; pr_pending: number; pr_carry?: number }
 type Pending = { code: string; date: string; plate: string; group: string; category: Category; total: number; levels_done: number; requester: string; note: string }
 type OpenLine = { group: string; category: Category; plate: string; dd: string; pr: string; received: string; item: string; qty: number; open_qty: number; open_amount: number }
 type PlateRow = { plate: string; group: string; wd: number; dd_open: number; pr_open: number; pr_pending: number; fleet?: string | null }
@@ -62,8 +62,8 @@ const hhmm = (d: Date | null) => (d ? d.toLocaleString("th-TH", { timeZone: "Asi
 const dayTime = (d: Date | null) => (d ? d.toLocaleString("th-TH", { timeZone: "Asia/Bangkok", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—")
 const ageH = (d: Date | null) => (d ? (Date.now() - d.getTime()) / 3600_000 : Infinity)
 
-type Cell = { budget: number; wd: number; dd: number; pr: number; pend: number }
-const sumCells = (rows: Row[]): Cell => rows.reduce((a, r) => ({ budget: a.budget + r.budget, wd: a.wd + r.wd, dd: a.dd + r.dd_open, pr: a.pr + r.pr_open, pend: a.pend + r.pr_pending }), { budget: 0, wd: 0, dd: 0, pr: 0, pend: 0 })
+type Cell = { budget: number; wd: number; dd: number; pr: number; pend: number; carry?: number }
+const sumCells = (rows: Row[]): Cell => rows.reduce((a, r) => ({ budget: a.budget + r.budget, wd: a.wd + r.wd, dd: a.dd + r.dd_open, pr: a.pr + r.pr_open, pend: a.pend + r.pr_pending, carry: (a.carry ?? 0) + (r.pr_carry ?? 0) }), { budget: 0, wd: 0, dd: 0, pr: 0, pend: 0, carry: 0 })
 
 // ── Page ───────────────────────────────────────────────────────
 export default function BudgetControlPage() {
@@ -336,6 +336,7 @@ function PivotLine({ label, c, kind, open, onToggle }: { label: string; c: Cell;
       <td className={`${TD} bg-emerald-50/50 font-semibold dark:bg-emerald-950/20 ${hasB ? neg(rem) : ""}`}>{hasB ? fmt(rem) : "—"}</td>
       <td className={`${TD} text-amber-700 dark:text-amber-400`}>{c.pend ? fmt(c.pend) : "—"}</td>
       <td className={`${TD} ${hasB ? neg(rem - c.pend) : ""}`}>{hasB ? fmt(rem - c.pend) : "—"}</td>
+      <td className={`${TD} text-gray-600 dark:text-gray-400`}>{Math.round(c.carry ?? 0) ? fmt(c.carry ?? 0) : "—"}</td>
       <td className={TD}>
         <span className="inline-flex items-center gap-2">
           <span className="relative inline-block h-1.5 w-[72px] overflow-hidden rounded bg-gray-200 dark:bg-white/10">
@@ -354,7 +355,7 @@ function Pivot({ rows }: { rows: Row[] }) {
   const company = groups.filter((g) => g.endsWith("บริษัท"))
   return (
     <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white dark:border-white/8 dark:bg-[#0d0f18]">
-      <table className="w-full min-w-[1080px] border-collapse text-[14px]">
+      <table className="w-full min-w-[1200px] border-collapse text-[14px]">
         <thead>
           <tr className="bg-gray-50 text-[12px] text-gray-600 dark:bg-white/3 dark:text-gray-400">
             <th scope="col" className="px-3.5 py-2.5 text-left font-semibold">กลุ่ม / ประเภท</th>
@@ -369,6 +370,11 @@ function Pivot({ rows }: { rows: Row[] }) {
             </th>
             <th scope="col" className={TH}>PR รออนุมัติ</th>
             <th scope="col" className={TH}>ถ้า PR รอผ่าน</th>
+            <th scope="col" className={TH}>
+              <span title="PR ที่อนุมัติใน 3 เดือนก่อน ของยังมาไม่ครบ · ดูประกอบ ไม่หักจากคงเหลือ เพราะนับในงบเดือนที่อนุมัติไปแล้ว" className="inline-flex items-center gap-1">
+                PR เดือนก่อน ยังไม่รับของ <Info size={12} aria-hidden="true" />
+              </span>
+            </th>
             <th scope="col" className={TH}>ใช้ไป</th>
           </tr>
         </thead>
