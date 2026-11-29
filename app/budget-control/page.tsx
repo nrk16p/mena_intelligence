@@ -4,11 +4,9 @@ import Link from "next/link"
 import { useSession } from "next-auth/react"
 import { isBiUser } from "@/lib/bi"
 import { useEffect, useMemo, useState } from "react"
-import { ChevronLeft, ChevronRight, Info, RefreshCw, Search } from "lucide-react"
+import { ChevronLeft, ChevronRight, Info, RefreshCw } from "lucide-react"
 import AgeSplitTab from "./AgeSplitTab"
-import CheckTab from "./CheckTab"
 import FleetBudgetTab from "./FleetBudgetTab"
-import PrBudgetTab from "./PrBudgetTab"
 import fleetBudget from "./fleet-budget-2569.json"
 import { CATEGORIES, fleetPivot, type FleetBudgetFile, type FleetCellIn } from "@/lib/budget-check"
 
@@ -51,47 +49,9 @@ const dropOutside = (s: Snapshot | null): Snapshot | null => {
   return { ...s, rows: keep(s.rows), pending_prs: keep(s.pending_prs), dd_open_lines: keep(s.dd_open_lines), by_plate: keep(s.by_plate),
     owner_switched: s.owner_switched?.map((w) => ({ ...w, changes: w.changes.filter((c) => c.group !== "อื่น") })).filter((w) => w.changes.length > 1) }
 }
-const PAGE = 50
-const glabel = (g: string) => GROUP_LABEL[g] ?? g
-const PR_TEXT = (p: Pending) => `${p.code} ${p.plate} ${glabel(p.group)} ${p.requester} ${p.note}`
-const DD_TEXT = (l: OpenLine) => `${l.plate} ${glabel(l.group)} ${l.item} ${l.dd} ${l.pr}`
-const PLATE_TEXT = (r: PlateRow) => `${r.plate} ${glabel(r.group)}`
-const squash = (v: string) => v.replace(/\s/g, "").toLowerCase()
-/** Search + paging shared by the list tabs. */
-function usePaged<T>(items: T[], text: (x: T) => string) {
-  const [q, setQ] = useState("")
-  const [page, setPage] = useState(0)
-  const hit = useMemo(() => { const k = squash(q); return k ? items.filter((x) => squash(text(x)).includes(k)) : items }, [items, q, text])
-  const pages = Math.max(1, Math.ceil(hit.length / PAGE))
-  const p = Math.min(page, pages - 1)
-  return { q, setQ: (v: string) => { setQ(v); setPage(0) }, hit, rows: hit.slice(p * PAGE, p * PAGE + PAGE), page: p, pages, setPage }
-}
-function SearchBox({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder: string }) {
-  return (
-    <label className="flex w-full max-w-sm items-center gap-2 rounded-lg border border-gray-200 bg-white px-3 dark:border-white/10 dark:bg-[#0d0f18]">
-      <Search size={16} aria-hidden="true" className="text-gray-400" />
-      <span className="sr-only">ค้นหา</span>
-      <input type="search" value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder} className="h-10 flex-1 bg-transparent text-[14px] outline-none dark:text-white" />
-    </label>
-  )
-}
-function Pager({ page, pages, total, setPage }: { page: number; pages: number; total: number; setPage: (n: number) => void }) {
-  if (total <= PAGE) return <p className="text-[13px] text-gray-500 dark:text-gray-400">{total} รายการ</p>
-  const btn = "inline-flex h-9 min-w-9 items-center justify-center rounded-lg border border-gray-200 px-2 text-[13px] disabled:opacity-40 dark:border-white/10"
-  return (
-    <nav aria-label="หน้า" className="flex flex-wrap items-center justify-between gap-2 text-[13px] text-gray-600 dark:text-gray-400">
-      <span>{page * PAGE + 1}–{Math.min(total, (page + 1) * PAGE)} จาก {total}</span>
-      <span className="flex items-center gap-1">
-        <button type="button" className={btn} disabled={page === 0} onClick={() => setPage(page - 1)} aria-label="ก่อนหน้า"><ChevronLeft size={16} /></button>
-        <span className="px-2">หน้า {page + 1} / {pages}</span>
-        <button type="button" className={btn} disabled={page >= pages - 1} onClick={() => setPage(page + 1)} aria-label="ถัดไป"><ChevronRight size={16} /></button>
-      </span>
-    </nav>
-  )
-}
 const ddmm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`
 const monthLabel = (m: string) => `${TH_MONTH[Number(m.slice(5, 7)) - 1]} ${String(Number(m.slice(0, 4)) + 543).slice(2)}`
-/** Source stamps are naive UTC strings ('YYYY-MM-DD HH:MM:SS'); show Bangkok time. */
+
 function bkk(v: string | null | undefined): Date | null {
   if (!v) return null
   const d = new Date(/[zZ+]/.test(v.slice(10)) ? v : v.replace(" ", "T") + "Z")
@@ -113,7 +73,7 @@ export default function BudgetControlPage() {
   const [data, setData] = useState<Snapshot | null>(null)
   const [state, setState] = useState<"loading" | "ok" | "error">("loading")
   const [error, setError] = useState("")
-  const [tab, setTab] = useState<"overview" | "legs" | "pending" | "dd" | "plate" | "age" | "fleet" | "prsum" | "check">("overview")
+  const [tab, setTab] = useState<"overview" | "age" | "fleet">("overview")
   const [view, setView] = useState<"group" | "fleet">("group")
   const { data: session } = useSession()
   const bi = isBiUser(session?.user?.email) // BI preview: new views only for the BI team until opened to everyone
@@ -205,9 +165,7 @@ export default function BudgetControlPage() {
           <nav aria-label="มุมมอง" className="overflow-x-auto border-b border-gray-200 dark:border-white/10">
             <div role="tablist" className="flex min-w-max items-end gap-6 px-1">
               {([
-                ["ภาพรวม", [["overview", "งบคงเหลือ", null], ["legs", "ซื้อ · ใช้ · สต๊อก", "bi"]]],
-                ["ขาซื้อ · PR", [["pending", "รออนุมัติ", { n: data.pending_prs.length, tone: "amber" }], ["prsum", "สรุปงบจาก PR", null], ["check", "เช็กงบจากเลข PR", "bi"]]],
-                ["ขาใช้ · ของ / รถ", [["dd", "รับของแล้วรอเบิก", { n: data.dd_open_lines.length, tone: "gray" }], ["plate", "รายคัน", null]]],
+                ["ภาพรวม", [["overview", "งบคงเหลือ", null]]],
                 ["ตั้งงบ", [["age", "ปันตามอายุรถ", null], ["fleet", "งบรายฟลีท", "bi"]]],
               ] as const).map(([cap, all], gi) => [cap, all.filter((it) => bi || it[2] !== "bi"), gi] as const).filter(([, items]) => items.length).map(([cap, items, gi]) => (
                 <div key={cap} className={`flex flex-col ${gi ? "border-l border-gray-200 pl-6 dark:border-white/10" : ""}`}>
@@ -218,9 +176,6 @@ export default function BudgetControlPage() {
                         className={`-mb-px inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap border-b-2 px-2.5 text-[14px] ${tab === k ? "border-emerald-700 font-semibold text-emerald-800 dark:border-emerald-400 dark:text-emerald-300" : "border-transparent text-gray-600 hover:text-gray-900 dark:text-gray-400 dark:hover:text-white"}`}>
                         {label}
                         {badge === "bi" && <span className="rounded bg-violet-100 px-1 text-[10px] font-bold text-violet-800 dark:bg-violet-900/40 dark:text-violet-300">BI</span>}
-                        {badge && badge !== "bi" && badge.n > 0 && (
-                          <span className={`rounded-full px-1.5 text-[11px] font-semibold ${badge.tone === "amber" ? "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300" : "bg-gray-200 text-gray-700 dark:bg-white/10 dark:text-gray-300"}`}>{badge.n}</span>
-                        )}
                       </button>
                     ))}
                   </div>
@@ -241,12 +196,6 @@ export default function BudgetControlPage() {
           )}
           {tab === "overview" && (view === "group" || !bi) && <Pivot rows={data.rows} />}
           {tab === "overview" && bi && view === "fleet" && <FleetPivot cells={data.by_fleet} month={data.month} groupIds={BRANCH_GROUPS[data.branch] ?? ["ML", "MS"]} />}
-          {tab === "legs" && <TwoLegs cells={data.by_fleet} month={data.month} groupIds={BRANCH_GROUPS[data.branch] ?? ["ML", "MS"]} />}
-          {tab === "pending" && <PendingTable data={data} />}
-          {tab === "prsum" && <PrBudgetTab month={data.month} cut={data.cut} rows={data.rows} pending={data.pending_prs} />}
-          {tab === "check" && <CheckTab />}
-          {tab === "dd" && <DdTable lines={data.dd_open_lines} />}
-          {tab === "plate" && <PlateTable rows={data.by_plate} switched={data.owner_switched ?? []} />}
           {tab === "age" && <AgeSplitTab />}
           {tab === "fleet" && <FleetBudgetTab />}
         </>
@@ -492,98 +441,6 @@ function FleetPivot({ cells, month, groupIds }: { cells: FleetCellIn[] | undefin
 }
 /** สองขา: buy (PR approved this month) and use (WD) each against the same monthly budget, never added together;
  *  stock = received (DD) but not yet issued to a truck. Per fleet, totals per group. */
-function TwoLegs({ cells, month, groupIds }: { cells: FleetCellIn[] | undefined; month: string; groupIds: string[] }) {
-  const rows = useMemo(() => fleetPivot(cells ?? [], fleetBudget as FleetBudgetFile, month, true, groupIds), [cells, month, groupIds])
-  const [open, setOpen] = useState<Record<string, boolean>>({})
-  const [cat, setCat] = useState<"all" | Category>("all")
-  // a month with no transactions yet has no cells at all: that is ready (budget only), not "missing"
-  if (!cells || (cells.length > 0 && !cells.some((c) => c.pr_approved !== undefined))) {
-    return <p className="rounded-xl border border-gray-200 bg-white p-4 text-[14px] text-gray-700 dark:border-white/8 dark:bg-[#0d0f18] dark:text-gray-300">ยอดซื้อรายฟลีทยังไม่พร้อม รอรอบคำนวณถัดไป (ทุกชั่วโมง 07:25–20:25)</p>
-  }
-  type C = { budget: number; buy: number; pend: number; wd: number; dd: number }
-  const add = (a: C, b: C): C => ({ budget: a.budget + b.budget, buy: a.buy + b.buy, pend: a.pend + b.pend, wd: a.wd + b.wd, dd: a.dd + b.dd })
-  const zero: C = { budget: 0, buy: 0, pend: 0, wd: 0, dd: 0 }
-  const cats = cat === "all" ? CATEGORIES : [cat]
-  const ofRow = (r: (typeof rows)[number]) => cats.reduce((a, c) => add(a, r.cats[c]), zero)
-  const groups = [...new Set(rows.map((r) => r.groupId))]
-  const left = (b: number, v: number) => (
-    <td className={`${TD} font-semibold ${b ? (b - v < 0 ? "text-red-700 dark:text-red-400" : "text-emerald-800 dark:text-emerald-300") : ""}`}>{b ? `${b - v < 0 ? "เกิน " : "เหลือ "}${fmt(Math.abs(b - v))}` : "—"}</td>
-  )
-  const pct = (b: number, v: number) => (b ? `${Math.round((v / b) * 100)}%` : "—")
-  const Line = ({ label, c, kind, k }: { label: string; c: C; kind: "group" | "child" | "total"; k?: string }) => (
-    <tr className={`${kind === "child" ? "border-t border-gray-100 dark:border-white/5" : "border-t-2 border-gray-200 dark:border-white/10"} ${kind === "group" ? "bg-gray-50 font-semibold dark:bg-white/3" : kind === "total" ? "bg-emerald-50/60 font-bold dark:bg-emerald-950/20" : ""}`}>
-      <th scope="row" className={`px-3.5 py-1.5 text-left ${kind === "child" ? "pl-11 font-normal text-gray-600 dark:text-gray-300" : ""}`}>
-        {kind === "group" && k && cat === "all" ? (
-          <button type="button" onClick={() => setOpen({ ...open, [k]: !open[k] })} aria-expanded={!!open[k]} className="inline-flex min-h-[32px] items-center gap-1.5">
-            <ChevronRight size={14} aria-hidden="true" className={`text-gray-400 transition-transform motion-reduce:transition-none ${open[k] ? "rotate-90" : ""}`} />{label}
-          </button>
-        ) : label}
-      </th>
-      <td className={TD}>{c.budget ? fmt(c.budget) : "—"}</td>
-      <td className={`${TD} border-l border-gray-100 dark:border-white/5`}>{fmt(c.buy)} <span className="text-[12px] text-gray-500">{pct(c.budget, c.buy)}</span></td>
-      {left(c.budget, c.buy)}
-      <td className={`${TD} text-amber-700 dark:text-amber-400`}>{c.pend ? fmt(c.pend) : "—"}</td>
-      {left(c.budget, c.buy + c.pend)}
-      <td className={`${TD} border-l border-gray-100 dark:border-white/5`}>{fmt(c.wd)} <span className="text-[12px] text-gray-500">{pct(c.budget, c.wd)}</span></td>
-      {left(c.budget, c.wd)}
-      <td className={`${TD} border-l border-gray-100 dark:border-white/5`}>{c.dd ? fmt(c.dd) : "—"}</td>
-    </tr>
-  )
-  return (
-    <div className="grid gap-2">
-      <div role="radiogroup" aria-label="ประเภท" className="inline-flex w-fit gap-0.5 rounded-xl bg-gray-100 p-1 dark:bg-white/5">
-        {([["all", "ทั้งหมด"], ...CATEGORIES.map((c) => [c, CAT_LABEL[c]] as const)] as const).map(([k, label]) => (
-          <button key={k} type="button" role="radio" aria-checked={cat === k} onClick={() => setCat(k as "all" | Category)}
-            className={`min-h-[34px] rounded-lg px-3.5 text-[13px] ${cat === k ? "bg-white font-semibold text-emerald-800 ring-1 ring-emerald-200 dark:bg-[#14161f] dark:text-emerald-300 dark:ring-emerald-800/50" : "text-gray-600 dark:text-gray-400"}`}>{label}</button>
-        ))}
-      </div>
-      <p className="text-[13px] text-gray-600 dark:text-gray-400">
-        งบเดือนเดียวกันเทียบสองขา ไม่เอามาบวกกัน · <b className="text-amber-700 dark:text-amber-400">ซื้อ</b> = PR ที่อนุมัติในเดือน (PR → PO → DD) · <b className="text-emerald-700 dark:text-emerald-400">ใช้</b> = WD เบิกใส่รถ · <b>ของรอเบิก</b> = รับเข้าคลังแล้ว (DD) ยังไม่ได้ทำ WD ถ้าโตขึ้นเรื่อย ๆ แปลว่าสต๊อกบวม
-      </p>
-      <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white dark:border-white/8 dark:bg-[#0d0f18]">
-        <table className="w-full min-w-[1180px] border-collapse text-[14px]">
-          <thead>
-            <tr className="bg-gray-50 text-[12px] text-gray-600 dark:bg-white/3 dark:text-gray-400">
-              <th scope="col" rowSpan={2} className="px-3.5 py-2.5 text-left font-semibold">ฟลีท / ประเภท</th>
-              <th scope="col" rowSpan={2} className={TH}>งบเดือน</th>
-              <th scope="colgroup" colSpan={4} className="border-l border-gray-200 px-3.5 pt-2.5 text-center font-semibold text-amber-800 dark:border-white/10 dark:text-amber-300">งบซื้อ · นับจาก PR</th>
-              <th scope="colgroup" colSpan={2} className="border-l border-gray-200 px-3.5 pt-2.5 text-center font-semibold text-emerald-800 dark:border-white/10 dark:text-emerald-300">งบใช้ · นับจาก WD</th>
-              <th scope="colgroup" className="border-l border-gray-200 px-3.5 pt-2.5 text-center font-semibold dark:border-white/10">สต๊อก</th>
-            </tr>
-            <tr className="bg-gray-50 text-[12px] text-gray-600 dark:bg-white/3 dark:text-gray-400">
-              <th scope="col" className={`${TH} border-l border-gray-200 dark:border-white/10`}>ซื้อแล้ว</th>
-              <th scope="col" className={TH}>เหลือ / เกิน</th>
-              <th scope="col" className={TH}>PR รออนุมัติ</th>
-              <th scope="col" className={TH}>ถ้า PR รอผ่าน</th>
-              <th scope="col" className={`${TH} border-l border-gray-200 dark:border-white/10`}>ใช้แล้ว</th>
-              <th scope="col" className={TH}>เหลือ / เกิน</th>
-              <th scope="col" className={`${TH} border-l border-gray-200 dark:border-white/10`}>ของรอเบิก (DD ค้าง)</th>
-            </tr>
-          </thead>
-          <tbody>
-            {groups.map((g) => {
-              const gr = rows.filter((r) => r.groupId === g)
-              return (
-                <FragmentRows key={g}>
-                  {gr.map((r) => {
-                    const k = `${g}|${r.fleet}`
-                    return (
-                      <FragmentRows key={k}>
-                        <Line label={r.fleet} c={ofRow(r)} kind="group" k={k} />
-                        {cat === "all" && open[k] && CATEGORIES.map((c) => <Line key={c} label={CAT_LABEL[c]} c={r.cats[c]} kind="child" />)}
-                      </FragmentRows>
-                    )
-                  })}
-                  <Line label={g.endsWith("ร่วม") ? `รวม ${g} (ไม่มีงบ ดูยอดอย่างเดียว)` : `รวม ${g} บริษัท`} c={gr.reduce((a, r) => add(a, ofRow(r)), zero)} kind="total" />
-                </FragmentRows>
-              )
-            })}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  )
-}
 function MonthStepper({ value, months, onChange }: { value: string; months: string[]; onChange: (m: string) => void }) {
   const list = [...new Set(months)].sort() // oldest → newest
   const i = list.indexOf(value)
@@ -603,131 +460,4 @@ function MonthStepper({ value, months, onChange }: { value: string; months: stri
 }
 function FragmentRows({ children }: { children: React.ReactNode }) {
   return <>{children}</>
-}
-
-function PendingTable({ data }: { data: Snapshot }) {
-  // remaining per group × category before any pending PR, then each PR's effect if approved alone
-  const remain = useMemo(() => {
-    const m = new Map<string, number>()
-    for (const r of data.rows) m.set(`${r.group}|${r.category}`, r.budget - r.wd - r.dd_open - r.pr_open)
-    return m
-  }, [data.rows])
-  const pg = usePaged(data.pending_prs, PR_TEXT)
-  if (!data.pending_prs.length) return <Empty>ไม่มี PR รออนุมัติ</Empty>
-  return (
-    <div className="space-y-3">
-    <SearchBox value={pg.q} onChange={pg.setQ} placeholder="ค้นหา PR ทะเบียน ผู้ขอ หรือหมายเหตุ" />
-    {!pg.hit.length ? <Empty>ไม่พบรายการที่ค้นหา</Empty> : <>
-    <TableBox minW={980} head={["PR", "วันที่", "ทะเบียน", "กลุ่ม", "ประเภท", "ยอด", "อนุมัติแล้ว", "คงเหลือกลุ่มนี้ → ถ้าอนุมัติใบนี้"]} alignRightFrom={5}>
-      {pg.rows.map((p) => {
-        const before = remain.get(`${p.group}|${p.category}`)
-        const company = p.group.endsWith("บริษัท")
-        return (
-          <tr key={p.code} className="border-t border-gray-100 hover:bg-gray-50 dark:border-white/5 dark:hover:bg-white/5" title={p.note}>
-            <td className="px-3.5 py-2 font-medium">{p.code}</td>
-            <td className="px-3.5 py-2">{p.date.slice(8)}/{p.date.slice(5, 7)}</td>
-            <td className="px-3.5 py-2">{p.plate}</td>
-            <td className="px-3.5 py-2">{GROUP_LABEL[p.group] ?? p.group}</td>
-            <td className="px-3.5 py-2">{CAT_LABEL[p.category]}</td>
-            <td className={TD}>{fmt(p.total)}</td>
-            <td className={TD}>{p.levels_done} ขั้น</td>
-            <td className={TD}>
-              {company && before !== undefined
-                ? <><span className={neg(before)}>{fmt(before)}</span> → <strong className={neg(before - p.total)}>{fmt(before - p.total)}</strong></>
-                : <span className="text-gray-500">ไม่มีงบ</span>}
-            </td>
-          </tr>
-        )
-      })}
-    </TableBox>
-    <Pager page={pg.page} pages={pg.pages} total={pg.hit.length} setPage={pg.setPage} />
-    </>}
-    </div>
-  )
-}
-
-function DdTable({ lines }: { lines: OpenLine[] }) {
-  const pg = usePaged(lines, DD_TEXT)
-  if (!lines.length) return <Empty>ไม่มีของค้างเบิก</Empty>
-  return (
-    <div className="space-y-3">
-    <SearchBox value={pg.q} onChange={pg.setQ} placeholder="ค้นหาทะเบียน รายการ DD หรือ PR" />
-    {!pg.hit.length ? <Empty>ไม่พบรายการที่ค้นหา</Empty> : <>
-    <TableBox minW={1040} head={["ทะเบียน", "กลุ่ม", "รายการ", "DD", "PR", "รับเมื่อ", "รับ", "ค้างเบิก", "ยอดค้าง"]} alignRightFrom={6}>
-      {pg.rows.map((l, i) => (
-        <tr key={`${l.dd}-${i}`} className="border-t border-gray-100 hover:bg-gray-50 dark:border-white/5 dark:hover:bg-white/5">
-          <td className="px-3.5 py-2 font-medium">{l.plate}</td>
-          <td className="px-3.5 py-2">{GROUP_LABEL[l.group] ?? l.group}</td>
-          <td className="max-w-[360px] truncate px-3.5 py-2" title={l.item}>{l.item}</td>
-          <td className="px-3.5 py-2">{l.dd}</td>
-          <td className="px-3.5 py-2">{l.pr}</td>
-          <td className="px-3.5 py-2">{l.received.slice(8)}/{l.received.slice(5, 7)}</td>
-          <td className={TD}>{l.qty}</td>
-          <td className={TD}>{l.open_qty}</td>
-          <td className={`${TD} font-semibold`}>{fmt(l.open_amount)}</td>
-        </tr>
-      ))}
-    </TableBox>
-    <Pager page={pg.page} pages={pg.pages} total={pg.hit.length} setPage={pg.setPage} />
-    </>}
-    </div>
-  )
-}
-
-function PlateTable({ rows, switched }: { rows: PlateRow[]; switched: Switched[] }) {
-  const pg = usePaged(rows, PLATE_TEXT)
-  return (
-    <div className="space-y-3">
-      <SearchBox value={pg.q} onChange={pg.setQ} placeholder="ค้นหาทะเบียน เช่น 71-3911 หรือกลุ่ม ML" />
-      {!pg.hit.length ? <Empty>ไม่พบทะเบียนนี้</Empty> : (<>
-        <TableBox minW={820} head={["ทะเบียน", "กลุ่ม", "ตัดจ่ายแล้ว", "รับของแล้วรอเบิก", "PR อนุมัติ", "รวมใช้ไป", "PR รออนุมัติ"]} alignRightFrom={2}>
-          {pg.rows.map((r) => (
-            <tr key={r.plate} className="border-t border-gray-100 hover:bg-gray-50 dark:border-white/5 dark:hover:bg-white/5">
-              <td className="px-3.5 py-2 font-medium">{r.plate}</td>
-              <td className="px-3.5 py-2">{GROUP_LABEL[r.group] ?? r.group}</td>
-              <td className={TD}>{fmt(r.wd)}</td>
-              <td className={TD}>{fmt(r.dd_open)}</td>
-              <td className={TD}>{fmt(r.pr_open)}</td>
-              <td className={`${TD} font-semibold`}>{fmt(r.wd + r.dd_open + r.pr_open)}</td>
-              <td className={`${TD} text-amber-700 dark:text-amber-400`}>{r.pr_pending ? fmt(r.pr_pending) : "—"}</td>
-            </tr>
-          ))}
-        </TableBox>
-        <Pager page={pg.page} pages={pg.pages} total={pg.hit.length} setPage={pg.setPage} />
-      </>)}
-      {switched.length > 0 && (
-        <details className="rounded-xl border border-gray-200 bg-white p-3.5 text-[14px] dark:border-white/8 dark:bg-[#0d0f18]">
-          <summary className="cursor-pointer font-semibold text-gray-800 dark:text-gray-200">รถที่เปลี่ยนบริษัท/ร่วมกลางเดือน · {switched.length} คัน</summary>
-          <p className="mt-1 text-[12px] text-gray-500 dark:text-gray-400">ยอดแบ่งตามวันจริง · คนขับ พจร. วันเดียวนับเป็นรถบริษัท</p>
-          <ul className="mt-2 divide-y divide-gray-100 dark:divide-white/5">
-            {switched.map((s) => (
-              <li key={s.plate} className="flex flex-wrap gap-x-3 py-1.5">
-                <span className="w-28 font-medium">{s.plate}</span>
-                <span className="text-gray-600 dark:text-gray-400">{s.changes.map((c) => `${ddmm(c.from)} ${GROUP_LABEL[c.group] ?? c.group}`).join(" → ")}</span>
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-    </div>
-  )
-}
-
-function TableBox({ head, children, minW, alignRightFrom }: { head: string[]; children: React.ReactNode; minW: number; alignRightFrom: number }) {
-  return (
-    <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white dark:border-white/8 dark:bg-[#0d0f18]">
-      <table className="w-full border-collapse text-[14px] text-gray-800 dark:text-gray-200" style={{ minWidth: minW }}>
-        <thead>
-          <tr className="bg-gray-50 text-[12px] text-gray-600 dark:bg-white/3 dark:text-gray-400">
-            {head.map((h, i) => <th key={h} scope="col" className={`px-3.5 py-2.5 font-semibold ${i >= alignRightFrom ? "text-right" : "text-left"}`}>{h}</th>)}
-          </tr>
-        </thead>
-        <tbody>{children}</tbody>
-      </table>
-    </div>
-  )
-}
-
-function Empty({ children }: { children: React.ReactNode }) {
-  return <p className="rounded-xl border border-dashed border-gray-300 p-6 text-[14px] text-gray-600 dark:border-white/15 dark:text-gray-400">{children}</p>
 }
