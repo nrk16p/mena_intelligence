@@ -109,7 +109,7 @@ export default function VsPivot({ cells, month }: { cells: FleetCellIn[] | undef
               <Plus size={14} aria-hidden="true" /> เพิ่มคน
             </button>
           </span>
-          <span className="flex-1" />
+          <span className="ml-auto inline-flex items-center gap-2">
           {dirty && (
             <button type="button" onClick={() => { setDraft(saved ?? []); setMsg(null) }} disabled={saving}
               className="h-8 rounded-lg px-3 text-[13px] text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-white/5">ยกเลิก</button>
@@ -119,6 +119,7 @@ export default function VsPivot({ cells, month }: { cells: FleetCellIn[] | undef
             {saving && <Loader2 size={14} className="animate-spin" aria-hidden="true" />}
             บันทึก
           </button>
+          </span>
         </div>
         {msg && <p role="status" className={`text-[13px] ${msg.ok ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-400"}`}>{msg.text}</p>}
         {dirty && !msg && <p className="text-[12px] text-amber-700 dark:text-amber-400">ยังไม่ได้บันทึก กดบันทึกแล้วทุกคนจะเห็นรายชื่อใหม่</p>}
