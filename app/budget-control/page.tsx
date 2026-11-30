@@ -9,7 +9,10 @@ import AgeSplitTab from "./AgeSplitTab"
 import CheckTab from "./CheckTab"
 import FleetBudgetTab from "./FleetBudgetTab"
 import fleetBudget from "./fleet-budget-2569.json"
-import { CATEGORIES, fleetPivot, type FleetBudgetFile, type FleetCellIn } from "@/lib/budget-check"
+import { FragmentRows, PivotLine, TH, type Cell } from "./PivotLine"
+import { TIER, TierLegend } from "./UsageMeter"
+import VsPivot from "./VsPivot"
+import { CATEGORIES, fleetPivot, usageTier, type FleetBudgetFile, type FleetCellIn } from "@/lib/budget-check"
 
 // ── Snapshot shape (written by mena-backend-services job `budget-control`) ──
 type Category = "ซ่อม" | "PM" | "ยาง"
@@ -62,7 +65,6 @@ const hhmm = (d: Date | null) => (d ? d.toLocaleString("th-TH", { timeZone: "Asi
 const dayTime = (d: Date | null) => (d ? d.toLocaleString("th-TH", { timeZone: "Asia/Bangkok", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—")
 const ageH = (d: Date | null) => (d ? (Date.now() - d.getTime()) / 3600_000 : Infinity)
 
-type Cell = { budget: number; wd: number; dd: number; pr: number; pend: number; carry?: number }
 const sumCells = (rows: Row[]): Cell => rows.reduce((a, r) => ({ budget: a.budget + r.budget, wd: a.wd + r.wd, dd: a.dd + r.dd_open, pr: a.pr + r.pr_open, pend: a.pend + r.pr_pending, carry: (a.carry ?? 0) + (r.pr_carry ?? 0) }), { budget: 0, wd: 0, dd: 0, pr: 0, pend: 0, carry: 0 })
 
 // ── Page ───────────────────────────────────────────────────────
@@ -75,7 +77,7 @@ export default function BudgetControlPage() {
   const [state, setState] = useState<"loading" | "ok" | "error">("loading")
   const [error, setError] = useState("")
   const [tab, setTab] = useState<"overview" | "check" | "age" | "fleet">("overview")
-  const [view, setView] = useState<"group" | "fleet">("group")
+  const [view, setView] = useState<"group" | "fleet" | "vs">("group")
   const { data: session } = useSession()
   const bi = isBiUser(session?.user?.email) // BI preview: new views only for the BI team until opened to everyone
   const [srcOpen, setSrcOpen] = useState(false)
@@ -99,6 +101,7 @@ export default function BudgetControlPage() {
   }, [branch, month, reload])
 
   const computed = bkk(data?.computed_at ?? null)
+  const shown = view === "vs" && data?.branch !== "ศลบ" ? "group" : view // ทีม VS ดูแลแค่ ML / MS ลาดกระบัง
   const stale = data && data.pace < 1 && ageH(computed) > 2
 
   return (
@@ -188,16 +191,18 @@ export default function BudgetControlPage() {
           {tab === "overview" && bi && (
             <div className="flex flex-wrap items-center gap-3">
               <div role="radiogroup" aria-label="แบ่งตาม" className="inline-flex gap-0.5 rounded-xl bg-gray-100 p-1 dark:bg-white/5">
-                {([["group", "ตามกลุ่ม"], ["fleet", "ตามฟลีท"]] as const).map(([k, label]) => (
-                  <button key={k} type="button" role="radio" aria-checked={view === k} onClick={() => setView(k)}
-                    className={`min-h-[34px] rounded-lg px-3.5 text-[13px] ${view === k ? "bg-white font-semibold text-emerald-800 ring-1 ring-emerald-200 dark:bg-[#14161f] dark:text-emerald-300 dark:ring-emerald-800/50" : "text-gray-600 dark:text-gray-400"}`}>{label}</button>
+                {([["group", "ตามกลุ่ม"], ["fleet", "ตามฟลีท"], ["vs", "ตาม VS"]] as const).filter(([k]) => k !== "vs" || data.branch === "ศลบ").map(([k, label]) => (
+                  <button key={k} type="button" role="radio" aria-checked={shown === k} onClick={() => setView(k)}
+                    className={`min-h-[34px] rounded-lg px-3.5 text-[13px] ${shown === k ? "bg-white font-semibold text-emerald-800 ring-1 ring-emerald-200 dark:bg-[#14161f] dark:text-emerald-300 dark:ring-emerald-800/50" : "text-gray-600 dark:text-gray-400"}`}>{label}</button>
                 ))}
               </div>
-              <span className="text-[13px] text-gray-500 dark:text-gray-400">{view === "group" ? (data.branch === "สสบ" ? "เทรลเลอร์ ตู้เย็น บริษัท และรถร่วม" : "ML / MS บริษัท และรถร่วม") : "รถบริษัทแยกตามฟลีทใน ATMS เช่น Asia ML, Scco ML"}</span>
+              <span className="text-[13px] text-gray-500 dark:text-gray-400">{shown === "group" ? (data.branch === "สสบ" ? "เทรลเลอร์ ตู้เย็น บริษัท และรถร่วม" : "ML / MS บริษัท และรถร่วม") : shown === "fleet" ? "รถบริษัทแยกตามฟลีทใน ATMS เช่น Asia ML, Scco ML" : "ฟลีทรถบริษัท จัดตามคนดูแลในทีม VS"}</span>
             </div>
           )}
-          {tab === "overview" && (view === "group" || !bi) && <Pivot rows={data.rows} />}
-          {tab === "overview" && bi && view === "fleet" && <FleetPivot cells={data.by_fleet} month={data.month} groupIds={BRANCH_GROUPS[data.branch] ?? ["ML", "MS"]} />}
+          {tab === "overview" && (shown === "group" || !bi) && <Pivot rows={data.rows} />}
+          {tab === "overview" && bi && shown === "fleet" && <FleetPivot cells={data.by_fleet} month={data.month} groupIds={BRANCH_GROUPS[data.branch] ?? ["ML", "MS"]} />}
+          {tab === "overview" && bi && shown === "vs" && <VsPivot cells={data.by_fleet} month={data.month} />}
+          {tab === "overview" && <TierLegend />}
           {tab === "check" && <CheckTab />}
           {tab === "age" && <AgeSplitTab />}
           {tab === "fleet" && <FleetBudgetTab />}
@@ -261,7 +266,7 @@ function Summary({ data }: { data: Snapshot }) {
           <p className="text-[13px] text-gray-500 dark:text-gray-400">คงเหลือ · รถบริษัท {data.branch === "สสบ" ? "เทรลเลอร์ + ตู้เย็น" : "ML+MS"}</p>
           <p className={`text-[40px] font-bold leading-tight ${rem < 0 ? "text-red-700 dark:text-red-400" : "text-gray-900 dark:text-white"}`}>{fmt(rem)}</p>
           <p className="text-[13px] text-gray-600 dark:text-gray-300">
-            ใช้ <strong className={pct > 1 ? "text-red-700 dark:text-red-400" : ""}>{Math.round(pct * 100)}%</strong>
+            ใช้ <strong className={TIER[usageTier(pct * 100)].ink}>{Math.round(pct * 100)}%</strong>
             {data.pace < 1 && <> · ควรอยู่ {Math.round(data.pace * 100)}%</>}
           </p>
         </div>
@@ -310,45 +315,6 @@ function Legend({ swatch = "", style, thin, children }: { swatch?: string; style
   )
 }
 
-const TH = "px-3.5 py-2.5 text-right font-semibold"
-const TD = "px-3.5 py-2 text-right"
-const neg = (v: number) => (v < 0 ? "text-red-700 dark:text-red-400" : "")
-
-function PivotLine({ label, c, kind, open, onToggle }: { label: string; c: Cell; kind: "group" | "child" | "total"; open?: boolean; onToggle?: () => void }) {
-  const hasB = c.budget !== 0
-  const used = c.wd + c.dd + c.pr
-  const rem = c.budget - used
-  const pct = hasB ? Math.round((used / c.budget) * 100) : null
-  return (
-    <tr className={`${kind === "child" ? "border-t border-gray-100 dark:border-white/5" : "border-t-2 border-gray-200 dark:border-white/10"} ${kind === "group" ? "bg-gray-50 font-semibold dark:bg-white/3" : kind === "total" ? "bg-emerald-50/60 font-bold dark:bg-emerald-950/20" : ""} hover:bg-gray-50 dark:hover:bg-white/5`}>
-      <th scope="row" className={`px-3.5 py-1.5 text-left ${kind === "child" ? "pl-11 font-normal text-gray-600 dark:text-gray-300" : ""}`}>
-        {kind === "group" ? (
-          <button type="button" onClick={onToggle} aria-expanded={open} className="inline-flex min-h-[32px] items-center gap-1.5">
-            <ChevronRight size={14} aria-hidden="true" className={`text-gray-400 transition-transform motion-reduce:transition-none ${open ? "rotate-90" : ""}`} />
-            {label}
-          </button>
-        ) : label}
-      </th>
-      <td className={TD}>{hasB ? fmt(c.budget) : "—"}</td>
-      <td className={TD}>{fmt(c.wd)}</td>
-      <td className={TD}>{fmt(c.dd)}</td>
-      <td className={TD}>{fmt(c.pr)}</td>
-      <td className={`${TD} bg-emerald-50/50 font-semibold dark:bg-emerald-950/20 ${hasB ? neg(rem) : ""}`}>{hasB ? fmt(rem) : "—"}</td>
-      <td className={`${TD} text-amber-700 dark:text-amber-400`}>{c.pend ? fmt(c.pend) : "—"}</td>
-      <td className={`${TD} ${hasB ? neg(rem - c.pend) : ""}`}>{hasB ? fmt(rem - c.pend) : "—"}</td>
-      <td className={`${TD} text-gray-600 dark:text-gray-400`}>{Math.round(c.carry ?? 0) ? fmt(c.carry ?? 0) : "—"}</td>
-      <td className={TD}>
-        <span className="inline-flex items-center gap-2">
-          <span className="relative inline-block h-1.5 w-[72px] overflow-hidden rounded bg-gray-200 dark:bg-white/10">
-            <span className="absolute inset-y-0 left-0" style={{ width: `${pct === null ? 0 : Math.min(pct, 100)}%`, background: pct !== null && pct > 100 ? "repeating-linear-gradient(45deg,#B42318 0 2px,#F6C9C4 2px 4px)" : "#047857" }} />
-          </span>
-          <span className={`min-w-[40px] ${pct !== null && pct > 100 ? "text-red-700 dark:text-red-400" : ""}`}>{pct === null ? "—" : `${pct}%`}</span>
-        </span>
-      </td>
-    </tr>
-  )
-}
-
 function Pivot({ rows }: { rows: Row[] }) {
   const [closed, setClosed] = useState<Record<string, boolean>>({ "ML|ร่วม": true, "MS|ร่วม": true })
   const groups = GROUP_ORDER.filter((g) => rows.some((r) => r.group === g))
@@ -384,12 +350,12 @@ function Pivot({ rows }: { rows: Row[] }) {
             const open = !closed[g]
             return (
               <FragmentRows key={g}>
-                <PivotLine label={GROUP_LABEL[g] ?? g} c={sumCells(gr)} kind="group" open={open} onToggle={() => setClosed({ ...closed, [g]: open })} />
+                <PivotLine label={GROUP_LABEL[g] ?? g} c={sumCells(gr)} kind="group" open={open} onToggle={() => setClosed({ ...closed, [g]: open })} carry />
                 {open && CATS.map((cat) => {
                   const r = gr.filter((x) => x.category === cat)
-                  return r.length ? <PivotLine key={cat} label={CAT_LABEL[cat]} c={sumCells(r)} kind="child" /> : null
+                  return r.length ? <PivotLine key={cat} label={CAT_LABEL[cat]} c={sumCells(r)} kind="child" carry /> : null
                 })}
-                {g === company[company.length - 1] && <PivotLine label="รวมรถบริษัท" c={sumCells(rows.filter((r) => r.group.endsWith("บริษัท")))} kind="total" />}
+                {g === company[company.length - 1] && <PivotLine label="รวมรถบริษัท" c={sumCells(rows.filter((r) => r.group.endsWith("บริษัท")))} kind="total" carry />}
               </FragmentRows>
             )
           })}
@@ -466,7 +432,4 @@ function MonthStepper({ value, months, onChange }: { value: string; months: stri
       <button type="button" className={btn} disabled={!next} onClick={() => next && onChange(next)} aria-label={next ? `เดือนถัดไป ${monthLabel(next)}` : "ไม่มีเดือนถัดไป"}><ChevronRight size={16} aria-hidden="true" /></button>
     </div>
   )
-}
-function FragmentRows({ children }: { children: React.ReactNode }) {
-  return <>{children}</>
 }

@@ -1,11 +1,16 @@
-// เช็กงบจากเลขเอกสาร: compare one live PR against the buy leg (PR approved this month) in the
-// budget-control snapshot that mena-backend-services writes every hour. Pure functions only.
+// เช็กงบจากเลขเอกสาร: compare one live PR with the budget-control snapshot that mena-backend-services
+// writes every hour. คงเหลือ = งบ − ตัดจ่าย WD − รับของรอเบิก DD − PR อนุมัติยังไม่รับของ − PR รออนุมัติใบอื่น
+// (user 29/11/69). Pure functions only.
 // Category and plate rules copy services/jobs/jobs/budget-control.ts in mena-backend-services.
 
 export type Category = "ซ่อม" | "PM" | "ยาง"
 export const CATEGORIES: Category[] = ["ซ่อม", "PM", "ยาง"]
 
-export type SnapshotRow = { group: string; category: Category; budget: number; wd: number; pr_approved: number; pr_pending: number }
+export type SnapshotRow = {
+  group: string; category: Category; budget: number; wd: number; pr_approved: number; pr_pending: number
+  dd_open?: number // received, not yet issued (DD without WD)
+  pr_open?: number // approved, goods not received yet
+}
 export type Snapshot = {
   month: string
   cut: string
@@ -14,6 +19,7 @@ export type Snapshot = {
   rows: SnapshotRow[]
   pending_prs: { code: string; split?: Partial<Record<Category, number>> }[]
   by_plate: { plate: string; group: string; pr_approved_cat?: Partial<Record<Category, number>> }[]
+  by_fleet?: FleetCellIn[]
 }
 export type PlateMapEntry = { fleet: string; owner: string } | null
 
@@ -35,8 +41,11 @@ export type CheckLine = {
   category: Category
   amount: number
   budget: number
-  used: number
-  before: number
+  wd: number // ตัดจ่ายแล้ว
+  dd: number // รับของแล้วรอเบิก
+  pr: number // PR อนุมัติ ยังไม่รับของ
+  used: number // wd + dd + pr
+  before: number // budget − used − othersPending
   after: number
   othersPending: number
   state: LineState
@@ -47,7 +56,6 @@ export type NoticeCode =
 export type CheckResult = {
   group: string | null
   lines: CheckLine[]
-  otherLeg: { category: Category; before: number }[]
   notice: { code: NoticeCode; message: string } | null
 }
 
@@ -84,19 +92,21 @@ export const isStockPlate = (p: unknown) => {
 const FUEL = "น้ำมันเชื้อเพลิง"
 const BRANCH_DEPT = ["ศลบ", "ยานยนต์"]
 
-const notice = (code: NoticeCode, message: string, group: string | null = null): CheckResult => ({ group, lines: [], otherLeg: [], notice: { code, message } })
+const notice = (code: NoticeCode, message: string, group: string | null = null): CheckResult => ({ group, lines: [], notice: { code, message } })
 const fmt = plain
 
 /** End of the range in the remark: the day the balance was counted to (snapshot cut, refreshed hourly), kept inside the month. */
 const asOf = (snap: { cut?: string }, month: string) => (snap.cut && snap.cut.startsWith(month) ? snap.cut : `${month}-${String(new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate()).padStart(2, "0")}`)
 
-export function checkPr(pr: PrDoc, snap: Snapshot | null, plateMap: PlateMapEntry): CheckResult {
-  if (pr.approved) return notice("approved", "PR ใบนี้อนุมัติครบแล้ว ยอดนี้นับอยู่ในงบซื้อแล้ว ไม่ต้องวางหมายเหตุ")
-  if (!BRANCH_DEPT.every((s) => pr.department.includes(s)))
-    return notice("other_dept", `PR ใบนี้เป็นของแผนก ${pr.department || "ที่ไม่ระบุ"} ตอนนี้เทียบได้เฉพาะงบยานยนต์ ลาดกระบัง`)
-  if (isStockPlate(pr.plate))
-    return notice("no_plate", "PR ใบนี้ไม่มีทะเบียน เป็นของซื้อเข้าสต๊อก ตอนนี้ยังไม่มีงบให้เทียบ")
+/** ใช้ไป colour tier on the rounded %: <80 ok (green), 80–89 warn (yellow), 90–100 risk (red), >100 over (fire). */
+export type UsageTier = "ok" | "warn" | "risk" | "over"
+export function usageTier(pct: number): UsageTier {
+  const r = Math.round(pct)
+  return r > 100 ? "over" : r >= 90 ? "risk" : r >= 80 ? "warn" : "ok"
+}
 
+/** PR lines split by category, fuel left out; a PR with no item table counts whole as ซ่อม (same as the job). */
+function splitPr(pr: PrDoc) {
   const split = new Map<Category, number>()
   if (!pr.items.length) split.set("ซ่อม", pr.total)
   for (const i of pr.items) {
@@ -105,6 +115,27 @@ export function checkPr(pr: PrDoc, snap: Snapshot | null, plateMap: PlateMapEntr
     split.set(c, (split.get(c) ?? 0) + i.total)
   }
   for (const [k, v] of split) split.set(k, Math.round(v))
+  return split
+}
+
+/** One line of the ladder: งบ − WD − DD − PR อนุมัติ − PR รอใบอื่น = คงเหลือก่อน PR นี้; − PR นี้ = หลังอนุมัติ. */
+function line(category: Category, amount: number, budget: number, m: { wd: number; dd: number; pr: number; pending: number }, remark: (before: number) => string): CheckLine {
+  const wd = Math.round(m.wd), dd = Math.round(m.dd), pr = Math.round(m.pr), othersPending = Math.max(Math.round(m.pending), 0)
+  const used = wd + dd + pr
+  const before = Math.round(budget) - used - othersPending
+  const after = before - amount
+  const state: LineState = after >= 0 ? "ok" : after + othersPending >= 0 ? "ok_pending_over" : "over"
+  return { category, amount, budget: Math.round(budget), wd, dd, pr, used, before, after, othersPending, state, remark: remark(before) }
+}
+
+export function checkPr(pr: PrDoc, snap: Snapshot | null, plateMap: PlateMapEntry): CheckResult {
+  if (pr.approved) return notice("approved", "PR ใบนี้อนุมัติครบแล้ว ยอดนี้นับอยู่ในงบซื้อแล้ว ไม่ต้องวางหมายเหตุ")
+  if (!BRANCH_DEPT.every((s) => pr.department.includes(s)))
+    return notice("other_dept", `PR ใบนี้เป็นของแผนก ${pr.department || "ที่ไม่ระบุ"} ตอนนี้เทียบได้เฉพาะงบยานยนต์ ลาดกระบัง`)
+  if (isStockPlate(pr.plate))
+    return notice("no_plate", "PR ใบนี้ไม่มีทะเบียน เป็นของซื้อเข้าสต๊อก ตอนนี้ยังไม่มีงบให้เทียบ")
+
+  const split = splitPr(pr)
   if (![...split.values()].some((v) => v > 0)) return notice("not_budget", "PR ใบนี้มีแต่น้ำมัน ไม่กินงบซ่อม PM ยาง")
 
   const month = pr.date.slice(0, 7)
@@ -120,28 +151,22 @@ export function checkPr(pr: PrDoc, snap: Snapshot | null, plateMap: PlateMapEntr
   const fleet = group.split("|")[0]
   const mine = snap.pending_prs.find((p) => p.code === pr.code)
   const lines: CheckLine[] = []
-  const otherLeg: CheckResult["otherLeg"] = []
   const missing: Category[] = []
   for (const category of CATEGORIES) {
     const amount = split.get(category)
     if (!amount) continue
     const row = snap.rows.find((r) => r.group === group && r.category === category)
     if (!row || row.budget <= 0) { missing.push(category); continue }
-    const used = Math.round(row.pr_approved)
-    const before = Math.round(row.budget) - used
-    const after = before - amount
-    const othersPending = Math.max(row.pr_pending - (mine?.split?.[category] ?? 0), 0)
-    const state: LineState = after < 0 ? "over" : after - othersPending < 0 ? "ok_pending_over" : "ok"
-    lines.push({ category, amount, budget: Math.round(row.budget), used, before, after, othersPending, state, remark: remarkLine(month, asOf(snap, month), fleet, category, before, amount) })
-    otherLeg.push({ category, before: row.budget - row.wd })
+    const m = { wd: row.wd, dd: row.dd_open ?? 0, pr: row.pr_open ?? 0, pending: row.pr_pending - (mine?.split?.[category] ?? 0) }
+    lines.push(line(category, amount, row.budget, m, (before) => remarkLine(month, asOf(snap, month), fleet, category, before, amount)))
   }
   const miss = missing.length ? { code: "no_budget_row" as const, message: `ยังไม่ได้ตั้งงบ ${missing.join(", ")} ของ ${fleet} เดือนนี้` } : null
-  return { group, lines, otherLeg, notice: miss }
+  return { group, lines, notice: miss }
 }
 
 // ---------- per fleet (งบรายฟลีท) ----------
-// Fleet budget comes from the "งบรายฟลีท" snapshot (repair split by truck age, PM and tyre by truck count);
-// used = PR approved this month on that fleet's plates (by_plate.pr_approved_cat in the budget-control snapshot).
+// Fleet budget comes from the "งบรายฟลีท" file (repair split by truck age, PM and tyre by truck count);
+// WD / DD / PR / pending come from the snapshot's by_fleet cells of that ATMS fleet (company trucks only).
 
 export type FleetBudgetFile = {
   year: number
@@ -167,40 +192,30 @@ export function fleetBudgetFor(file: FleetBudgetFile, groupId: string, atmsFleet
   return { ซ่อม: g.repair[m] * f.repair_share, PM: g.pm[m] * byCount, ยาง: g.tyre[m] * byCount }
 }
 
-/** false until the budget-control job that stores PR approved per plate has run for this snapshot. */
-export const hasFleetTotals = (snap: Pick<Snapshot, "by_plate">) => snap.by_plate.some((r) => r.pr_approved_cat !== undefined)
+/** false until the budget-control job that stores the per-fleet cells has run for this snapshot. */
+export const hasFleetTotals = (snap: Pick<Snapshot, "by_fleet">) => (snap.by_fleet?.length ?? 0) > 0
 
-/** Lines for one fleet: same maths as the group lines, with the fleet's own budget, approved total and pending PRs. */
+/** Lines for one fleet: same ladder as the group lines, with the fleet's own budget and by_fleet cells.
+ *  `fleet.group` is the company group ("ML|บริษัท"), `fleet.atms` the raw ATMS fleet name, `fleet.label` the page name. */
 export function checkPrFleet(
   pr: PrDoc,
-  fleet: string,
+  fleet: { label: string; atms: string; group: string },
   budget: Partial<Record<Category, number>>,
-  fleetPlates: Set<string>,
-  snap: Pick<Snapshot, "by_plate" | "pending_prs"> & { cut?: string },
-  pendingPlates: { code: string; plate: string; split?: Partial<Record<Category, number>> }[],
+  snap: Pick<Snapshot, "by_fleet" | "pending_prs"> & { cut?: string },
 ): CheckLine[] {
-  const split = new Map<Category, number>()
-  if (!pr.items.length) split.set("ซ่อม", pr.total)
-  for (const i of pr.items) {
-    if (i.group === FUEL) continue
-    const c = itemCategory(i.group)
-    split.set(c, (split.get(c) ?? 0) + i.total)
-  }
-  for (const [k, v] of split) split.set(k, Math.round(v))
+  const split = splitPr(pr)
   const month = pr.date.slice(0, 7)
+  const mine = snap.pending_prs.find((p) => p.code === pr.code)
+  const cells = (snap.by_fleet ?? []).filter((c) => c.group === fleet.group && c.fleet === fleet.atms)
   const lines: CheckLine[] = []
   for (const category of CATEGORIES) {
     const amount = split.get(category)
     const b = Math.round(budget[category] ?? 0)
-    if (!amount || !b || b <= 0) continue
-    const used = Math.round(snap.by_plate.filter((r) => fleetPlates.has(normPlate(r.plate))).reduce((s, r) => s + (r.pr_approved_cat?.[category] ?? 0), 0))
-    const othersPending = pendingPlates
-      .filter((p) => p.code !== pr.code && fleetPlates.has(normPlate(p.plate)))
-      .reduce((s, p) => s + (p.split?.[category] ?? 0), 0)
-    const before = b - used
-    const after = before - amount
-    const state: LineState = after < 0 ? "over" : after - othersPending < 0 ? "ok_pending_over" : "ok"
-    lines.push({ category, amount, budget: b, used, before, after, othersPending, state, remark: remarkLine(month, asOf(snap, month), fleet, category, before, amount) })
+    if (!amount || b <= 0) continue
+    const mc = cells.filter((c) => c.category === category)
+    const sum = (k: "wd" | "dd_open" | "pr_open" | "pr_pending") => mc.reduce((s, c) => s + (c[k] ?? 0), 0)
+    const m = { wd: sum("wd"), dd: sum("dd_open"), pr: sum("pr_open"), pending: sum("pr_pending") - (mine?.split?.[category] ?? 0) }
+    lines.push(line(category, amount, b, m, (before) => remarkLine(month, asOf(snap, month), fleet.label, category, before, amount)))
   }
   return lines
 }
@@ -211,7 +226,7 @@ export type FleetCellIn = { group: string; fleet: string; category: Category; wd
 /** ATMS fleets left out of the per-fleet views (user 27/11/69: รถขาย ML เอาออก). */
 export const HIDDEN_FLEETS = new Set(["รถขาย", "รถขายแล้ว"])
 
-export type FleetPivotRow = { groupId: string; fleet: string; cats: Record<Category, FleetCell> }
+export type FleetPivotRow = { groupId: string; fleet: string; atms: string; cats: Record<Category, FleetCell> } // atms = raw ATMS ฟลีท ("" = none)
 const emptyFleetCell = (): FleetCell => ({ budget: 0, wd: 0, dd: 0, pr: 0, pend: 0, buy: 0 })
 
 /** Company money by ATMS fleet ("Asia ML", "Cpac MS" …) with each fleet's own budget for the month. `byFleet` is the
@@ -220,16 +235,16 @@ const emptyFleetCell = (): FleetCell => ({ budget: 0, wd: 0, dd: 0, pr: 0, pend:
 /** With `partners`, partner trucks come too, as groups "ML ร่วม" / "MS ร่วม" (no budget of their own). */
 export function fleetPivot(byFleet: FleetCellIn[], file: FleetBudgetFile, month: string, partners = false, groupIds: string[] = ["ML", "MS"]): FleetPivotRow[] {
   const out = new Map<string, FleetPivotRow>()
-  const row = (groupId: string, fleet: string) => {
+  const row = (groupId: string, fleet: string, atms: string) => {
     const k = `${groupId}|${fleet}`
-    return out.get(k) ?? out.set(k, { groupId, fleet, cats: { ซ่อม: emptyFleetCell(), PM: emptyFleetCell(), ยาง: emptyFleetCell() } }).get(k)!
+    return out.get(k) ?? out.set(k, { groupId, fleet, atms, cats: { ซ่อม: emptyFleetCell(), PM: emptyFleetCell(), ยาง: emptyFleetCell() } }).get(k)!
   }
   if (Number(month.slice(0, 4)) === file.year) {
     for (const g of file.groups.filter((x) => groupIds.includes(x.id))) {
       for (const f of g.fleets) {
         const b = fleetBudgetFor(file, g.id, f.fleet, month)
         if (!b) continue
-        const r = row(g.id, fleetLabel(f.fleet, g.id))
+        const r = row(g.id, fleetLabel(f.fleet, g.id), f.fleet)
         for (const c of CATEGORIES) r.cats[c].budget += b[c] ?? 0
       }
     }
@@ -242,7 +257,7 @@ export function fleetPivot(byFleet: FleetCellIn[], file: FleetBudgetFile, month:
     if (!x.group.endsWith("บริษัท") && !(partners && partner)) continue
     const groupId = partner ? `${fleetId} ร่วม` : fleetId
     const name = !x.fleet ? "ไม่ระบุฟลีท" : fleetLabel(x.fleet, fleetId)
-    const c = row(groupId, name).cats[x.category]
+    const c = row(groupId, name, x.fleet ?? "").cats[x.category]
     if (!c) continue
     c.wd += x.wd; c.dd += x.dd_open; c.pr += x.pr_open; c.pend += x.pr_pending; c.buy += x.pr_approved ?? 0
   }

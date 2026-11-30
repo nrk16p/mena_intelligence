@@ -1,0 +1,53 @@
+import { NextRequest, NextResponse } from "next/server"
+import { getServerSession } from "next-auth/next"
+import { authOptions } from "@/lib/auth"
+import { getUserPermissions } from "@/lib/permissions"
+import clientPromise from "@/lib/mongo"
+import { isBiUser } from "@/lib/bi"
+import { OWNERS, validateOwners } from "@/lib/fleet-owners"
+
+// ผู้ดูแลฟลีท (ทีม VS): one doc per branch in analytics.fleet_owners. Until someone saves, the starting list in
+// lib/fleet-owners.ts is used. Only the BI team can save while the ตาม VS view is in preview.
+export const dynamic = "force-dynamic"
+
+const BRANCH = "ศลบ"
+const fail = (status: number, error: string) => NextResponse.json({ success: false, error }, { status })
+type Doc = { _id: string; owners: { nick: string; fleets: string[] }[]; updated_at: Date; updated_by: string }
+const col = async () => (await clientPromise).db("analytics").collection<Doc>("fleet_owners")
+
+export async function GET() {
+  const session = await getServerSession(authOptions)
+  const { allowedGroups } = await getUserPermissions(session?.user?.email)
+  if (!session || !allowedGroups.includes("budget")) return fail(403, "Forbidden")
+  try {
+    const doc = await (await col()).findOne({ _id: BRANCH }, { maxTimeMS: 5000 })
+    if (!doc) return NextResponse.json({ success: true, source: "default", owners: OWNERS, updatedAt: null })
+    return NextResponse.json({ success: true, source: "saved", owners: doc.owners, updatedAt: doc.updated_at })
+  } catch (error: unknown) {
+    console.error("fleet-owners GET:", error instanceof Error ? error.message : error)
+    return fail(500, "โหลดรายชื่อผู้ดูแลไม่สำเร็จ")
+  }
+}
+
+export async function PUT(req: NextRequest) {
+  const session = await getServerSession(authOptions)
+  const { allowedGroups } = await getUserPermissions(session?.user?.email)
+  if (!session || !allowedGroups.includes("budget")) return fail(403, "Forbidden")
+  if (!isBiUser(session.user?.email)) return fail(403, "ตอนนี้แก้รายชื่อได้เฉพาะทีม BI")
+  const body = await req.json().catch(() => null)
+  const v = validateOwners(body?.owners)
+  if (!v.ok) return fail(400, v.error)
+  try {
+    const updated_at = new Date()
+    await (await col()).updateOne(
+      { _id: BRANCH },
+      { $set: { owners: v.owners, updated_at, updated_by: String(session.user?.email ?? "") } },
+      { upsert: true },
+    )
+    console.log(`fleet-owners saved: ${v.owners.length} owners, ${v.owners.reduce((s, o) => s + o.fleets.length, 0)} fleets`)
+    return NextResponse.json({ success: true, source: "saved", owners: v.owners, updatedAt: updated_at })
+  } catch (error: unknown) {
+    console.error("fleet-owners PUT:", error instanceof Error ? error.message : error)
+    return fail(500, "บันทึกไม่สำเร็จ ลองกดใหม่อีกครั้ง")
+  }
+}

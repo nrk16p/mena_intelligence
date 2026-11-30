@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { checkPr, checkPrFleet, docKind, fleetBudgetFor, fleetLabel, fleetPivot, hasFleetTotals, itemCategory, isStockPlate, normPlate, remarkLine, type PrDoc, type Snapshot } from "./budget-check"
+import { checkPr, checkPrFleet, docKind, fleetBudgetFor, fleetLabel, fleetPivot, hasFleetTotals, itemCategory, isStockPlate, normPlate, remarkLine, usageTier, type PrDoc, type Snapshot } from "./budget-check"
 
 const snap = (over: Partial<Snapshot> = {}): Snapshot => ({
   month: "2026-11",
@@ -7,9 +7,10 @@ const snap = (over: Partial<Snapshot> = {}): Snapshot => ({
   computed_at: "2026-11-25T03:25:00.000Z",
   sources: { pr_at: "2026-11-25T03:15:00.000Z" },
   rows: [
-    { group: "ML|บริษัท", category: "ซ่อม", budget: 1_000_000, wd: 550_000, pr_approved: 700_000, pr_pending: 0 },
-    { group: "ML|บริษัท", category: "ยาง", budget: 200_000, wd: 50_000, pr_approved: 20_000, pr_pending: 0 },
-    { group: "ML|ร่วม", category: "ซ่อม", budget: 0, wd: 10_000, pr_approved: 0, pr_pending: 0 },
+    // ใช้แล้ว = WD 550,000 + DD รอเบิก 50,000 + PR อนุมัติยังไม่รับของ 100,000 = 700,000
+    { group: "ML|บริษัท", category: "ซ่อม", budget: 1_000_000, wd: 550_000, dd_open: 50_000, pr_open: 100_000, pr_approved: 999_999, pr_pending: 0 },
+    { group: "ML|บริษัท", category: "ยาง", budget: 200_000, wd: 50_000, dd_open: 0, pr_open: 20_000, pr_approved: 20_000, pr_pending: 0 },
+    { group: "ML|ร่วม", category: "ซ่อม", budget: 0, wd: 10_000, dd_open: 0, pr_open: 0, pr_approved: 0, pr_pending: 0 },
   ],
   pending_prs: [],
   by_plate: [{ plate: "สบ.71-2876", group: "ML|บริษัท" }],
@@ -70,31 +71,45 @@ describe("category and plate rules (same as the budget-control job)", () => {
 })
 
 describe("checkPr", () => {
-  it("fits: 300,000 left, PR 45,000 leaves 255,000", () => {
+  it("fits: budget − WD − DD − PR approved not yet received = 300,000 left, PR 45,000 leaves 255,000", () => {
     const r = checkPr(pr(), snap(), null)
     expect(r.notice).toBeNull()
     expect(r.group).toBe("ML|บริษัท")
     expect(r.lines).toHaveLength(1)
-    expect(r.lines[0]).toMatchObject({ category: "ซ่อม", amount: 45_000, budget: 1_000_000, used: 700_000, before: 300_000, after: 255_000, othersPending: 0, state: "ok" })
+    expect(r.lines[0]).toMatchObject({ category: "ซ่อม", amount: 45_000, budget: 1_000_000, wd: 550_000, dd: 50_000, pr: 100_000, used: 700_000, before: 300_000, after: 255_000, othersPending: 0, state: "ok" })
     expect(r.lines[0].remark).toBe("งบ 11/69 ML ซ่อม (01/11/69–25/11/69) | คงเหลือ 300,000 | PR นี้ 45,000 | หลังอนุมัติเหลือ 255,000")
-    expect(r.otherLeg).toEqual([{ category: "ซ่อม", before: 450_000 }])
+  })
+  it("pr_approved (the old buy leg) no longer counts: goods already in WD/DD are not counted twice", () => {
+    const r = checkPr(pr(), snap(), null)
+    expect(r.lines[0].used).toBe(700_000)
   })
   it("over: PR 350,000 goes over by 50,000", () => {
     const r = checkPr(pr({ total: 350_000, items: [{ group: "ระบบเกียร์", total: 350_000 }] }), snap(), null)
     expect(r.lines[0]).toMatchObject({ after: -50_000, state: "over" })
     expect(r.lines[0].remark).toContain("| เกินงบ 50,000 ต้องขออนุมัติเพิ่ม")
   })
-  it("fits alone but other pending PRs in the same budget would push it over", () => {
-    const s = snap({ rows: [{ group: "ML|บริษัท", category: "ซ่อม", budget: 1_000_000, wd: 0, pr_approved: 700_000, pr_pending: 350_000 }] })
+  it("other pending PRs come off the balance before this PR", () => {
+    const s = snap({ rows: [{ group: "ML|บริษัท", category: "ซ่อม", budget: 1_000_000, wd: 600_000, dd_open: 0, pr_open: 100_000, pr_approved: 0, pr_pending: 200_000 }] })
     const r = checkPr(pr(), s, null)
-    expect(r.lines[0]).toMatchObject({ after: 255_000, othersPending: 350_000, state: "ok_pending_over" })
+    expect(r.lines[0]).toMatchObject({ used: 700_000, othersPending: 200_000, before: 100_000, after: 55_000, state: "ok" })
+    expect(r.lines[0].remark).toContain("| คงเหลือ 100,000 |")
+  })
+  it("over only because of other pending PRs: state ok_pending_over, remark still says over", () => {
+    const s = snap({ rows: [{ group: "ML|บริษัท", category: "ซ่อม", budget: 1_000_000, wd: 600_000, dd_open: 0, pr_open: 100_000, pr_approved: 0, pr_pending: 300_000 }] })
+    const r = checkPr(pr(), s, null)
+    expect(r.lines[0]).toMatchObject({ before: 0, after: -45_000, othersPending: 300_000, state: "ok_pending_over" })
+    expect(r.lines[0].remark).toContain("| เกินงบ 45,000 ต้องขออนุมัติเพิ่ม")
   })
   it("does not count this PR as one of the others when the snapshot already lists it", () => {
     const s = snap({
-      rows: [{ group: "ML|บริษัท", category: "ซ่อม", budget: 1_000_000, wd: 0, pr_approved: 700_000, pr_pending: 45_000 }],
+      rows: [{ group: "ML|บริษัท", category: "ซ่อม", budget: 1_000_000, wd: 700_000, dd_open: 0, pr_open: 0, pr_approved: 0, pr_pending: 45_000 }],
       pending_prs: [{ code: "LBPR26110482", split: { ซ่อม: 45_000 } }],
     })
-    expect(checkPr(pr(), s, null).lines[0]).toMatchObject({ othersPending: 0, state: "ok" })
+    expect(checkPr(pr(), s, null).lines[0]).toMatchObject({ othersPending: 0, before: 300_000, state: "ok" })
+  })
+  it("old snapshot rows without dd_open / pr_open count them as 0", () => {
+    const s = snap({ rows: [{ group: "ML|บริษัท", category: "ซ่อม", budget: 1_000_000, wd: 400_000, pr_approved: 0, pr_pending: 0 } as never] })
+    expect(checkPr(pr(), s, null).lines[0]).toMatchObject({ dd: 0, pr: 0, used: 400_000, before: 600_000 })
   })
   it("the range runs to the day the balance was counted (snapshot cut), not the PR date", () => {
     const r = checkPr(pr({ date: "2026-11-20" }), snap({ cut: "2026-11-27" }), null)
@@ -151,21 +166,32 @@ describe("per fleet", () => {
     expect(fleetBudgetFor(file, "ML", "Fast", "2026-11")).toBeNull()
     expect(fleetBudgetFor(file, "ML", "Asia", "2027-01")).toBeNull()
   })
-  it("checkPrFleet: fleet used = PR approved on that fleet's plates; pending PRs of the fleet counted apart", () => {
-    const plates = new Set(["สบ.71-2876", "สบ.71-0002"])
-    const s = {
-      by_plate: [
-        { plate: "สบ.71-2876", group: "ML|บริษัท", pr_approved_cat: { ซ่อม: 200_000 } },
-        { plate: "สบ.71-0002", group: "ML|บริษัท", pr_approved_cat: { ซ่อม: 50_000, ยาง: 10_000 } },
-        { plate: "สบ.79-9999", group: "ML|บริษัท", pr_approved_cat: { ซ่อม: 999_000 } },
-      ],
-      pending_prs: [],
-    }
-    const pending = [{ code: "X1", plate: "สบ.71-0002", split: { ซ่อม: 40_000 } }, { code: "LBPR26110482", plate: "สบ.71-2876", split: { ซ่อม: 45_000 } }]
-    const lines = checkPrFleet(pr(), "Asia ML", { ซ่อม: 300_000 }, plates, { ...s, cut: "2026-11-25" }, pending)
+  it("checkPrFleet: same formula on the fleet's by_fleet cells (company only), this PR left out of pending", () => {
+    const byFleet = [
+      { group: "ML|บริษัท", fleet: "Asia", category: "ซ่อม" as const, wd: 150_000, dd_open: 20_000, pr_open: 30_000, pr_pending: 85_000 },
+      { group: "ML|บริษัท", fleet: "Asia", category: "ซ่อม" as const, wd: 50_000, dd_open: 0, pr_open: 0, pr_pending: 0 },
+      { group: "ML|ร่วม", fleet: "Asia", category: "ซ่อม" as const, wd: 999_000, dd_open: 0, pr_open: 0, pr_pending: 0 },
+      { group: "ML|บริษัท", fleet: "Scco ML", category: "ซ่อม" as const, wd: 999_000, dd_open: 0, pr_open: 0, pr_pending: 0 },
+    ]
+    const s = { by_fleet: byFleet, pending_prs: [{ code: "LBPR26110482", split: { ซ่อม: 45_000 } }], cut: "2026-11-25" }
+    const lines = checkPrFleet(pr(), { label: "Asia ML", atms: "Asia", group: "ML|บริษัท" }, { ซ่อม: 300_000 }, s)
     expect(lines).toHaveLength(1)
-    expect(lines[0]).toMatchObject({ budget: 300_000, used: 250_000, before: 50_000, after: 5_000, othersPending: 40_000, state: "ok_pending_over" })
-    expect(lines[0].remark).toBe("งบ 11/69 Asia ML ซ่อม (01/11/69–25/11/69) | คงเหลือ 50,000 | PR นี้ 45,000 | หลังอนุมัติเหลือ 5,000")
+    expect(lines[0]).toMatchObject({ budget: 300_000, wd: 200_000, dd: 20_000, pr: 30_000, used: 250_000, othersPending: 40_000, before: 10_000, after: -35_000, state: "ok_pending_over" })
+    expect(lines[0].remark).toBe("งบ 11/69 Asia ML ซ่อม (01/11/69–25/11/69) | คงเหลือ 10,000 | PR นี้ 45,000 | หลังอนุมัติเหลือ -35,000 | เกินงบ 35,000 ต้องขออนุมัติเพิ่ม")
+  })
+})
+
+describe("usageTier (ใช้ไป colour: <80 green, 80–89 yellow, 90–100 red, >100 fire)", () => {
+  it("rounds first, then picks the tier", () => {
+    expect(usageTier(79.4)).toBe("ok")
+    expect(usageTier(79.5)).toBe("warn")
+    expect(usageTier(80)).toBe("warn")
+    expect(usageTier(89)).toBe("warn")
+    expect(usageTier(90)).toBe("risk")
+    expect(usageTier(100)).toBe("risk")
+    expect(usageTier(100.4)).toBe("risk")
+    expect(usageTier(101)).toBe("over")
+    expect(usageTier(0)).toBe("ok")
   })
 })
 
@@ -175,9 +201,10 @@ describe("review fixes", () => {
     expect(r.lines[0]).toMatchObject({ amount: 300_000, after: 0, state: "ok" })
     expect(r.lines[0].remark).not.toContain("-0")
   })
-  it("hasFleetTotals is false for a snapshot written before per-plate totals existed", () => {
-    expect(hasFleetTotals({ by_plate: [{ plate: "a", group: "ML|บริษัท" }] })).toBe(false)
-    expect(hasFleetTotals({ by_plate: [{ plate: "a", group: "ML|บริษัท", pr_approved_cat: {} }] })).toBe(true)
+  it("hasFleetTotals is false for a snapshot written before per-fleet cells existed", () => {
+    expect(hasFleetTotals({})).toBe(false)
+    expect(hasFleetTotals({ by_fleet: [] })).toBe(false)
+    expect(hasFleetTotals({ by_fleet: [{ group: "ML|บริษัท", fleet: "Asia", category: "ซ่อม", wd: 1, dd_open: 0, pr_open: 0, pr_pending: 0 }] })).toBe(true)
   })
 })
 
@@ -225,6 +252,9 @@ describe("fleetPivot", () => {
       cell("ML|บริษัท", "", "ซ่อม", 3),
     ], file, "2026-11")
     const asia = rows.find((r) => r.fleet === "Asia ML")!
+    expect(asia.atms).toBe("Asia")
+    expect(rows.find((r) => r.fleet === "Scco ML")!.atms).toBe("Scco ML")
+    expect(rows.find((r) => r.fleet === "ไม่ระบุฟลีท")!.atms).toBe("")
     expect(asia.cats.ซ่อม).toEqual({ budget: 300_000, wd: 150, dd: 10, pr: 20, pend: 5, buy: 0 })
     expect(asia.cats.ยาง).toMatchObject({ budget: 200_000, wd: 7 })
     expect(rows.find((r) => r.fleet === "Acon ML")!.cats.ซ่อม).toMatchObject({ budget: 20_000, wd: 9 })

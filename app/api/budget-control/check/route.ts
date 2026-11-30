@@ -7,9 +7,11 @@ import { isBiUser } from "@/lib/bi"
 import { AtmsError, readPr } from "@/lib/atms-doc"
 import { checkPr, checkPrFleet, docKind, fleetBudgetFor, fleetLabel, hasFleetTotals, normPlate, type FleetBudgetFile, type PlateMapEntry, type Snapshot } from "@/lib/budget-check"
 import fleetBudget from "@/app/budget-control/fleet-budget-2569.json"
+import { OWNERS, ownerOf, type Owner } from "@/lib/fleet-owners"
 
-// เช็กงบจากเลข PR: read one PR live from ATMS, compare with the budget-control snapshot (buy leg) and
-// return the remark line to paste into the PR. WD numbers are recognised but not checked yet.
+// เช็กงบจากเลข PR: read one PR live from ATMS, compare with the budget-control snapshot
+// (งบ − WD − DD − PR อนุมัติ − PR รอใบอื่น) and return the remark line to paste into the PR.
+// WD numbers are recognised but not checked yet.
 export const maxDuration = 30
 export const dynamic = "force-dynamic"
 
@@ -52,8 +54,8 @@ export async function GET(req: NextRequest) {
       plateMap = m ? { fleet: String(m.fleet), owner: String(m.owner) } : null
     }
     const result = checkPr(pr, snap ? { ...snap, pending_prs: snap.pending_prs ?? [], by_plate: snap.by_plate ?? [], rows: snap.rows ?? [] } : null, plateMap)
-    // งบรายฟลีท: ATMS fleet of the plate (vehiclemaster), its company plates, the fleet's monthly budget
-    let fleet: { name: string; lines: ReturnType<typeof checkPrFleet>; reason: string | null } | null = null
+    // งบรายฟลีท: ATMS fleet of the plate (vehiclemaster) + the fleet's monthly budget + the snapshot's by_fleet cells
+    let fleet: { name: string; owner: string | null; lines: ReturnType<typeof checkPrFleet>; reason: string | null } | null = null
     if (snap && result.group?.endsWith("บริษัท")) {
       const atms = (await clientPromise).db("atms").collection("vehiclemaster")
       const vm = await atms.findOne({ ทะเบียน: { $in: [...new Set([pr.plate, pl])] } }, { projection: { _id: 0, ฟลีท: 1 }, maxTimeMS: 5000 })
@@ -61,17 +63,16 @@ export async function GET(req: NextRequest) {
       const groupId = result.group.split("|")[0]
       const name = fleetLabel(atmsFleet, groupId)
       const budget = atmsFleet ? fleetBudgetFor(fleetBudget as FleetBudgetFile, groupId, atmsFleet, month) : null
-      if (!hasFleetTotals({ by_plate: snap.by_plate ?? [] })) {
-        fleet = { name: atmsFleet ? name : "—", lines: [], reason: "ยอดงบรายฟลีทยังไม่พร้อม รอรอบคำนวณถัดไป (ทุกชั่วโมง 07:25–20:25)" }
+      const saved = await an.collection("fleet_owners").findOne({ _id: BRANCH as unknown as never }, { projection: { owners: 1 }, maxTimeMS: 5000 })
+      const owner = ownerOf((saved?.owners as Owner[] | undefined) ?? OWNERS, atmsFleet)?.nick ?? null
+      if (!hasFleetTotals(snap)) {
+        fleet = { name: atmsFleet ? name : "—", owner, lines: [], reason: "ยอดงบรายฟลีทยังไม่พร้อม รอรอบคำนวณถัดไป (ทุกชั่วโมง 07:25–20:25)" }
       } else if (!budget) {
-        fleet = { name: atmsFleet ? name : "—", lines: [], reason: atmsFleet ? `ยังไม่มีงบรายฟลีทของ ${name} เดือนนี้` : `ไม่พบฟลีทของทะเบียน ${pr.plate} ใน ATMS` }
+        fleet = { name: atmsFleet ? name : "—", owner, lines: [], reason: atmsFleet ? `ยังไม่มีงบรายฟลีทของ ${name} เดือนนี้` : `ไม่พบฟลีทของทะเบียน ${pr.plate} ใน ATMS` }
       } else {
-        const rows = await atms.find({ ฟลีท: atmsFleet, ประเภทรถร่วม: "รถมีนา" }, { projection: { _id: 0, ทะเบียน: 1 } }).limit(1000).maxTimeMS(5000).toArray()
-        const plates = new Set(rows.map((r) => normPlate(r["ทะเบียน"])))
-        plates.add(pl)
-        const lines = checkPrFleet(pr, name, budget, plates, { by_plate: snap.by_plate ?? [], pending_prs: snap.pending_prs ?? [], cut: snap.cut },
-          (snap.pending_prs ?? []) as unknown as { code: string; plate: string; split?: Record<string, number> }[])
-        fleet = { name, lines, reason: lines.length ? null : "ใบนี้ไม่มีหมวดที่ตั้งงบรายฟลีทไว้" }
+        const lines = checkPrFleet(pr, { label: name, atms: atmsFleet, group: `${groupId}|บริษัท` }, budget,
+          { by_fleet: snap.by_fleet ?? [], pending_prs: snap.pending_prs ?? [], cut: snap.cut })
+        fleet = { name, owner, lines, reason: lines.length ? null : "ใบนี้ไม่มีหมวดที่ตั้งงบรายฟลีทไว้" }
       }
     }
     console.log(`budget-check ${doc.code}: ${result.notice?.code ?? result.lines.map((l) => l.state).join(",")} in ${Date.now() - started} ms`)
