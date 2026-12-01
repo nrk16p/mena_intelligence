@@ -8,7 +8,7 @@ import { AtmsError, readPr } from "@/lib/atms-doc"
 import { checkPr, checkPrFleet, docKind, fleetBudgetFor, fleetLabel, hasFleetTotals, normPlate, type FleetBudgetFile, type PlateMapEntry, type Snapshot } from "@/lib/budget-check"
 import fleetBudget from "@/app/budget-control/fleet-budget-2569.json"
 import { OWNERS, ownerOf, type Owner } from "@/lib/fleet-owners"
-import { canSeeBranch } from "@/lib/budget-access"
+import { canCheckPr } from "@/lib/budget-access"
 
 // เช็กงบจากเลข PR: read one PR live from ATMS, compare with the budget-control snapshot
 // (งบ − WD − DD − PR อนุมัติ − PR รอใบอื่น) and return the remark line to paste into the PR.
@@ -22,8 +22,9 @@ const fail = (status: number, error: string) => NextResponse.json({ success: fal
 export async function GET(req: NextRequest) {
   const session = await getServerSession(authOptions)
   const { allowedGroups } = await getUserPermissions(session?.user?.email)
-  if (!session || !canSeeBranch(allowedGroups, BRANCH)) return fail(403, "Forbidden") // ศลบ only for now
-  if (!isBiUser(session.user?.email)) return fail(403, "หน้านี้ยังทดลองอยู่ เปิดให้เฉพาะทีม BI")
+  if (!session) return fail(403, "Forbidden")
+  const bi = isBiUser(session.user?.email)
+  if (!canCheckPr(allowedGroups, bi)) return fail(403, "เช็กงบจากเลข PR เปิดให้ทีม BI กับทีม VS ลาดกระบัง")
 
   const doc = docKind(req.nextUrl.searchParams.get("doc") ?? "")
   if (!doc) return fail(400, "เลขเอกสารไม่ถูกรูปแบบ ตัวอย่าง LBPR26110482")
@@ -80,7 +81,10 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       success: true,
       kind: doc.kind,
-      doc: { code: pr.code, date: pr.date, plate: pr.plate, department: pr.department, total: pr.total, by: pr.requester, note: pr.note, approved: pr.approved, levelsDone: pr.levelsDone },
+      // a PR of another department: the VS team sees only that it isn't theirs, not who asked for what
+      doc: !bi && result.notice?.code === "other_dept"
+        ? { code: pr.code, date: pr.date, plate: "", department: pr.department, total: 0, by: "", note: "", approved: pr.approved, levelsDone: pr.levelsDone }
+        : { code: pr.code, date: pr.date, plate: pr.plate, department: pr.department, total: pr.total, by: pr.requester, note: pr.note, approved: pr.approved, levelsDone: pr.levelsDone },
       readAt,
       base: snap ? { month: snap.month, computedAt: snap.computed_at, cut: snap.cut, prAt: snap.sources?.pr_at ?? null } : null,
       ...result,

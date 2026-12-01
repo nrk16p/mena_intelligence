@@ -25,6 +25,14 @@ export function budgetScope(allowedGroups: readonly string[]): "all" | "vs" {
   return allowedGroups.includes("budget") ? "all" : "vs"
 }
 
+/**
+ * เช็กงบจากเลข PR (ATMS PRs of ยานยนต์ ลาดกระบัง only): the BI team with ศลบ access, and the ศลบ VS team
+ * (user 1/12/69). Other `budget` users don't get it yet.
+ */
+export function canCheckPr(allowedGroups: readonly string[], bi: boolean): boolean {
+  return bi ? canSeeBranch(allowedGroups, "ศลบ") : allowedGroups.includes("budget_vs_lb")
+}
+
 export function canSeeBranch(allowedGroups: readonly string[], branch: string): boolean {
   return (budgetBranches(allowedGroups) as string[]).includes(branch)
 }

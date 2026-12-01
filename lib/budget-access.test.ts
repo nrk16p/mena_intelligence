@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { budgetBranches, budgetScope, canSeeBranch, resolveBranch, snapshotForViewer } from "./budget-access"
+import { budgetBranches, budgetScope, canCheckPr, canSeeBranch, resolveBranch, snapshotForViewer } from "./budget-access"
 
 describe("budgetBranches", () => {
   it("budget sees both branches", () => {
@@ -73,5 +73,17 @@ describe("budgetScope", () => {
     expect(budgetScope(["budget"])).toBe("all")
     expect(budgetScope(["budget", "budget_vs_lb"])).toBe("all")
     expect(budgetScope(["budget_vs_sb"])).toBe("vs")
+  })
+})
+
+describe("canCheckPr", () => {
+  it("BI with ศลบ access, and the ศลบ VS team", () => {
+    expect(canCheckPr(["budget"], true)).toBe(true)
+    expect(canCheckPr(["budget_vs_lb"], false)).toBe(true)
+  })
+  it("not สสบ VS, not other budget users, not BI without ศลบ", () => {
+    expect(canCheckPr(["budget_vs_sb"], false)).toBe(false)
+    expect(canCheckPr(["budget"], false)).toBe(false)
+    expect(canCheckPr(["budget_vs_sb"], true)).toBe(false)
   })
 })

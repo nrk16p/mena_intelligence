@@ -91,7 +91,10 @@ function ResultCard({ card, onClose }: { card: Card; onClose: () => void }) {
             <span className="text-amber-700 dark:text-amber-400">PR · งบซ่อม/อะไหล่</span>
             <span className="ml-3 font-mono">{card.code}</span>
           </p>
-          {d && (
+          {d && !d.doc.by && d.notice?.code === "other_dept" && (
+            <p className="mt-0.5 text-[13px] text-gray-600 dark:text-gray-400">ออก {be(d.doc.date)} · แผนก {d.doc.department || "ไม่ระบุ"}</p>
+          )}
+          {d && !(!d.doc.by && d.notice?.code === "other_dept") && (
             <p className="mt-0.5 text-[13px] text-gray-600 dark:text-gray-400">
               ออก {be(d.doc.date)} · {d.doc.plate || "ไม่มีทะเบียน"}{d.fleet && d.fleet.name !== "—" ? ` · ${d.fleet.name}` : ""} · {d.group?.replace("|", " ") ?? "—"} · ยอด {fmt(d.doc.total)} ·{" "}
               {d.doc.approved ? "อนุมัติครบแล้ว" : d.doc.levelsDone ? `รออนุมัติ ผ่านแล้ว ${d.doc.levelsDone} ขั้น` : "รออนุมัติ ยังไม่มีใครกด"} · เปิดโดย {d.doc.by}

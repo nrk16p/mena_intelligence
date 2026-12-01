@@ -78,6 +78,7 @@ export default function BudgetControlPage() {
   const [branch, setBranch] = useState<Branch | null>(null)
   const [branches, setBranches] = useState<Branch[]>([])
   const [scope, setScope] = useState<"all" | "vs">("all")
+  const [canCheck, setCanCheck] = useState(false)
   const [month, setMonth] = useState<string>(() => new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 7))
   const [months, setMonths] = useState<string[]>([])
   const [data, setData] = useState<Snapshot | null>(null)
@@ -103,6 +104,7 @@ export default function BudgetControlPage() {
         setMonths(j.months ?? [])
         setBranches(j.branches ?? [])
         setScope(j.scope === "vs" ? "vs" : "all")
+        setCanCheck(j.canCheck === true)
         // no snapshot for this month yet (e.g. the 1st before 07:25): show the newest one instead
         if (!j.data && j.months?.length && !j.months.includes(month)) { setMonth(j.months[0]); return }
         setData(dropOutside(j.data))
@@ -187,9 +189,9 @@ export default function BudgetControlPage() {
             <div role="tablist" className="flex min-w-max items-end gap-6 px-1">
               {([
                 ["ภาพรวม", [["overview", "งบคงเหลือ", null]]],
-                ["ขาซื้อ · PR", [["check", "เช็กงบจากเลข PR", "bi"]]],
+                ["ขาซื้อ · PR", [["check", "เช็กงบจากเลข PR", "check"]]],
                 ["ตั้งงบ", [["age", "ปันตามอายุรถ", null], ["fleet", "งบรายฟลีท", "bi"]]],
-              ] as const).map(([cap, all], gi) => [cap, all.filter((it) => bi || it[2] !== "bi"), gi] as const).filter(([, items]) => items.length).map(([cap, items, gi]) => (
+              ] as const).map(([cap, all], gi) => [cap, all.filter((it) => (it[2] === "bi" ? bi : it[2] === "check" ? canCheck : true)), gi] as const).filter(([, items]) => items.length).map(([cap, items, gi]) => (
                 <div key={cap} className={`flex flex-col ${gi ? "border-l border-gray-200 pl-6 dark:border-white/10" : ""}`}>
                   <span className="mb-0.5 text-[11px] font-semibold tracking-wide text-gray-400 dark:text-gray-500">{cap}</span>
                   <div className="flex gap-1">
@@ -220,7 +222,7 @@ export default function BudgetControlPage() {
           {tab === "overview" && bi && shown === "fleet" && <FleetPivot cells={data.by_fleet} month={data.month} groupIds={BRANCH_GROUPS[data.branch] ?? ["ML", "MS"]} />}
           {tab === "overview" && bi && shown === "vs" && <VsPivot cells={data.by_fleet} month={data.month} />}
           {tab === "overview" && <TierLegend />}
-          {tab === "check" && <CheckTab />}
+          {tab === "check" && canCheck && <CheckTab />}
           {tab === "age" && <AgeSplitTab branch={data.branch} />}
           {tab === "fleet" && <FleetBudgetTab />}
         </>
