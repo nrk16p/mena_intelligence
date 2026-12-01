@@ -8,6 +8,7 @@ import { AtmsError, readPr } from "@/lib/atms-doc"
 import { checkPr, checkPrFleet, docKind, fleetBudgetFor, fleetLabel, hasFleetTotals, normPlate, type FleetBudgetFile, type PlateMapEntry, type Snapshot } from "@/lib/budget-check"
 import fleetBudget from "@/app/budget-control/fleet-budget-2569.json"
 import { OWNERS, ownerOf, type Owner } from "@/lib/fleet-owners"
+import { canSeeBranch } from "@/lib/budget-access"
 
 // เช็กงบจากเลข PR: read one PR live from ATMS, compare with the budget-control snapshot
 // (งบ − WD − DD − PR อนุมัติ − PR รอใบอื่น) and return the remark line to paste into the PR.
@@ -21,7 +22,7 @@ const fail = (status: number, error: string) => NextResponse.json({ success: fal
 export async function GET(req: NextRequest) {
   const session = await getServerSession(authOptions)
   const { allowedGroups } = await getUserPermissions(session?.user?.email)
-  if (!session || !allowedGroups.includes("budget")) return fail(403, "Forbidden")
+  if (!session || !canSeeBranch(allowedGroups, BRANCH)) return fail(403, "Forbidden") // ศลบ only for now
   if (!isBiUser(session.user?.email)) return fail(403, "หน้านี้ยังทดลองอยู่ เปิดให้เฉพาะทีม BI")
 
   const doc = docKind(req.nextUrl.searchParams.get("doc") ?? "")

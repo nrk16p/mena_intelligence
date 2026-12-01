@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest"
 import fs from "node:fs"
 import path from "node:path"
-import { ALL_PAGES, NAV_SECTIONS, PAGE_TYPES, findActive, searchPages, visibleSections } from "./nav"
+import { ALL_PAGES, NAV_SECTIONS, PAGE_TYPES, findActive, searchPages, sectionOf, visibleSections } from "./nav"
+import { VS_BUDGET_KEYS } from "./budget-access"
 
 const APP = path.resolve(__dirname, "../app")
 
@@ -41,12 +42,21 @@ describe("nav config", () => {
     }
   })
 
+  it("ควบคุมงบประมาณ: layout checks budgetBranches, and the menu keys are ones it knows", () => {
+    const layout = fs.readFileSync(path.join(APP, "budget-control", "layout.tsx"), "utf8")
+    expect(layout).toMatch(/budgetBranches\(allowedGroups\)/)
+    const pages = NAV_SECTIONS.flatMap((s) => s.pages).filter((p) => p.href === "/budget-control")
+    for (const p of pages) {
+      for (const k of p.perms ?? [p.perm]) expect(k === "budget" || k in VS_BUDGET_KEYS, k).toBe(true)
+    }
+  })
+
   it("names start with the word for their type", () => {
     const start: Record<string, RegExp> = {
       ติดตาม: /^(ภาพรวม|ควบคุม)/, KPI: /^KPI /, สาเหตุ: /^(วิเคราะห์|รายงาน)/, ค้นหา: /^ค้นหา/,
-      เครื่องมือ: /^(บันทึก|ปันส่วน|คำนวณ|ตั้งค่า)/,
+      เครื่องมือ: /^(บันทึก|ปันส่วน|คำนวณ|ตั้งค่า)/, VS: /^ควบคุม/,
     }
-    for (const p of ALL_PAGES) {
+    for (const p of NAV_SECTIONS.flatMap((s) => s.pages)) {
       expect(PAGE_TYPES).toContain(p.type)
       expect(p.label, p.href).toMatch(start[p.type])
     }
@@ -59,8 +69,28 @@ describe("ควบคุมงบประมาณ in two sections", () => {
     expect(where).toEqual(["exec", "repair"])
     expect(ALL_PAGES.filter((p) => p.href === "/budget-control")).toHaveLength(1)
   })
-  it("a user with only the budget group sees it in both", () => {
-    expect(visibleSections(["budget"]).map((s) => s.key)).toEqual(["exec", "repair"])
+  it("a user with only the budget group sees it under ผู้บริหาร", () => {
+    const s = visibleSections(["budget"])
+    expect(s.map((x) => x.key)).toEqual(["exec"])
+    expect(s[0].pages.map((p) => [p.href, p.type])).toEqual([["/budget-control", "ติดตาม"]])
+  })
+  for (const key of ["budget_vs_lb", "budget_vs_sb"]) {
+    it(`a VS user (${key}) sees only ยานยนต์ › VS › ควบคุมงบประมาณ`, () => {
+      const s = visibleSections([key])
+      expect(s.map((x) => x.key)).toEqual(["repair"])
+      expect(s[0].pages.map((p) => [p.href, p.type, p.label])).toEqual([["/budget-control", "VS", "ควบคุมงบประมาณ"]])
+    })
+  }
+  it("a VS user landing on the page gets the ยานยนต์ section, not ผู้บริหาร", () => {
+    const s = visibleSections(["budget_vs_sb"])
+    expect(findActive("/budget-control", s)?.section.key).toBe("repair")
+    expect(findActive("/budget-control", s)?.page.type).toBe("VS")
+    expect(sectionOf("/budget-control", s)?.key).toBe("repair")
+    expect(findActive("/budget-control")?.section.key).toBe("exec")
+  })
+  it("an admin (every group) sees it in both", () => {
+    const s = visibleSections(["budget", "budget_vs_lb", "budget_vs_sb", "ops"])
+    expect(s.filter((x) => x.pages.some((p) => p.href === "/budget-control")).map((x) => x.key)).toEqual(["exec", "repair"])
   })
 })
 

@@ -3,17 +3,21 @@ import { getServerSession } from "next-auth/next"
 import { authOptions } from "@/lib/auth"
 import { getUserPermissions } from "@/lib/permissions"
 import clientPromise from "@/lib/mongo"
+import { budgetBranches, resolveBranch, snapshotForViewer } from "@/lib/budget-access"
+import { isBiUser } from "@/lib/bi"
 
 // ควบคุมงบประมาณ: reads the snapshot the mena-backend-services job `budget-control` writes every hour
 // (analytics.budget_control_snapshots, one doc per branch × month). Nothing is computed here.
+// A user only gets the branches their groups allow: no branch asked → their first one; a branch they can't see → 403.
 export async function GET(req: NextRequest) {
   const session = await getServerSession(authOptions)
   const { allowedGroups } = await getUserPermissions(session?.user?.email)
-  if (!session || !allowedGroups.includes("budget")) {
+  const branch = resolveBranch(allowedGroups, req.nextUrl.searchParams.get("branch"))
+  if (!session || !branch) {
     return NextResponse.json({ success: false, error: "Forbidden" }, { status: 403 })
   }
+  const branches = budgetBranches(allowedGroups)
   try {
-    const branch = req.nextUrl.searchParams.get("branch") || "ศลบ"
     const month = req.nextUrl.searchParams.get("month")
     const col = (await clientPromise).db("analytics").collection("budget_control_snapshots")
     const months = await col
@@ -26,7 +30,9 @@ export async function GET(req: NextRequest) {
     const doc = pick
       ? await col.findOne({ _id: `${branch}|${pick}` as unknown as never }, { maxTimeMS: 10000 })
       : null
-    return NextResponse.json({ success: true, months: months.map((m) => m.month), data: doc })
+    // non-BI users get only what their view shows (see snapshotForViewer)
+    const data = snapshotForViewer(doc, isBiUser(session.user?.email))
+    return NextResponse.json({ success: true, branch, branches, months: months.map((m) => m.month), data })
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Internal Server Error"
     console.error("budget-control API error:", error)

@@ -9,14 +9,18 @@ import {
  * Sections are departments; inside, pages are grouped by analysis type. A page's name starts
  * with a word that tells its type (ภาพรวม/ควบคุม = ติดตาม, KPI, วิเคราะห์, ค้นหา, บันทึก/ปันส่วน/คำนวณ/ตั้งค่า).
  * `perm` is the existing permission group the page's layout checks — unchanged, so access stays the same.
+ * `perms` (optional) replaces `perm` for the menu: the page shows if the user has any one of them.
+ * Type "VS" is not an analysis type: it holds the pages opened to the ยานยนต์ VS team.
  */
-export type PageType = "ติดตาม" | "KPI" | "สาเหตุ" | "ค้นหา" | "เครื่องมือ"
+export type PageType = "ติดตาม" | "KPI" | "สาเหตุ" | "ค้นหา" | "เครื่องมือ" | "VS"
 
 export type NavPage = {
   href: string
   label: string
   type: PageType
   perm: string
+  /** any one of these groups shows the page in the menu (overrides `perm`) */
+  perms?: string[]
   icon: LucideIcon
   /** old English name and other words people search with */
   aka?: string
@@ -24,7 +28,7 @@ export type NavPage = {
 
 export type NavSection = { key: string; label: string; icon: LucideIcon; pages: NavPage[] }
 
-export const PAGE_TYPES: PageType[] = ["ติดตาม", "KPI", "สาเหตุ", "ค้นหา", "เครื่องมือ"]
+export const PAGE_TYPES: PageType[] = ["VS", "ติดตาม", "KPI", "สาเหตุ", "ค้นหา", "เครื่องมือ"]
 
 export const TYPE_HINT: Record<PageType, string> = {
   ติดตาม: "ดูทุกวัน มีอะไรผิดปกติ",
@@ -32,13 +36,18 @@ export const TYPE_HINT: Record<PageType, string> = {
   สาเหตุ: "เจาะหาสาเหตุ คันไหน อู่ไหน",
   ค้นหา: "หาเอกสาร หรือรถคันเดียว",
   เครื่องมือ: "คำนวณ บันทึก ตั้งค่า",
+  VS: "งานของทีม VS",
 }
 
 /** Types shown open in the sidebar by default; the rest start folded. */
-export const OPEN_TYPES: PageType[] = ["ติดตาม", "KPI"]
+export const OPEN_TYPES: PageType[] = ["VS", "ติดตาม", "KPI"]
 
-/** ควบคุมงบประมาณ sits under ผู้บริหาร and again under ยานยนต์ (user 1/12/69: opened to the ยานยนต์ team). Same page. */
+/**
+ * ควบคุมงบประมาณ sits under ผู้บริหาร (`budget`, both branches) and again under ยานยนต์ › VS for the VS team
+ * (user 1/12/69). Same page; the VS keys each open one branch (lib/budget-access.ts), the API enforces it.
+ */
 const BUDGET_PAGE: NavPage = { href: "/budget-control", label: "ควบคุมงบประมาณ", type: "ติดตาม", perm: "budget", icon: Calculator, aka: "Budget Control งบ PR WD DD" }
+const BUDGET_VS_PAGE: NavPage = { ...BUDGET_PAGE, type: "VS", perms: ["budget_vs_lb", "budget_vs_sb"], aka: "Budget Control งบ VS ยานยนต์" }
 
 export const NAV_SECTIONS: NavSection[] = [
   {
@@ -50,7 +59,7 @@ export const NAV_SECTIONS: NavSection[] = [
   },
   {
     key: "repair", label: "ยานยนต์ / ซ่อมบำรุง", icon: Wrench, pages: [
-      BUDGET_PAGE,
+      BUDGET_VS_PAGE,
       { href: "/cost", label: "ภาพรวมค่าซ่อมบำรุง", type: "ติดตาม", perm: "ops", icon: Warehouse, aka: "Cost Monitor ต้นทุนซ่อม" },
       { href: "/repeat-repair", label: "KPI งานซ่อมซ้ำ", type: "KPI", perm: "ops", icon: History, aka: "repeat repair ซ่อมซ้ำ" },
       { href: "/breakdown-rate", label: "KPI รถเสียระหว่างงาน", type: "KPI", perm: "vehicle", icon: Wrench, aka: "Breakdown Rate" },
@@ -115,11 +124,16 @@ export function uniquePages(pages: NavPage[]): NavPage[] {
   return pages.filter((p) => !seen.has(p.href) && !!seen.add(p.href))
 }
 
+export function canSeePage(p: NavPage, allowedGroups: Iterable<string>): boolean {
+  const allowed = new Set(allowedGroups)
+  return p.perms ? p.perms.some((g) => allowed.has(g)) : allowed.has(p.perm)
+}
+
 /** Sections with only the pages this user may open; empty sections dropped. */
 export function visibleSections(allowedGroups: string[]): NavSection[] {
   const allowed = new Set(allowedGroups)
   return NAV_SECTIONS
-    .map((s) => ({ ...s, pages: s.pages.filter((p) => allowed.has(p.perm)) }))
+    .map((s) => ({ ...s, pages: s.pages.filter((p) => canSeePage(p, allowed)) }))
     .filter((s) => s.pages.length > 0)
 }
 
@@ -127,9 +141,12 @@ export function isActivePath(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(href + "/")
 }
 
-/** The page and section the user is on, if any. */
-export function findActive(pathname: string): { section: NavSection; page: NavPage } | null {
-  for (const section of NAV_SECTIONS) {
+/**
+ * The page and section the user is on, if any. Pass the sections the user sees (visibleSections) so a page that
+ * sits in two sections opens the one they can see; default is every section.
+ */
+export function findActive(pathname: string, sections: NavSection[] = NAV_SECTIONS): { section: NavSection; page: NavPage } | null {
+  for (const section of sections) {
     const page = section.pages.find((p) => isActivePath(pathname, p.href))
     if (page) return { section, page }
   }
@@ -153,6 +170,6 @@ export function searchPages(query: string, pages: NavPage[]): NavPage[] {
   return scored.sort((a, b) => a.score - b.score).map((x) => x.p)
 }
 
-export function sectionOf(href: string): NavSection | undefined {
-  return NAV_SECTIONS.find((s) => s.pages.some((p) => p.href === href))
+export function sectionOf(href: string, sections: NavSection[] = NAV_SECTIONS): NavSection | undefined {
+  return sections.find((s) => s.pages.some((p) => p.href === href))
 }

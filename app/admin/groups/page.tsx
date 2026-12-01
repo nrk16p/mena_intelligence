@@ -13,6 +13,8 @@ const SECTION_KEYS = [
   { key: "safety",       label: "Safety" },
   { key: "gps",          label: "GPS" },
   { key: "budget",       label: "ควบคุมงบประมาณ" },
+  { key: "budget_vs_lb", label: "ควบคุมงบ · VS ลาดกระบัง (ศลบ)" },
+  { key: "budget_vs_sb", label: "ควบคุมงบ · VS สระบุรี (สสบ)" },
 ]
 
 type Group = {

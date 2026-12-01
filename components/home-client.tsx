@@ -6,7 +6,7 @@ import { useSession } from "next-auth/react"
 import { ArrowUpRight, Pin, Search } from "lucide-react"
 import { TypeTag } from "./type-tag"
 import { openPalette, usePins } from "./nav-prefs"
-import { ALL_PAGES, PAGE_TYPES, visibleSections, type NavPage } from "@/lib/nav"
+import { PAGE_TYPES, uniquePages, visibleSections, type NavPage } from "@/lib/nav"
 
 // ── Weather ────────────────────────────────────────────────────
 type Weather = { temp: number; code: number; humidity: number; wind: number }
@@ -129,9 +129,9 @@ function PageCard({ page, pinned, onTogglePin }: { page: NavPage; pinned: boolea
 export default function HomeClient({ allowedGroups }: { allowedGroups: string[] }) {
   const sections = useMemo(() => visibleSections(allowedGroups), [allowedGroups])
   const { pins, toggle, isPinned } = usePins()
-  const allowed = new Set(sections.flatMap((s) => s.pages.map((p) => p.href)))
-  const pinned = pins.map((h) => ALL_PAGES.find((p) => p.href === h)).filter((p): p is NavPage => !!p && allowed.has(p.href))
-  const total = allowed.size
+  const visiblePages = useMemo(() => uniquePages(sections.flatMap((s) => s.pages)), [sections])
+  const pinned = pins.map((h) => visiblePages.find((p) => p.href === h)).filter((p): p is NavPage => !!p)
+  const total = visiblePages.length
 
   return (
     <div className="mx-auto max-w-6xl space-y-8 pb-20">

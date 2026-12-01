@@ -5,6 +5,7 @@ import { getUserPermissions } from "@/lib/permissions"
 import clientPromise from "@/lib/mongo"
 import { isBiUser } from "@/lib/bi"
 import { OWNERS, validateOwners } from "@/lib/fleet-owners"
+import { canSeeBranch } from "@/lib/budget-access"
 
 // ผู้ดูแลฟลีท (ทีม VS): one doc per branch in analytics.fleet_owners. Until someone saves, the starting list in
 // lib/fleet-owners.ts is used. Only the BI team can save while the ตาม VS view is in preview.
@@ -18,7 +19,7 @@ const col = async () => (await clientPromise).db("analytics").collection<Doc>("f
 export async function GET() {
   const session = await getServerSession(authOptions)
   const { allowedGroups } = await getUserPermissions(session?.user?.email)
-  if (!session || !allowedGroups.includes("budget")) return fail(403, "Forbidden")
+  if (!session || !canSeeBranch(allowedGroups, BRANCH)) return fail(403, "Forbidden")
   try {
     const doc = await (await col()).findOne({ _id: BRANCH }, { maxTimeMS: 5000 })
     if (!doc) return NextResponse.json({ success: true, source: "default", owners: OWNERS, updatedAt: null })
@@ -34,7 +35,7 @@ export async function GET() {
 export async function PUT(req: NextRequest) {
   const session = await getServerSession(authOptions)
   const { allowedGroups } = await getUserPermissions(session?.user?.email)
-  if (!session || !allowedGroups.includes("budget")) return fail(403, "Forbidden")
+  if (!session || !canSeeBranch(allowedGroups, BRANCH)) return fail(403, "Forbidden")
   if (!isBiUser(session.user?.email)) return fail(403, "ตอนนี้แก้รายชื่อได้เฉพาะทีม BI")
   const body = await req.json().catch(() => null)
   const v = validateOwners(body?.owners)

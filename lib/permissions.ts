@@ -6,7 +6,7 @@ export type UserPermissions = {
   allowedGroups: string[]
 }
 
-const ALL_GROUPS = ["vehicle", "fuel", "ops", "mixer", "procurement", "maintenance", "safety", "gps", "budget", "admin"]
+const ALL_GROUPS = ["vehicle", "fuel", "ops", "mixer", "procurement", "maintenance", "safety", "gps", "budget", "budget_vs_lb", "budget_vs_sb", "admin"]
 
 export async function getUserPermissions(
   email: string | null | undefined

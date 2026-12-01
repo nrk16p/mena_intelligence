@@ -19,11 +19,11 @@ import { ThemeToggle } from "./theme-toggle"
 import { TypeTag } from "./type-tag"
 import { openPalette, usePins, useStoredState } from "./nav-prefs"
 import {
-  ALL_PAGES,
   OPEN_TYPES,
   PAGE_TYPES,
   findActive,
   isActivePath,
+  uniquePages,
   visibleSections,
   type NavPage,
   type PageType,
@@ -109,9 +109,10 @@ export function Sidebar({
   const { pins, toggle: togglePin, isPinned } = usePins()
 
   const sections = useMemo(() => visibleSections(allowedGroups), [allowedGroups])
-  const allowedHrefs = useMemo(() => new Set(sections.flatMap((s) => s.pages.map((p) => p.href))), [sections])
-  const pinnedPages = pins.map((h) => ALL_PAGES.find((p) => p.href === h)).filter((p): p is NavPage => !!p && allowedHrefs.has(p.href))
-  const active = findActive(pathname)
+  // a page may sit in two sections: look it up among the ones this user sees (e.g. ควบคุมงบประมาณ under VS)
+  const visiblePages = useMemo(() => uniquePages(sections.flatMap((s) => s.pages)), [sections])
+  const pinnedPages = pins.map((h) => visiblePages.find((p) => p.href === h)).filter((p): p is NavPage => !!p)
+  const active = findActive(pathname, sections)
 
   // One department open at a time: the one holding the current page, else the last one opened.
   const [lastOpen, setLastOpen] = useStoredState<string>("intel.nav.section", "")
@@ -119,7 +120,7 @@ export function Sidebar({
   useEffect(() => {
     if (active) setOpenSection(active.section.key)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pathname])
+  }, [pathname, active?.section.key])
   useEffect(() => {
     if (!active && lastOpen) setOpenSection((cur) => cur || lastOpen)
     // eslint-disable-next-line react-hooks/exhaustive-deps

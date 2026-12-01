@@ -1,0 +1,49 @@
+/**
+ * ควบคุมงบประมาณ: which branches a user may see.
+ * `budget` = both branches (ผู้บริหาร / BI). The VS keys give one branch each to the ยานยนต์ VS team.
+ */
+export type Branch = "ศลบ" | "สสบ"
+
+export const BRANCHES: Branch[] = ["ศลบ", "สสบ"]
+
+/** VS team permission keys → the branch each one opens. */
+export const VS_BUDGET_KEYS: Record<string, Branch> = {
+  budget_vs_lb: "ศลบ",
+  budget_vs_sb: "สสบ",
+}
+
+/** Branches this user may see, in display order; [] = no access to the page. */
+export function budgetBranches(allowedGroups: readonly string[]): Branch[] {
+  const groups = new Set(allowedGroups)
+  // `budget` first: it wins over any VS key (admins get every key, `budget` included)
+  if (groups.has("budget")) return [...BRANCHES]
+  return BRANCHES.filter((b) => Object.entries(VS_BUDGET_KEYS).some(([k, v]) => v === b && groups.has(k)))
+}
+
+export function canSeeBranch(allowedGroups: readonly string[], branch: string): boolean {
+  return (budgetBranches(allowedGroups) as string[]).includes(branch)
+}
+
+/**
+ * The branch to serve. No branch asked → the user's first allowed one. A branch asked that the user can't see
+ * (or that doesn't exist) → null, and the route answers 403. Also null when the user has no budget access at all.
+ */
+export function resolveBranch(allowedGroups: readonly string[], requested: string | null | undefined): Branch | null {
+  const allowed = budgetBranches(allowedGroups)
+  if (!requested) return allowed[0] ?? null
+  return allowed.find((b) => b === requested) ?? null
+}
+
+/** Snapshot fields the non-BI page reads (header, source times, the group × category rows). */
+const VIEWER_FIELDS = ["branch", "month", "cut", "computed_at", "pace", "sources", "rows"] as const
+
+/**
+ * What the main route sends. The BI team gets the whole snapshot (their preview views use by_fleet etc.).
+ * Everyone else gets only VIEWER_FIELDS: no PR lists, open DD lines, per-plate or per-fleet figures.
+ */
+export function snapshotForViewer<T extends Record<string, unknown>>(doc: T | null, bi: boolean): Partial<T> | null {
+  if (!doc || bi) return doc
+  const out: Partial<T> = {}
+  for (const k of VIEWER_FIELDS) if (k in doc) out[k as keyof T] = doc[k as keyof T]
+  return out
+}

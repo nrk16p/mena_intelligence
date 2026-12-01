@@ -7,6 +7,7 @@ const STYLE: Record<PageType, string> = {
   สาเหตุ: "bg-violet-50 text-violet-800 dark:bg-violet-950/60 dark:text-violet-300",
   ค้นหา: "bg-gray-100 text-gray-700 dark:bg-white/8 dark:text-gray-300",
   เครื่องมือ: "bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300",
+  VS: "bg-cyan-50 text-cyan-800 dark:bg-cyan-950/60 dark:text-cyan-300",
 }
 
 /** Small label naming a page's analysis type; the hint shows on hover. */

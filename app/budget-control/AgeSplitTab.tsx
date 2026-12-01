@@ -45,7 +45,7 @@ const sum = (rows: AgeSplitRow[]): Sum => rows.reduce((a, r) => ({
   budYear: a.budYear + r.budget_year, budYtd: a.budYtd + r.budget_ytd, actual: a.actual + r.actual_ytd,
 }), { cost: 0, tm: 0, share: 0, budYear: 0, budYtd: 0, actual: 0 })
 
-export default function AgeSplitTab() {
+export default function AgeSplitTab({ branch }: { branch: string }) {
   const [doc, setDoc] = useState<AgeSplitDoc | null>(null)
   const [state, setState] = useState<"loading" | "ok" | "error">("loading")
   const [error, setError] = useState("")
@@ -53,7 +53,7 @@ export default function AgeSplitTab() {
 
   useEffect(() => {
     let alive = true
-    fetch(`/api/budget-control/age-split?branch=${encodeURIComponent("ศลบ")}`, { cache: "no-store" })
+    fetch(`/api/budget-control/age-split?branch=${encodeURIComponent(branch)}`, { cache: "no-store" })
       .then((r) => r.json())
       .then((j) => {
         if (!alive) return
@@ -63,7 +63,7 @@ export default function AgeSplitTab() {
       })
       .catch((e: Error) => { if (alive) { setError(e.message); setState("error") } })
     return () => { alive = false }
-  }, [reload])
+  }, [branch, reload])
 
   if (state === "loading") {
     return (

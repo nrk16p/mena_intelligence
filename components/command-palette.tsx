@@ -16,7 +16,8 @@ export function CommandPalette({ allowedGroups }: { allowedGroups: string[] }) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
-  const pages = useMemo(() => uniquePages(visibleSections(allowedGroups).flatMap((s) => s.pages)), [allowedGroups])
+  const sections = useMemo(() => visibleSections(allowedGroups), [allowedGroups])
+  const pages = useMemo(() => uniquePages(sections.flatMap((s) => s.pages)), [sections])
   const results = useMemo(() => searchPages(query, pages).slice(0, 12), [query, pages])
 
   useEffect(() => {
@@ -100,7 +101,7 @@ export function CommandPalette({ allowedGroups }: { allowedGroups: string[] }) {
           >
             <TypeTag type={p.type} />
             <span className="flex-1 truncate text-[14px] text-gray-900 dark:text-gray-100">{p.label}</span>
-            <span className="shrink-0 text-[12px] text-gray-500 dark:text-gray-400">{sectionOf(p.href)?.label}</span>
+            <span className="shrink-0 text-[12px] text-gray-500 dark:text-gray-400">{sectionOf(p.href, sections)?.label}</span>
             {i === index && <CornerDownLeft size={13} className="shrink-0 text-gray-400" aria-hidden="true" />}
           </li>
         ))}

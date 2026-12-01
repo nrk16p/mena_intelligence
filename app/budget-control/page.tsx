@@ -13,6 +13,9 @@ import { FragmentRows, PivotLine, TH, type Cell } from "./PivotLine"
 import { TIER, TierLegend } from "./UsageMeter"
 import VsPivot from "./VsPivot"
 import { CATEGORIES, fleetPivot, usageTier, type FleetBudgetFile, type FleetCellIn } from "@/lib/budget-check"
+import type { Branch } from "@/lib/budget-access"
+
+const BRANCH_LABEL: Record<Branch, string> = { ศลบ: "ลาดกระบัง · ศลบ", สสบ: "สระบุรี · สสบ" }
 
 // ── Snapshot shape (written by mena-backend-services job `budget-control`) ──
 type Category = "ซ่อม" | "PM" | "ยาง"
@@ -23,7 +26,8 @@ type PlateRow = { plate: string; group: string; wd: number; dd_open: number; pr_
 type Snapshot = {
   branch: string; month: string; cut: string; computed_at: string; pace: number
   sources: { wd_at: string | null; pr_at: string | null; po_at: string | null; dd_at: string | null; budget_at: string | null; plates_from: string | null; daily_to?: string | null; budget_lines: number }
-  rows: Row[]; pending_prs: Pending[]; dd_open_lines: OpenLine[]; by_plate: PlateRow[]; by_fleet?: FleetCellIn[]
+  // the API sends pending_prs / dd_open_lines / by_plate / by_fleet / owner_switched to the BI team only
+  rows: Row[]; pending_prs?: Pending[]; dd_open_lines?: OpenLine[]; by_plate?: PlateRow[]; by_fleet?: FleetCellIn[]
   owner_switched?: Switched[]
 }
 type Switched = { plate: string; changes: { from: string; group: string }[] }
@@ -49,8 +53,8 @@ const short = (n: number) => {
 /** Plates outside the GPM mixer list (group "อื่น") are not shown anywhere on this page. */
 const dropOutside = (s: Snapshot | null): Snapshot | null => {
   if (!s) return s
-  const keep = <T extends { group: string }>(a: T[]) => a.filter((x) => x.group !== "อื่น")
-  return { ...s, rows: keep(s.rows), pending_prs: keep(s.pending_prs), dd_open_lines: keep(s.dd_open_lines), by_plate: keep(s.by_plate),
+  const keep = <T extends { group: string }>(a: T[] | undefined) => a?.filter((x) => x.group !== "อื่น")
+  return { ...s, rows: keep(s.rows) ?? [], pending_prs: keep(s.pending_prs), dd_open_lines: keep(s.dd_open_lines), by_plate: keep(s.by_plate),
     owner_switched: s.owner_switched?.map((w) => ({ ...w, changes: w.changes.filter((c) => c.group !== "อื่น") })).filter((w) => w.changes.length > 1) }
 }
 const ddmm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`
@@ -70,7 +74,9 @@ const sumCells = (rows: Row[]): Cell => rows.reduce((a, r) => ({ budget: a.budge
 // ── Page ───────────────────────────────────────────────────────
 export default function BudgetControlPage() {
   // open on this month (Bangkok); a later month may already have a snapshot (budget only) but is not the default
-  const [branch, setBranch] = useState<"ศลบ" | "สสบ">("ศลบ")
+  // null = let the API pick the user's first allowed branch (a สสบ-only user never asks for ศลบ)
+  const [branch, setBranch] = useState<Branch | null>(null)
+  const [branches, setBranches] = useState<Branch[]>([])
   const [month, setMonth] = useState<string>(() => new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 7))
   const [months, setMonths] = useState<string[]>([])
   const [data, setData] = useState<Snapshot | null>(null)
@@ -85,12 +91,16 @@ export default function BudgetControlPage() {
 
   useEffect(() => {
     let alive = true
-    fetch(`/api/budget-control?branch=${encodeURIComponent(branch)}${month ? `&month=${month}` : ""}`, { cache: "no-store" })
+    const q = new URLSearchParams()
+    if (branch) q.set("branch", branch)
+    if (month) q.set("month", month)
+    fetch(`/api/budget-control?${q}`, { cache: "no-store" })
       .then((r) => r.json())
       .then((j) => {
         if (!alive) return
         if (!j.success) throw new Error(j.error || "โหลดข้อมูลไม่สำเร็จ")
         setMonths(j.months ?? [])
+        setBranches(j.branches ?? [])
         // no snapshot for this month yet (e.g. the 1st before 07:25): show the newest one instead
         if (!j.data && j.months?.length && !j.months.includes(month)) { setMonth(j.months[0]); return }
         setData(dropOutside(j.data))
@@ -101,6 +111,7 @@ export default function BudgetControlPage() {
   }, [branch, month, reload])
 
   const computed = bkk(data?.computed_at ?? null)
+  const activeBranch = branch ?? (data?.branch as Branch | undefined) ?? null
   const shown = view === "vs" && data?.branch !== "ศลบ" ? "group" : view // ทีม VS ดูแลแค่ ML / MS ลาดกระบัง
   const stale = data && data.pace < 1 && ageH(computed) > 2
 
@@ -118,13 +129,17 @@ export default function BudgetControlPage() {
       <section aria-label="ตัวกรอง" className="flex flex-wrap items-center gap-x-5 gap-y-3 rounded-2xl border border-gray-200 bg-white px-4 py-3 dark:border-white/8 dark:bg-[#0d0f18]">
         <div className="flex items-center gap-2">
           <span className="text-[12px] text-gray-500 dark:text-gray-400">สาขา</span>
-          <div role="radiogroup" aria-label="สาขา" className="inline-flex gap-0.5 rounded-xl bg-gray-100 p-1 dark:bg-white/5">
-            {([["ศลบ", "ลาดกระบัง · ศลบ"], ["สสบ", "สระบุรี · สสบ"]] as const).map(([k, label]) => (
-              <button key={k} type="button" role="radio" aria-checked={branch === k}
-                onClick={() => { if (branch !== k) { setState("loading"); setData(null); setBranch(k) } }}
-                className={`rounded-lg px-3.5 py-1.5 text-[13px] ${branch === k ? "bg-white font-semibold text-emerald-800 ring-1 ring-emerald-200 dark:bg-[#14161f] dark:text-emerald-300 dark:ring-emerald-800/50" : "text-gray-600 dark:text-gray-400"}`}>{label}</button>
-            ))}
-          </div>
+          {branches.length > 1 ? (
+            <div role="radiogroup" aria-label="สาขา" className="inline-flex gap-0.5 rounded-xl bg-gray-100 p-1 dark:bg-white/5">
+              {branches.map((k) => (
+                <button key={k} type="button" role="radio" aria-checked={activeBranch === k}
+                  onClick={() => { if (activeBranch !== k) { setState("loading"); setData(null); setBranch(k) } }}
+                  className={`rounded-lg px-3.5 py-1.5 text-[13px] ${activeBranch === k ? "bg-white font-semibold text-emerald-800 ring-1 ring-emerald-200 dark:bg-[#14161f] dark:text-emerald-300 dark:ring-emerald-800/50" : "text-gray-600 dark:text-gray-400"}`}>{BRANCH_LABEL[k]}</button>
+              ))}
+            </div>
+          ) : activeBranch ? (
+            <span className="text-[13px] font-semibold text-gray-800 dark:text-gray-200">{BRANCH_LABEL[activeBranch]}</span>
+          ) : null}
         </div>
         <div className="flex items-center gap-2">
           <span id="bc-month-label" className="text-[12px] text-gray-500 dark:text-gray-400">เดือน</span>
@@ -204,7 +219,7 @@ export default function BudgetControlPage() {
           {tab === "overview" && bi && shown === "vs" && <VsPivot cells={data.by_fleet} month={data.month} />}
           {tab === "overview" && <TierLegend />}
           {tab === "check" && <CheckTab />}
-          {tab === "age" && <AgeSplitTab />}
+          {tab === "age" && <AgeSplitTab branch={data.branch} />}
           {tab === "fleet" && <FleetBudgetTab />}
         </>
       )}
