@@ -37,16 +37,20 @@ export const TYPE_HINT: Record<PageType, string> = {
 /** Types shown open in the sidebar by default; the rest start folded. */
 export const OPEN_TYPES: PageType[] = ["ติดตาม", "KPI"]
 
+/** ควบคุมงบประมาณ sits under ผู้บริหาร and again under ยานยนต์ (user 1/12/69: opened to the ยานยนต์ team). Same page. */
+const BUDGET_PAGE: NavPage = { href: "/budget-control", label: "ควบคุมงบประมาณ", type: "ติดตาม", perm: "budget", icon: Calculator, aka: "Budget Control งบ PR WD DD" }
+
 export const NAV_SECTIONS: NavSection[] = [
   {
     key: "exec", label: "ผู้บริหาร", icon: BarChart3, pages: [
-      { href: "/budget-control", label: "ควบคุมงบประมาณ", type: "ติดตาม", perm: "budget", icon: Calculator, aka: "Budget Control งบ PR WD DD" },
+      BUDGET_PAGE,
       { href: "/fleet-report", label: "ภาพรวมฟลีท", type: "ติดตาม", perm: "vehicle", icon: FileText, aka: "Fleet Report" },
       { href: "/cost-report", label: "รายงานประจำเดือน (MM)", type: "สาเหตุ", perm: "ops", icon: BarChart3, aka: "MM Report cost group" },
     ],
   },
   {
     key: "repair", label: "ยานยนต์ / ซ่อมบำรุง", icon: Wrench, pages: [
+      BUDGET_PAGE,
       { href: "/cost", label: "ภาพรวมค่าซ่อมบำรุง", type: "ติดตาม", perm: "ops", icon: Warehouse, aka: "Cost Monitor ต้นทุนซ่อม" },
       { href: "/repeat-repair", label: "KPI งานซ่อมซ้ำ", type: "KPI", perm: "ops", icon: History, aka: "repeat repair ซ่อมซ้ำ" },
       { href: "/breakdown-rate", label: "KPI รถเสียระหว่างงาน", type: "KPI", perm: "vehicle", icon: Wrench, aka: "Breakdown Rate" },
@@ -103,7 +107,13 @@ export const NAV_SECTIONS: NavSection[] = [
   },
 ]
 
-export const ALL_PAGES: NavPage[] = NAV_SECTIONS.flatMap((s) => s.pages)
+/** Every page once (a page may sit in more than one section). */
+export const ALL_PAGES: NavPage[] = uniquePages(NAV_SECTIONS.flatMap((s) => s.pages))
+
+export function uniquePages(pages: NavPage[]): NavPage[] {
+  const seen = new Set<string>()
+  return pages.filter((p) => !seen.has(p.href) && !!seen.add(p.href))
+}
 
 /** Sections with only the pages this user may open; empty sections dropped. */
 export function visibleSections(allowedGroups: string[]): NavSection[] {

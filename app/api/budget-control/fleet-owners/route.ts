@@ -24,8 +24,10 @@ export async function GET() {
     if (!doc) return NextResponse.json({ success: true, source: "default", owners: OWNERS, updatedAt: null })
     return NextResponse.json({ success: true, source: "saved", owners: doc.owners, updatedAt: doc.updated_at })
   } catch (error: unknown) {
+    // Don't take the ตาม VS table down with it: fall back to the starting list and say why (error class only).
     console.error("fleet-owners GET:", error instanceof Error ? error.message : error)
-    return fail(500, "โหลดรายชื่อผู้ดูแลไม่สำเร็จ")
+    const e = error as { codeName?: string; name?: string }
+    return NextResponse.json({ success: true, source: "default", owners: OWNERS, updatedAt: null, warn: e?.codeName ?? e?.name ?? "error" })
   }
 }
 

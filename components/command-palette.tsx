@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { CornerDownLeft, Search } from "lucide-react"
 import { TypeTag } from "./type-tag"
 import { OPEN_PALETTE_EVENT } from "./nav-prefs"
-import { searchPages, sectionOf, visibleSections } from "@/lib/nav"
+import { searchPages, sectionOf, uniquePages, visibleSections } from "@/lib/nav"
 
 /** ⌘K / Ctrl+K: jump to any page the user may open, by Thai name, old English name or path. */
 export function CommandPalette({ allowedGroups }: { allowedGroups: string[] }) {
@@ -16,7 +16,7 @@ export function CommandPalette({ allowedGroups }: { allowedGroups: string[] }) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
-  const pages = useMemo(() => visibleSections(allowedGroups).flatMap((s) => s.pages), [allowedGroups])
+  const pages = useMemo(() => uniquePages(visibleSections(allowedGroups).flatMap((s) => s.pages)), [allowedGroups])
   const results = useMemo(() => searchPages(query, pages).slice(0, 12), [query, pages])
 
   useEffect(() => {

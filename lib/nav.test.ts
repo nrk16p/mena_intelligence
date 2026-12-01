@@ -20,7 +20,11 @@ function layoutGroup(href: string): string | null {
 }
 
 describe("nav config", () => {
-  it("every page exists and appears once", () => {
+  it("every page exists and appears once per section", () => {
+    for (const s of NAV_SECTIONS) {
+      const inSection = s.pages.map((p) => p.href)
+      expect(new Set(inSection).size, s.key).toBe(inSection.length)
+    }
     const hrefs = ALL_PAGES.map((p) => p.href)
     expect(new Set(hrefs).size).toBe(hrefs.length)
     for (const h of hrefs) expect(fs.existsSync(path.join(APP, h, "page.tsx")), h).toBe(true)
@@ -46,6 +50,17 @@ describe("nav config", () => {
       expect(PAGE_TYPES).toContain(p.type)
       expect(p.label, p.href).toMatch(start[p.type])
     }
+  })
+})
+
+describe("ควบคุมงบประมาณ in two sections", () => {
+  it("shows under ผู้บริหาร and ยานยนต์, counted once in ALL_PAGES", () => {
+    const where = NAV_SECTIONS.filter((s) => s.pages.some((p) => p.href === "/budget-control")).map((s) => s.key)
+    expect(where).toEqual(["exec", "repair"])
+    expect(ALL_PAGES.filter((p) => p.href === "/budget-control")).toHaveLength(1)
+  })
+  it("a user with only the budget group sees it in both", () => {
+    expect(visibleSections(["budget"]).map((s) => s.key)).toEqual(["exec", "repair"])
   })
 })
 

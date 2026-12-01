@@ -17,8 +17,9 @@ export default function VsPivot({ cells, month }: { cells: FleetCellIn[] | undef
   const rows = useMemo(() => fleetPivot(cells ?? [], fleetBudget as FleetBudgetFile, month, false, ["ML", "MS"]), [cells, month])
   const [saved, setSaved] = useState<Owner[] | null>(null)
   const [draft, setDraft] = useState<Owner[]>([])
-  const [meta, setMeta] = useState<{ source: string; updatedAt: string | null }>({ source: "default", updatedAt: null })
+  const [meta, setMeta] = useState<{ source: string; updatedAt: string | null; warn?: string }>({ source: "default", updatedAt: null })
   const [load, setLoad] = useState<"loading" | "ok" | "error">("loading")
+  const [loadErr, setLoadErr] = useState("")
   const [saving, setSaving] = useState(false)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [open, setOpen] = useState<Record<string, boolean>>({})
@@ -26,14 +27,17 @@ export default function VsPivot({ cells, month }: { cells: FleetCellIn[] | undef
   useEffect(() => {
     let alive = true
     fetch("/api/budget-control/fleet-owners", { cache: "no-store" })
-      .then((r) => r.json())
+      .then(async (r) => {
+        const j = await r.json().catch(() => null)
+        if (!j?.success) throw new Error(`${r.status} ${j?.error ?? ""}`.trim())
+        return j
+      })
       .then((j) => {
         if (!alive) return
-        if (!j.success) throw new Error(j.error)
         const list = (j.owners as Owner[]).map((o) => ({ nick: o.nick, fleets: [...o.fleets] }))
-        setSaved(list); setDraft(list); setMeta({ source: j.source, updatedAt: j.updatedAt }); setLoad("ok")
+        setSaved(list); setDraft(list); setMeta({ source: j.source, updatedAt: j.updatedAt, warn: j.warn }); setLoad("ok")
       })
-      .catch(() => { if (alive) setLoad("error") })
+      .catch((e) => { if (alive) { setLoadErr(e instanceof Error ? e.message : ""); setLoad("error") } })
     return () => { alive = false }
   }, [])
 
@@ -41,7 +45,7 @@ export default function VsPivot({ cells, month }: { cells: FleetCellIn[] | undef
     return <p className="rounded-xl border border-gray-200 bg-white p-4 text-[14px] text-gray-700 dark:border-white/8 dark:bg-[#0d0f18] dark:text-gray-300">ยอดรายฟลีทยังไม่พร้อม รอรอบคำนวณถัดไป (ทุกชั่วโมง 07:25–20:25)</p>
   }
   if (load === "loading") return <div aria-busy="true" className="h-80 animate-pulse rounded-xl bg-gray-100 motion-reduce:animate-none dark:bg-white/5" />
-  if (load === "error") return <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-[14px] text-red-800 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-200">โหลดรายชื่อผู้ดูแลไม่ได้ ลองรีเฟรชหน้าอีกครั้ง</p>
+  if (load === "error") return <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-[14px] text-red-800 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-200">โหลดรายชื่อผู้ดูแลไม่ได้ ลองรีเฟรชหน้าอีกครั้ง{loadErr && <span className="ml-1 text-[12px] opacity-70">({loadErr})</span>}</p>
 
   const move = (atms: string, to: number | null) => {
     setMsg(null)
@@ -78,7 +82,7 @@ export default function VsPivot({ cells, month }: { cells: FleetCellIn[] | undef
 
   return (
     <div className="grid gap-3">
-      <OwnerEditor draft={draft} saved={saved ?? []} rows={rows} source={meta.source} when={when} saving={saving} msg={msg}
+      <OwnerEditor draft={draft} saved={saved ?? []} rows={rows} source={meta.source} warn={meta.warn} when={when} saving={saving} msg={msg}
         onRename={rename} onRemove={remove} onAdd={add} onMove={move} onReset={() => { setDraft(saved ?? []); setMsg(null) }} onSave={save} />
 
       <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white dark:border-white/8 dark:bg-[#0d0f18]">
