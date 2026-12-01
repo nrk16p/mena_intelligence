@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { budgetBranches, canSeeBranch, resolveBranch, snapshotForViewer } from "./budget-access"
+import { budgetBranches, budgetScope, canSeeBranch, resolveBranch, snapshotForViewer } from "./budget-access"
 
 describe("budgetBranches", () => {
   it("budget sees both branches", () => {
@@ -65,5 +65,13 @@ describe("snapshotForViewer", () => {
   })
   it("passes null through", () => {
     expect(snapshotForViewer(null, false)).toBeNull()
+  })
+})
+
+describe("budgetScope", () => {
+  it("budget (and admins) = all, VS keys only = vs", () => {
+    expect(budgetScope(["budget"])).toBe("all")
+    expect(budgetScope(["budget", "budget_vs_lb"])).toBe("all")
+    expect(budgetScope(["budget_vs_sb"])).toBe("vs")
   })
 })

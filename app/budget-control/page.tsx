@@ -77,6 +77,7 @@ export default function BudgetControlPage() {
   // null = let the API pick the user's first allowed branch (a สสบ-only user never asks for ศลบ)
   const [branch, setBranch] = useState<Branch | null>(null)
   const [branches, setBranches] = useState<Branch[]>([])
+  const [scope, setScope] = useState<"all" | "vs">("all")
   const [month, setMonth] = useState<string>(() => new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 7))
   const [months, setMonths] = useState<string[]>([])
   const [data, setData] = useState<Snapshot | null>(null)
@@ -101,6 +102,7 @@ export default function BudgetControlPage() {
         if (!j.success) throw new Error(j.error || "โหลดข้อมูลไม่สำเร็จ")
         setMonths(j.months ?? [])
         setBranches(j.branches ?? [])
+        setScope(j.scope === "vs" ? "vs" : "all")
         // no snapshot for this month yet (e.g. the 1st before 07:25): show the newest one instead
         if (!j.data && j.months?.length && !j.months.includes(month)) { setMonth(j.months[0]); return }
         setData(dropOutside(j.data))
@@ -120,7 +122,7 @@ export default function BudgetControlPage() {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <nav aria-label="ตำแหน่ง" className="text-[13px] text-gray-500 dark:text-gray-400">
-            <Link href="/" className="hover:text-gray-800 dark:hover:text-gray-200">หน้าแรก</Link> / ผู้บริหาร
+            <Link href="/" className="hover:text-gray-800 dark:hover:text-gray-200">หน้าแรก</Link> / {scope === "vs" ? "ยานยนต์ / ซ่อมบำรุง · VS" : "ผู้บริหาร"}
           </nav>
           <h1 className="text-2xl font-bold text-gray-900 dark:text-white">ควบคุมงบประมาณ</h1>
         </div>

@@ -20,6 +20,11 @@ export function budgetBranches(allowedGroups: readonly string[]): Branch[] {
   return BRANCHES.filter((b) => Object.entries(VS_BUDGET_KEYS).some(([k, v]) => v === b && groups.has(k)))
 }
 
+/** "all" = ผู้บริหาร / BI (`budget`), "vs" = ทีม VS ยานยนต์ (VS keys only). Picks the breadcrumb section. */
+export function budgetScope(allowedGroups: readonly string[]): "all" | "vs" {
+  return allowedGroups.includes("budget") ? "all" : "vs"
+}
+
 export function canSeeBranch(allowedGroups: readonly string[], branch: string): boolean {
   return (budgetBranches(allowedGroups) as string[]).includes(branch)
 }

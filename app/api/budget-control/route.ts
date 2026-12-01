@@ -3,7 +3,7 @@ import { getServerSession } from "next-auth/next"
 import { authOptions } from "@/lib/auth"
 import { getUserPermissions } from "@/lib/permissions"
 import clientPromise from "@/lib/mongo"
-import { budgetBranches, resolveBranch, snapshotForViewer } from "@/lib/budget-access"
+import { budgetBranches, budgetScope, resolveBranch, snapshotForViewer } from "@/lib/budget-access"
 import { isBiUser } from "@/lib/bi"
 
 // ควบคุมงบประมาณ: reads the snapshot the mena-backend-services job `budget-control` writes every hour
@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
       : null
     // non-BI users get only what their view shows (see snapshotForViewer)
     const data = snapshotForViewer(doc, isBiUser(session.user?.email))
-    return NextResponse.json({ success: true, branch, branches, months: months.map((m) => m.month), data })
+    return NextResponse.json({ success: true, branch, branches, scope: budgetScope(allowedGroups), months: months.map((m) => m.month), data })
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Internal Server Error"
     console.error("budget-control API error:", error)

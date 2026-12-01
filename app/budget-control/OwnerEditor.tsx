@@ -65,7 +65,7 @@ export function OwnerEditor({ draft, saved, rows, source, warn, when, saving, ms
             className="inline-flex h-8 items-center gap-1.5 rounded border border-gray-300 bg-white px-2.5 text-[13px] font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-40 dark:border-white/15 dark:bg-white/5 dark:text-gray-300 dark:hover:bg-white/10">
             <RotateCcw size={14} aria-hidden="true" /> ยกเลิกที่แก้
           </button>
-          <button type="button" onClick={onSave} disabled={!dirty || saving}
+          <button type="button" onClick={onSave} disabled={!dirty || saving || !!warn} title={warn ? "อ่านรายชื่อที่บันทึกไว้ไม่ได้ บันทึกตอนนี้จะทับของเดิม รีเฟรชก่อน" : undefined}
             className="inline-flex h-8 items-center gap-1.5 rounded bg-blue-700 px-3 text-[13px] font-semibold text-white hover:bg-blue-800 disabled:opacity-40 dark:bg-blue-600 dark:hover:bg-blue-500">
             {saving ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Save size={14} aria-hidden="true" />}
             บันทึก
@@ -167,7 +167,7 @@ export function OwnerEditor({ draft, saved, rows, source, warn, when, saving, ms
         {msg ? (
           <span role="status" className={`ml-auto font-medium ${msg.ok ? "text-emerald-700 dark:text-emerald-400" : "text-red-700 dark:text-red-400"}`}>{msg.text}</span>
         ) : warn ? (
-          <span className="ml-auto text-amber-700 dark:text-amber-400">อ่านรายชื่อที่บันทึกไว้ไม่ได้ ใช้รายชื่อตั้งต้นไปก่อน ({warn})</span>
+          <span className="ml-auto text-amber-700 dark:text-amber-400">อ่านรายชื่อที่บันทึกไว้ไม่ได้ ใช้รายชื่อตั้งต้นไปก่อน บันทึกไม่ได้จนกว่าจะรีเฟรชแล้วอ่านได้ ({warn})</span>
         ) : dirty ? (
           <span className="ml-auto text-amber-700 dark:text-amber-400">กดบันทึกแล้วทุกคนจะเห็นรายชื่อใหม่</span>
         ) : null}
