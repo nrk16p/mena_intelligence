@@ -83,6 +83,12 @@ describe("checkPr", () => {
     const r = checkPr(pr(), snap(), null)
     expect(r.lines[0].used).toBe(700_000)
   })
+  it("PR approved in the 3 months before, goods not in yet, comes off this month's balance", () => {
+    const s = snap()
+    s.rows[0] = { ...s.rows[0], pr_carry: 80_000 }
+    const r = checkPr(pr(), s, null)
+    expect(r.lines[0]).toMatchObject({ pr: 180_000, used: 780_000, before: 220_000, after: 175_000 })
+  })
   it("over: PR 350,000 goes over by 50,000", () => {
     const r = checkPr(pr({ total: 350_000, items: [{ group: "ระบบเกียร์", total: 350_000 }] }), snap(), null)
     expect(r.lines[0]).toMatchObject({ after: -50_000, state: "over" })
@@ -239,9 +245,9 @@ describe("fleetPivot", () => {
     const rows = fleetPivot([cell("ML|บริษัท", "รถขาย", "ซ่อม", 4728), cell("ML|บริษัท", "Asia", "ซ่อม", 1)], file, "2026-11", true)
     expect(rows.some((r) => r.fleet.startsWith("รถขาย"))).toBe(false)
   })
-  it("carry = PR approved in the 3 months before, per fleet, kept out of the PR column", () => {
+  it("carry = PR approved in the 3 months before, per fleet, counted inside PR อนุมัติ", () => {
     const rows = fleetPivot([{ ...cell("ML|บริษัท", "Asia", "ซ่อม", 0, 0, 20), pr_carry: 35 }, { ...cell("ML|บริษัท", "Asia", "ซ่อม", 0), pr_carry: 5 }], file, "2026-11")
-    expect(rows.find((r) => r.fleet === "Asia ML")!.cats.ซ่อม).toMatchObject({ carry: 40, pr: 20 })
+    expect(rows.find((r) => r.fleet === "Asia ML")!.cats.ซ่อม).toMatchObject({ carry: 40, pr: 60 })
     expect(rows.find((r) => r.fleet === "Asia ML")!.cats.PM.carry).toBe(0)
   })
   it("buy leg = PR approved this month per fleet", () => {

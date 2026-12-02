@@ -69,7 +69,7 @@ const hhmm = (d: Date | null) => (d ? d.toLocaleString("th-TH", { timeZone: "Asi
 const dayTime = (d: Date | null) => (d ? d.toLocaleString("th-TH", { timeZone: "Asia/Bangkok", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—")
 const ageH = (d: Date | null) => (d ? (Date.now() - d.getTime()) / 3600_000 : Infinity)
 
-const sumCells = (rows: Row[]): Cell => rows.reduce((a, r) => ({ budget: a.budget + r.budget, wd: a.wd + r.wd, dd: a.dd + r.dd_open, pr: a.pr + r.pr_open, pend: a.pend + r.pr_pending, carry: (a.carry ?? 0) + (r.pr_carry ?? 0) }), { budget: 0, wd: 0, dd: 0, pr: 0, pend: 0, carry: 0 })
+const sumCells = (rows: Row[]): Cell => rows.reduce((a, r) => ({ budget: a.budget + r.budget, wd: a.wd + r.wd, dd: a.dd + r.dd_open, pr: a.pr + r.pr_open + (r.pr_carry ?? 0), pend: a.pend + r.pr_pending, carry: (a.carry ?? 0) + (r.pr_carry ?? 0) }), { budget: 0, wd: 0, dd: 0, pr: 0, pend: 0, carry: 0 })
 
 // ── Page ───────────────────────────────────────────────────────
 export default function BudgetControlPage() {
@@ -349,7 +349,7 @@ function Pivot({ rows }: { rows: Row[] }) {
             <th scope="col" className={TH}>รับของแล้วรอเบิก (DD)</th>
             <th scope="col" className={TH}>PR อนุมัติ</th>
             <th scope="col" className={`${TH} bg-emerald-50/60 dark:bg-emerald-950/20`}>
-              <span title="งบ − ตัดจ่ายแล้ว − รับของแล้วรอเบิก − PR อนุมัติ · เงินแต่ละก้อนอยู่ได้ช่องเดียว (PR → PO → DD → WD) · ไม่นับ PR เข้าสต๊อก และน้ำมันเชื้อเพลิง" className="inline-flex items-center gap-1">
+              <span title="งบ − ตัดจ่ายแล้ว − รับของแล้วรอเบิก − PR อนุมัติ (รวม PR 3 เดือนก่อนที่ยังไม่รับของ) · เงินแต่ละก้อนอยู่ได้ช่องเดียว (PR → PO → DD → WD) · ไม่นับ PR เข้าสต๊อก และน้ำมันเชื้อเพลิง" className="inline-flex items-center gap-1">
                 คงเหลือ <Info size={12} aria-hidden="true" />
               </span>
             </th>

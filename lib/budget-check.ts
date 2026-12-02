@@ -10,6 +10,7 @@ export type SnapshotRow = {
   group: string; category: Category; budget: number; wd: number; pr_approved: number; pr_pending: number
   dd_open?: number // received, not yet issued (DD without WD)
   pr_open?: number // approved, goods not received yet
+  pr_carry?: number // approved in the 3 months before, goods not received yet: counts in this month until DD/WD (user 2/12/69)
 }
 export type Snapshot = {
   month: string
@@ -157,7 +158,7 @@ export function checkPr(pr: PrDoc, snap: Snapshot | null, plateMap: PlateMapEntr
     if (!amount) continue
     const row = snap.rows.find((r) => r.group === group && r.category === category)
     if (!row || row.budget <= 0) { missing.push(category); continue }
-    const m = { wd: row.wd, dd: row.dd_open ?? 0, pr: row.pr_open ?? 0, pending: row.pr_pending - (mine?.split?.[category] ?? 0) }
+    const m = { wd: row.wd, dd: row.dd_open ?? 0, pr: (row.pr_open ?? 0) + (row.pr_carry ?? 0), pending: row.pr_pending - (mine?.split?.[category] ?? 0) }
     lines.push(line(category, amount, row.budget, m, (before) => remarkLine(month, asOf(snap, month), fleet, category, before, amount)))
   }
   const miss = missing.length ? { code: "no_budget_row" as const, message: `ยังไม่ได้ตั้งงบ ${missing.join(", ")} ของ ${fleet} เดือนนี้` } : null
@@ -213,8 +214,8 @@ export function checkPrFleet(
     const b = Math.round(budget[category] ?? 0)
     if (!amount || b <= 0) continue
     const mc = cells.filter((c) => c.category === category)
-    const sum = (k: "wd" | "dd_open" | "pr_open" | "pr_pending") => mc.reduce((s, c) => s + (c[k] ?? 0), 0)
-    const m = { wd: sum("wd"), dd: sum("dd_open"), pr: sum("pr_open"), pending: sum("pr_pending") - (mine?.split?.[category] ?? 0) }
+    const sum = (k: "wd" | "dd_open" | "pr_open" | "pr_pending" | "pr_carry") => mc.reduce((s, c) => s + (c[k] ?? 0), 0)
+    const m = { wd: sum("wd"), dd: sum("dd_open"), pr: sum("pr_open") + sum("pr_carry"), pending: sum("pr_pending") - (mine?.split?.[category] ?? 0) }
     lines.push(line(category, amount, b, m, (before) => remarkLine(month, asOf(snap, month), fleet.label, category, before, amount)))
   }
   return lines
@@ -259,7 +260,7 @@ export function fleetPivot(byFleet: FleetCellIn[], file: FleetBudgetFile, month:
     const name = !x.fleet ? "ไม่ระบุฟลีท" : fleetLabel(x.fleet, fleetId)
     const c = row(groupId, name, x.fleet ?? "").cats[x.category]
     if (!c) continue
-    c.wd += x.wd; c.dd += x.dd_open; c.pr += x.pr_open; c.pend += x.pr_pending; c.buy += x.pr_approved ?? 0; c.carry += x.pr_carry ?? 0
+    c.wd += x.wd; c.dd += x.dd_open; c.pr += x.pr_open + (x.pr_carry ?? 0); c.pend += x.pr_pending; c.buy += x.pr_approved ?? 0; c.carry += x.pr_carry ?? 0
   }
   const total = (r: FleetPivotRow) => CATEGORIES.reduce((s, c) => s + r.cats[c].budget, 0)
   const order = (g: string) => [...groupIds, ...groupIds.map((x) => `${x} ร่วม`)].indexOf(g)

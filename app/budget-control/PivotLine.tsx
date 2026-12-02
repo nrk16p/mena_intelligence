@@ -3,8 +3,9 @@
 import { ChevronRight, Info } from "lucide-react"
 import { UsageMeter } from "./UsageMeter"
 
-// One row of the งบคงเหลือ tables (ตามกลุ่ม / ตามฟลีท / ตาม VS). Same columns everywhere, the "PR เดือนก่อน"
-// column included (`carry`): approved PRs of the 3 months before whose goods aren't all in, shown apart from คงเหลือ.
+// One row of the งบคงเหลือ tables (ตามกลุ่ม / ตามฟลีท / ตาม VS). Same columns everywhere. `pr` already includes
+// `carry` (approved PRs of the 3 months before, goods not all in): it counts in this month until it becomes DD or WD
+// (user 2/12/69). The carry column only shows how much of PR อนุมัติ came from earlier months.
 export type Cell = { budget: number; wd: number; dd: number; pr: number; pend: number; carry?: number }
 
 export const TH = "px-3.5 py-2.5 text-right font-semibold"
@@ -19,8 +20,8 @@ export const sumCell = (cells: Cell[]): Cell =>
 export function CarryTH() {
   return (
     <th scope="col" className={TH}>
-      <span title="PR ที่อนุมัติใน 3 เดือนก่อน ของยังมาไม่ครบ · ดูประกอบ ไม่หักจากคงเหลือ เพราะนับในงบเดือนที่อนุมัติไปแล้ว" className="inline-flex items-center gap-1">
-        PR เดือนก่อน ยังไม่รับของ <Info size={12} aria-hidden="true" />
+      <span title="PR ที่อนุมัติใน 3 เดือนก่อน ของยังมาไม่ครบ · รวมอยู่ในช่อง PR อนุมัติแล้ว หักคงเหลือเดือนนี้จนกว่าจะรับของ (DD) หรือตัดจ่าย (WD)" className="inline-flex items-center gap-1">
+        ในนั้น ยกมาจากเดือนก่อน <Info size={12} aria-hidden="true" />
       </span>
     </th>
   )
