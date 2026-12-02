@@ -170,7 +170,7 @@ export default function LossMakingTruckPage() {
               </div>
             </div>
             <div className={`${clsPanel} p-4`}>
-              <h2 className="text-[17px] font-semibold">ทำไมขาดทุน (กลุ่ม 2 เดือนติด)</h2><p className={`mb-2 text-[12px] ${clsMuted}`}>กดแผนกเพื่อกรองตารางด้านล่าง · ตัวเลข = บาท / จำนวนคัน</p>
+              <h2 className="text-[17px] font-semibold">ทำไมขาดทุน (กลุ่ม 2 เดือนติด)</h2><p className={`mb-2 text-[12px] ${clsMuted}`}>กดแผนกเพื่อกรองตารางด้านล่าง · ตัวเลข = EBIT {snap.month_th} (บาท) / จำนวนคัน</p>
               {byDept.length ? <BarList rows={byDept.map((g) => ({ key: g.key, value: g.ebit, sub: `${g.n} คัน` }))} color="bg-rose-500" picked={filter.dept} onPick={(k) => setF({ dept: filter.dept === k ? "" : k, scope: "two" })} /> : <EmptyBox>ไม่มีรถในกลุ่มนี้</EmptyBox>}
               {byCause.length > 0 && <>
                 <h3 className="mb-1 mt-3 text-[13px] font-semibold">แยกตามสาเหตุ</h3>
