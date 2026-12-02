@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { checkPr, checkPrFleet, docKind, fleetBudgetFor, fleetLabel, fleetPivot, hasFleetTotals, itemCategory, isStockPlate, normPlate, remarkLine, usageTier, type PrDoc, type Snapshot } from "./budget-check"
+import { checkPr, checkPrFleet, docKind, laggingSources, fleetBudgetFor, fleetLabel, fleetPivot, hasFleetTotals, itemCategory, isStockPlate, normPlate, remarkLine, usageTier, type PrDoc, type Snapshot } from "./budget-check"
 
 const snap = (over: Partial<Snapshot> = {}): Snapshot => ({
   month: "2026-11",
@@ -274,5 +274,17 @@ describe("fleetPivot", () => {
     expect(rows.find((r) => r.fleet === "ไม่ระบุฟลีท")!.cats.ซ่อม).toMatchObject({ budget: 0, wd: 3 })
     expect(rows.find((r) => r.fleet === "Cpac MS")!.cats.ซ่อม.budget).toBe(100_000)
     expect(rows.map((r) => r.groupId)).toEqual(["ML", "ML", "ML", "ML", "MS"])
+  })
+})
+
+describe("laggingSources", () => {
+  const at = (h: number) => new Date(Date.parse("2026-12-02T10:25:00Z") - h * 3600_000).toISOString()
+  const d = (over: Record<string, string | null>, pace = 0.1) => ({ pace, computed_at: "2026-12-02T10:25:00Z", sources: { pr_at: at(0.2), po_at: at(0.2), dd_scraped_at: at(0.5), wd_at: at(1), ...over } })
+  it("flags a source more than 2 hours behind the compute time", () => {
+    expect(laggingSources(d({ wd_at: at(50) }))).toEqual([{ name: "ตัดจ่าย (WD)", hours: 50 }])
+  })
+  it("no stamp is not stale (old snapshots have no dd_scraped_at); closed months never warn", () => {
+    expect(laggingSources(d({ dd_scraped_at: null }))).toEqual([])
+    expect(laggingSources(d({ wd_at: at(50) }, 1))).toEqual([])
   })
 })

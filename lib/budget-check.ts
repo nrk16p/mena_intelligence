@@ -267,3 +267,21 @@ export function fleetPivot(byFleet: FleetCellIn[], file: FleetBudgetFile, month:
   const used = (r: FleetPivotRow) => CATEGORIES.reduce((s, c) => s + r.cats[c].wd + r.cats[c].buy, 0)
   return [...out.values()].sort((a, b) => order(a.groupId) - order(b.groupId) || total(b) - total(a) || used(b) - used(a) || a.fleet.localeCompare(b.fleet))
 }
+
+// ---------- data freshness ----------
+export const LAG_MAX_H = 2
+/** Hours a source was behind when the snapshot was computed (null = no stamp). Measured against computed_at, not
+ *  now, so the night gap after the 20:25 run doesn't read as stale. */
+export const lagH = (src: string | null | undefined, computed: string): number | null =>
+  src ? (Date.parse(computed) - Date.parse(src)) / 3600_000 : null
+type Freshness = { pace: number; computed_at: string; sources: { pr_at?: string | null; po_at?: string | null; dd_scraped_at?: string | null; wd_at?: string | null } }
+/** Sources over LAG_MAX_H old at compute time, running month only (pace < 1). */
+export function laggingSources(d: Freshness): { name: string; hours: number }[] {
+  if (d.pace >= 1) return []
+  const s = d.sources
+  const all: [string, string | null | undefined][] = [["PR", s.pr_at], ["PO", s.po_at], ["รับของ (DD)", s.dd_scraped_at], ["ตัดจ่าย (WD)", s.wd_at]]
+  return all.flatMap(([name, at]) => {
+    const hours = lagH(at, d.computed_at)
+    return hours !== null && hours > LAG_MAX_H ? [{ name, hours }] : []
+  })
+}

@@ -12,7 +12,7 @@ import fleetBudget from "./fleet-budget-2569.json"
 import { CarryTH, FragmentRows, PivotLine, TH, sumCell, type Cell } from "./PivotLine"
 import { TIER, TierLegend } from "./UsageMeter"
 import VsPivot from "./VsPivot"
-import { CATEGORIES, fleetPivot, usageTier, type FleetBudgetFile, type FleetCellIn } from "@/lib/budget-check"
+import { CATEGORIES, LAG_MAX_H, fleetPivot, lagH, laggingSources, usageTier, type FleetBudgetFile, type FleetCellIn } from "@/lib/budget-check"
 import type { Branch } from "@/lib/budget-access"
 
 const BRANCH_LABEL: Record<Branch, string> = { ศลบ: "ลาดกระบัง · ศลบ", สสบ: "สระบุรี · สสบ" }
@@ -25,7 +25,7 @@ type OpenLine = { group: string; category: Category; plate: string; dd: string; 
 type PlateRow = { plate: string; group: string; wd: number; dd_open: number; pr_open: number; pr_pending: number; fleet?: string | null }
 type Snapshot = {
   branch: string; month: string; cut: string; computed_at: string; pace: number
-  sources: { wd_at: string | null; pr_at: string | null; po_at: string | null; dd_at: string | null; budget_at: string | null; plates_from: string | null; daily_to?: string | null; budget_lines: number }
+  sources: { wd_at: string | null; pr_at: string | null; po_at: string | null; dd_at: string | null; dd_scraped_at?: string | null; budget_at: string | null; plates_from: string | null; daily_to?: string | null; budget_lines: number }
   // the API sends pending_prs / dd_open_lines / by_plate / by_fleet / owner_switched to the BI team only
   rows: Row[]; pending_prs?: Pending[]; dd_open_lines?: OpenLine[]; by_plate?: PlateRow[]; by_fleet?: FleetCellIn[]
   owner_switched?: Switched[]
@@ -118,6 +118,7 @@ export default function BudgetControlPage() {
   const activeBranch = branch ?? (data?.branch as Branch | undefined) ?? null
   const shown = view === "vs" && data?.branch !== "ศลบ" ? "group" : view // ทีม VS ดูแลแค่ ML / MS ลาดกระบัง
   const stale = data && data.pace < 1 && ageH(computed) > 2
+  const lagging = data ? laggingSources(data) : []
 
   return (
     <div className="mx-auto max-w-[1376px] space-y-4 pb-16 tabular-nums">
@@ -154,7 +155,7 @@ export default function BudgetControlPage() {
           <div className="relative">
             <button type="button" onClick={() => setSrcOpen((o) => !o)} aria-expanded={srcOpen}
               className="inline-flex min-h-[38px] items-center gap-2 rounded-full border border-gray-200 bg-white px-4 text-[13px] text-gray-700 dark:border-white/10 dark:bg-[#0d0f18] dark:text-gray-300">
-              <span aria-hidden="true" className={`h-2 w-2 rounded-full ${stale ? "bg-amber-500" : "bg-emerald-500"}`} />
+              <span aria-hidden="true" className={`h-2 w-2 rounded-full ${stale || lagging.length ? "bg-amber-500" : "bg-emerald-500"}`} />
               {stale ? `ข้อมูลค้าง ${Math.floor(ageH(computed))} ชม.` : `อัปเดต ${hhmm(computed)}`}
               {data.pace < 1 && !stale && <span className="text-gray-500">· ทุก 1 ชม.</span>}
               <ChevronRight size={13} aria-hidden="true" className={`transition-transform motion-reduce:transition-none ${srcOpen ? "rotate-90" : ""}`} />
@@ -182,6 +183,11 @@ export default function BudgetControlPage() {
           {stale && (
             <p role="note" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-900 dark:border-amber-800/50 dark:bg-amber-950/40 dark:text-amber-200">
               ตัวเลขนี้คำนวณเมื่อ {dayTime(computed)} รอบล่าสุดยังไม่สำเร็จ อย่าใช้ตัดสินอนุมัติ PR จนกว่าจะอัปเดต
+            </p>
+          )}
+          {!stale && lagging.length > 0 && (
+            <p role="note" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-900 dark:border-amber-800/50 dark:bg-amber-950/40 dark:text-amber-200">
+              {lagging.map((x) => `${x.name} ${x.hours >= 24 ? `${Math.floor(x.hours / 24)} วัน` : `${Math.floor(x.hours)} ชม.`}`).join(" · ")} ไม่ได้อัปเดตตอนคำนวณรอบนี้ ตัวเลขช่องนั้นอาจยังไม่รวมรายการล่าสุด
             </p>
           )}
           <Summary data={data} />
@@ -243,11 +249,14 @@ function Skeleton() {
 
 function SourcePanel({ data, computed }: { data: Snapshot; computed: Date | null }) {
   const s = data.sources
+  const late = (at: string | null | undefined) => data.pace < 1 && (lagH(at, data.computed_at) ?? 0) > LAG_MAX_H
   const items: [string, string, string, boolean][] = [
-    ["PR อนุมัติ / รออนุมัติ", dayTime(bkk(s.pr_at)), "ATMS ทุก 1 ชม. 07:15–20:15", ageH(bkk(s.pr_at)) > 2],
-    ["PO", dayTime(bkk(s.po_at)), "ATMS ทุก 4 ชม.", ageH(bkk(s.po_at)) > 5],
-    ["รับของ (DD) ล่าสุด", dayTime(bkk(s.dd_at)), "ใบรับของใบล่าสุดที่ดึงมาได้", false],
-    ["ตัดจ่ายแล้ว (WD)", dayTime(bkk(s.wd_at)), "datawarehouse รอบโหลดล่าสุด", ageH(bkk(s.wd_at)) > 26],
+    ["PR อนุมัติ / รออนุมัติ", dayTime(bkk(s.pr_at)), "ATMS ทุก 1 ชม. 07:15–20:15", late(s.pr_at)],
+    ["PO", dayTime(bkk(s.po_at)), "ATMS ทุก 1 ชม.", late(s.po_at)],
+    s.dd_scraped_at
+      ? ["รับของ (DD)", dayTime(bkk(s.dd_scraped_at)), `ATMS ทุก 1 ชม. · ใบล่าสุดรับ ${dayTime(bkk(s.dd_at))}`, late(s.dd_scraped_at)]
+      : ["รับของ (DD) ล่าสุด", dayTime(bkk(s.dd_at)), "ใบรับของใบล่าสุดที่ดึงมาได้", false],
+    ["ตัดจ่ายแล้ว (WD)", dayTime(bkk(s.wd_at)), "ATMS stock movement ทุก 1 ชม.", late(s.wd_at)],
     ["งบ 2569", dayTime(bkk(s.budget_at)), `${s.budget_lines} บรรทัด`, false],
     s.daily_to
       ? ["รถบริษัท / รถร่วม", `รถรายวันถึง ${ddmm(s.daily_to)}`, `คนขับ พจร. = รถร่วม ตามวันของแต่ละรายการ · ไม่อยู่ในรายงานใช้ GPM ${s.plates_from ? monthLabel(s.plates_from) : ""}`, false]
