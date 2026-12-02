@@ -122,7 +122,7 @@ function Summary({ snap, truck, load, retry }: { snap: Snapshot; truck: Truck; l
       <div className="mt-2 flex flex-wrap gap-1.5">
         <Chip tone="rose">ขาดทุน {truck.loss_n}/{truck.n_m} เดือน</Chip>
         <Chip tone="amber">ติดกัน {truck.streak} เดือน</Chip>
-        {truck.chronic && <Chip tone="rose">เรื้อรัง</Chip>}
+        {truck.chronic && <span title="ขาดทุนรวม 5 เดือนขึ้นไปจากทุกเดือนที่มีข้อมูล ไม่จำเป็นต้องติดกัน"><Chip tone="rose">ขาดทุนต่อเนื่อง</Chip></span>}
         <Chip tone="emerald">{deptKey(truck.dept)}</Chip>
         {truck.cause && <Chip>{truck.cause}</Chip>}
       </div>

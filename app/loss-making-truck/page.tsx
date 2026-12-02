@@ -164,7 +164,7 @@ export default function LossMakingTruckPage() {
               <div>
                 <div className="flex flex-wrap items-center gap-2"><h2 id="tb-h" className="text-[17px] font-semibold">รถรายคัน</h2>
                   {filter.dept && <FilterChip label={`กรอง: ${filter.dept}`} onClear={() => setF({ dept: "" })} />}
-                  {chronic && <FilterChip label="กรอง: เรื้อรัง" onClear={() => setChronic(false)} />}
+                  {chronic && <FilterChip label="กรอง: ขาดทุนต่อเนื่อง" onClear={() => setChronic(false)} />}
                 </div>
                 <p className={`text-[12px] ${clsMuted}`}>{rows.length} คัน เรียงจากเสียมากสุด · กดแถวเพื่อดูรายละเอียดด้านล่าง</p>
               </div>
@@ -178,8 +178,8 @@ export default function LossMakingTruckPage() {
                     )
                   })}
                 </div>
-                <button type="button" aria-pressed={chronic} onClick={() => setChronic((c) => !c)} title="ขาดทุน 5 เดือนขึ้นไป"
-                  className={`rounded-lg border px-2.5 py-1.5 text-[13px] ${chronic ? "border-emerald-300 bg-emerald-50 font-medium text-emerald-800 dark:border-emerald-700/60 dark:bg-emerald-950/30 dark:text-emerald-300" : "border-gray-200 text-gray-600 dark:border-white/10 dark:text-gray-300"}`}>เรื้อรัง {nChronic}</button>
+                <button type="button" aria-pressed={chronic} onClick={() => setChronic((c) => !c)} title="ขาดทุนรวม 5 เดือนขึ้นไปจากทุกเดือนที่มีข้อมูล ไม่จำเป็นต้องติดกัน"
+                  className={`rounded-lg border px-2.5 py-1.5 text-[13px] ${chronic ? "border-emerald-300 bg-emerald-50 font-medium text-emerald-800 dark:border-emerald-700/60 dark:bg-emerald-950/30 dark:text-emerald-300" : "border-gray-200 text-gray-600 dark:border-white/10 dark:text-gray-300"}`}>ขาดทุนต่อเนื่อง {nChronic}</button>
                 <select aria-label="แผนก" value={filter.dept} onChange={(e) => setF({ dept: e.target.value })} className={sel}><option value="">ทุกแผนก</option>{[...new Set(trucks.map((t) => deptKey(t.dept)))].sort().map((d) => <option key={d}>{d}</option>)}</select>
                 <select aria-label="ฟลีท" value={filter.fleet} onChange={(e) => setF({ fleet: e.target.value })} className={sel}><option value="">ทุกฟลีท</option>{fleets.map((d) => <option key={d}>{d}</option>)}</select>
                 <select aria-label="สถานะ ATMS" value={filter.atms} onChange={(e) => setF({ atms: e.target.value })} className={sel}><option value="">ทุกสถานะ</option>{ATMS_CODES.map((c) => <option key={c} value={c}>{c} {ATMS_LABEL[c]}</option>)}</select>
@@ -190,7 +190,7 @@ export default function LossMakingTruckPage() {
                   onClick={() => {
                     const amTh = am ? monthLabel(am) : ""
                     const scopeTh = undec ? "ยังไม่มีมติ" : { two: "ติด 2 เดือน", loss: `ขาดทุน ${snap.month_th}`, all: "ทุกคัน" }[filter.scope]
-                    const what = [scopeTh, chronic && "เรื้อรัง", filter.dept, filter.fleet, filter.atms && `ATMS ${filter.atms}`, filter.q.trim() && `ค้นหา ${filter.q.trim()}`].filter(Boolean).join(" ")
+                    const what = [scopeTh, chronic && "ขาดทุนต่อเนื่อง", filter.dept, filter.fleet, filter.atms && `ATMS ${filter.atms}`, filter.q.trim() && `ค้นหา ${filter.q.trim()}`].filter(Boolean).join(" ")
                     const counts = new Map([...nBy.entries()].map(([k, v]) => [k, v.length]))
                     downloadXlsx(`รถรายคัน ${what} ${snap.month_th}.xlsx`.replace(/[\\/:*?"<>|]/g, " "), [{ name: "รถรายคัน", rows: truckListRows(rows, snap, am, amTh, counts) }])
                   }}
