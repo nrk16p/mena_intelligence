@@ -12,6 +12,7 @@ import fleetBudget from "./fleet-budget-2569.json"
 import { ClosedMonth, FragmentRows, PivotHead, PivotLine, sumCell, type Cell } from "./PivotLine"
 import { TIER, TierLegend } from "./UsageMeter"
 import VsPivot from "./VsPivot"
+import PrListTab, { type ApprovedPr } from "./PrListTab"
 import { CATEGORIES, LAG_MAX_H, closeOut, fleetPivot, isClosedMonth, lagH, laggingSources, usageTier, type FleetBudgetFile, type FleetCellIn } from "@/lib/budget-check"
 import type { Branch } from "@/lib/budget-access"
 
@@ -27,7 +28,7 @@ type Snapshot = {
   branch: string; month: string; cut: string; computed_at: string; pace: number
   sources: { wd_at: string | null; pr_at: string | null; po_at: string | null; dd_at: string | null; dd_scraped_at?: string | null; budget_at: string | null; plates_from: string | null; daily_to?: string | null; budget_lines: number }
   // the API sends pending_prs / dd_open_lines / by_plate / by_fleet / owner_switched to the BI team only
-  rows: Row[]; pending_prs?: Pending[]; dd_open_lines?: OpenLine[]; by_plate?: PlateRow[]; by_fleet?: FleetCellIn[]
+  rows: Row[]; pending_prs?: Pending[]; approved_prs?: ApprovedPr[]; dd_open_lines?: OpenLine[]; by_plate?: PlateRow[]; by_fleet?: FleetCellIn[]
   owner_switched?: Switched[]
 }
 type Switched = { plate: string; changes: { from: string; group: string }[] }
@@ -54,7 +55,7 @@ const short = (n: number) => {
 const dropOutside = (s: Snapshot | null): Snapshot | null => {
   if (!s) return s
   const keep = <T extends { group: string }>(a: T[] | undefined) => a?.filter((x) => x.group !== "อื่น")
-  return { ...s, rows: keep(s.rows) ?? [], pending_prs: keep(s.pending_prs), dd_open_lines: keep(s.dd_open_lines), by_plate: keep(s.by_plate),
+  return { ...s, rows: keep(s.rows) ?? [], pending_prs: keep(s.pending_prs), approved_prs: keep(s.approved_prs), dd_open_lines: keep(s.dd_open_lines), by_plate: keep(s.by_plate),
     owner_switched: s.owner_switched?.map((w) => ({ ...w, changes: w.changes.filter((c) => c.group !== "อื่น") })).filter((w) => w.changes.length > 1) }
 }
 /** Closed month: open money moves to `out` (ยกไป), so every table works out คงเหลือ = งบ − WD (user 2/12/69). */
@@ -90,7 +91,7 @@ export default function BudgetControlPage() {
   const [data, setData] = useState<Snapshot | null>(null)
   const [state, setState] = useState<"loading" | "ok" | "error">("loading")
   const [error, setError] = useState("")
-  const [tab, setTab] = useState<"overview" | "check" | "age" | "fleet">("overview")
+  const [tab, setTab] = useState<"overview" | "prs" | "check" | "age" | "fleet">("overview")
   const [view, setView] = useState<"group" | "fleet" | "vs">("group")
   const { data: session } = useSession()
   const bi = isBiUser(session?.user?.email) // BI preview: new views only for the BI team until opened to everyone
@@ -207,7 +208,7 @@ export default function BudgetControlPage() {
           <nav aria-label="มุมมอง" className="overflow-x-auto border-b border-gray-200 dark:border-white/10">
             <div role="tablist" className="flex min-w-max items-end gap-6 px-1">
               {([
-                ["ภาพรวม", [["overview", "งบคงเหลือ", null]]],
+                ["ภาพรวม", [["overview", "งบคงเหลือ", null], ["prs", "รายการ PR", null]]],
                 ["ขาซื้อ · PR", [["check", "เช็กงบจากเลข PR", "check"]]],
                 ["ตั้งงบ", [["age", "ปันตามอายุรถ", null], ["fleet", "งบรายฟลีท", "bi"]]],
               ] as const).map(([cap, all], gi) => [cap, all.filter((it) => (it[2] === "bi" ? bi : it[2] === "check" ? canCheck : true)), gi] as const).filter(([, items]) => items.length).map(([cap, items, gi]) => (
@@ -241,6 +242,7 @@ export default function BudgetControlPage() {
           {tab === "overview" && bi && shown === "fleet" && <FleetPivot cells={data.by_fleet} month={data.month} groupIds={BRANCH_GROUPS[data.branch] ?? ["ML", "MS"]} />}
           {tab === "overview" && bi && shown === "vs" && <VsPivot cells={data.by_fleet} month={data.month} />}
           {tab === "overview" && <TierLegend />}
+          {tab === "prs" && <PrListTab pending={data.pending_prs} approved={data.approved_prs} groupLabel={(g) => GROUP_LABEL[g] ?? g} next={closedNext} />}
           {tab === "check" && canCheck && <CheckTab />}
           {tab === "age" && <AgeSplitTab branch={data.branch} />}
           {tab === "fleet" && <FleetBudgetTab />}

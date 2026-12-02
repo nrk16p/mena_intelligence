@@ -55,13 +55,13 @@ describe("snapshotForViewer", () => {
   const doc = {
     _id: "ศลบ|2026-12", branch: "ศลบ", month: "2026-12", cut: "2026-12-01", computed_at: "x", pace: 0.1,
     sources: { wd_at: null }, rows: [{ group: "ML|บริษัท" }],
-    pending_prs: [{ code: "PR1" }], dd_open_lines: [{ dd: "DD1" }], by_plate: [{ plate: "1" }], by_fleet: [{ fleet: "A" }], owner_switched: [],
+    pending_prs: [{ code: "PR1" }], approved_prs: [{ code: "PR2" }], dd_open_lines: [{ dd: "DD1" }], by_plate: [{ plate: "1" }], by_fleet: [{ fleet: "A" }], owner_switched: [],
   }
   it("BI gets the whole snapshot", () => {
     expect(snapshotForViewer(doc, true)).toBe(doc)
   })
   it("non-BI gets only header, sources and rows", () => {
-    expect(Object.keys(snapshotForViewer(doc, false) ?? {}).sort()).toEqual(["branch", "computed_at", "cut", "month", "pace", "rows", "sources"])
+    expect(Object.keys(snapshotForViewer(doc, false) ?? {}).sort()).toEqual(["approved_prs", "branch", "computed_at", "cut", "month", "pace", "pending_prs", "rows", "sources"])
   })
   it("passes null through", () => {
     expect(snapshotForViewer(null, false)).toBeNull()
