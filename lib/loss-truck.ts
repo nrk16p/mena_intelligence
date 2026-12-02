@@ -69,7 +69,8 @@ export type MonthRow = {
   bench_ebit: number | null; tstatus: string | null; cause: string | null; dept: string | null; reason: string | null; why: string | null; action: string | null
 }
 export type Proposal = { no: string; k: string; agent: string; dept: string; proposal: string; kpi: string; target: string; priority: string; money: string }
-export type TruckDetail = { _id: string; month: string; k: string; monthly: MonthRow[]; repair: [number, string, number][]; plant_month: [number, number | null, number | null, number][]; proposals: Proposal[] }
+export type TruckDetail = { _id: string; month: string; k: string; monthly: MonthRow[]; repair: [number, string, number][]; /** [month, qty, working days summed over trucks, trucks, revenue (company + partner, GPM)] — revenue missing in older snapshots */
+  plant_month: [number, number | null, number | null, number, number?][]; proposals: Proposal[] }
 
 export const TH_MONTH = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."]
 

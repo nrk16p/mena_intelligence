@@ -58,14 +58,17 @@ function History({ load, retry }: { load: Load; retry: () => void }) {
       {load.s === "loading" ? <Skeleton className="h-48" /> : load.s === "error" ? <ErrorBox msg={load.msg} onRetry={retry} /> : !rows.length ? <EmptyBox>ไม่มีข้อมูลรายเดือน</EmptyBox> : (
         <table className="w-full text-[12px] tabular-nums">
           <thead className={clsMuted}><tr>
-            <th className="py-0.5 text-left font-medium">เดือน</th><th className="text-right font-medium">วัน</th><th className="text-right font-medium">{u}</th><th className="text-right font-medium">{u}/วัน</th>
+            <th className="py-0.5 text-left font-medium">เดือน · แพล้นท์</th><th className="text-right font-medium">วัน</th><th className="text-right font-medium">{u}</th><th className="text-right font-medium">{u}/วัน</th>
             <th className="text-right font-medium">รายได้</th><th className="text-right font-medium">EBIT</th><th className="w-[44px]"><span className="sr-only">แท่ง EBIT</span></th>
           </tr></thead>
-          <tbody>{rows.map((r) => {
+          <tbody>{rows.map((r, i) => {
             const w = (Math.abs(r.ebit) / maxAbs) * 50
+            const moved = i > 0 && (rows[i - 1].plant ?? "") !== (r.plant ?? "")
             return (
               <tr key={r.m} className="border-t border-gray-100 dark:border-white/6">
-                <td className="py-[3px]">{TH_MONTH[r.m - 1]}</td><td className="text-right">{fmt(r.days)}</td><td className="text-right">{fmt(r.qty)}</td>
+                <td className="max-w-[86px] py-[3px] align-top">{TH_MONTH[r.m - 1]}
+                  <span className={`block truncate text-[10.5px] leading-tight ${moved ? "font-medium text-amber-700 dark:text-amber-400" : clsMuted}`} title={moved ? `ย้ายจาก ${rows[i - 1].plant ?? "—"}` : r.plant ?? ""}>{moved && <span aria-hidden>→ </span>}{r.plant ?? "—"}{moved && <span className="sr-only"> (ย้ายแพล้นท์)</span>}</span></td>
+                <td className="text-right">{fmt(r.days)}</td><td className="text-right">{fmt(r.qty)}</td>
                 <td className="text-right">{per(r.qty, r.days)}</td><td className="text-right">{fmt(r.revenue)}</td><td className="pl-1 text-right"><Ebit v={r.ebit} className="font-medium" /></td>
                 <td className="pl-2"><span aria-hidden className="relative block h-2 w-full rounded-sm bg-gray-100 dark:bg-white/6"><span className="absolute inset-y-[-1px] left-1/2 w-px bg-gray-300 dark:bg-white/20" />
                   <span className={`absolute inset-y-0 rounded-sm ${r.ebit < 0 ? "bg-rose-500" : "bg-gray-400"}`} style={r.ebit < 0 ? { right: "50%", width: `${w}%` } : { left: "50%", width: `${w}%` }} /></span></td>
@@ -79,6 +82,46 @@ function History({ load, retry }: { load: Load; retry: () => void }) {
         </table>
       )}
     </Zone>
+  )
+}
+
+/** The plant the truck is in now (or the last plant it worked at): its work and revenue by month, company + partner trucks. */
+function PlantCard({ load, truck, plant }: { load: Load; truck: Truck; plant: Snapshot["plants"][number] | undefined }) {
+  const rows = load.s === "ok" ? load.d.plant_month : []
+  const u = plant?.unit ?? truck.unit ?? "คิว"
+  const maxQ = Math.max(1, ...rows.map((r) => r[1] ?? 0))
+  const hasRev = rows.some((r) => r[4] != null)
+  return (
+    <div className="mt-2 rounded-xl border border-gray-200 p-2.5 dark:border-white/10">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+        <h4 className="text-[13px] font-semibold">แพล้นท์ {plant?.plant ?? truck.plant_use ?? "—"} <Tag kind="actual" /></h4>
+        {plant && <span className={`text-[12px] tabular-nums ${clsMuted}`}>รถบริษัทอยู่ตอนนี้ {plant.own_now ?? "—"} คัน</span>}
+      </div>
+      {truck.plant_src && truck.plant_src !== "แพล้นท์ ATMS ล่าสุด" && <p className="text-[11px] text-amber-700 dark:text-amber-400">{truck.plant_src}</p>}
+      {!plant ? <p className={`text-[12px] ${clsMuted}`}>ไม่มีข้อมูลแพล้นท์</p> : (
+        <>
+          <p className={`mt-0.5 text-[12px] tabular-nums ${clsMuted}`}>
+            เดือนหน้าคาด {plant.fc == null ? "—" : `${fmt(plant.fc)} ${u} ±${PLANT_ERR}%`} <Tag kind="est" /> · แนวโน้ม {plant.trend == null ? "—" : `${plant.trend > 0 ? "+" : ""}${(plant.trend * 100).toFixed(0)}%`}
+          </p>
+          {load.s === "loading" ? <Skeleton className="mt-1 h-20" /> : rows.length > 0 && (
+            <table className="mt-1 w-full text-[12px] tabular-nums">
+              <thead className={clsMuted}><tr>
+                <th className="text-left font-medium">เดือน</th><th className="text-right font-medium">{u}</th><th className="w-[48px]"><span className="sr-only">แท่ง</span></th>
+                {hasRev && <th className="text-right font-medium">รายได้</th>}<th className="text-right font-medium">คัน</th><th className="text-right font-medium">{u}/คัน/วัน</th>
+              </tr></thead>
+              <tbody>{rows.map(([m, q, wd, n, rev]) => (
+                <tr key={m} className="border-t border-gray-100 dark:border-white/6">
+                  <td className="py-[2px]">{TH_MONTH[m - 1]}</td><td className="text-right">{fmt(q)}</td>
+                  <td className="pl-1.5"><span aria-hidden className="block h-1.5 rounded-sm bg-emerald-500/70" style={{ width: `${Math.max(2, ((q ?? 0) / maxQ) * 100)}%` }} /></td>
+                  {hasRev && <td className="text-right">{short(rev ?? null)}</td>}<td className="text-right">{n}</td><td className="text-right">{q != null && wd ? (q / wd).toFixed(1) : "—"}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          )}
+          <p className={`mt-0.5 text-[11px] ${clsMuted}`}>รวมรถบริษัทและรถร่วม · {u}/คัน/วัน = {u}รวม ÷ วันทำงานรวมของทุกคัน</p>
+        </>
+      )}
+    </div>
   )
 }
 
@@ -205,10 +248,7 @@ function Latest({ snap, truck, load }: { snap: Snapshot; truck: Truck; load: Loa
         </div>
       )}
 
-      <p className="mt-2 text-[13px]">
-        <span className="font-medium">แพล้นท์ {plant?.plant ?? truck.plant_use ?? "—"}</span>{" "}
-        {plant ? <span className={`tabular-nums ${clsMuted}`}>เดือนหน้าคาด {plant.fc == null ? "—" : `${fmt(plant.fc)} ${plant.unit} ±${PLANT_ERR}%`} · แนวโน้ม {plant.trend == null ? "—" : `${plant.trend > 0 ? "+" : ""}${(plant.trend * 100).toFixed(0)}%`} · {plant.q_truck_d == null ? "—" : plant.q_truck_d.toFixed(1)}/คัน/วัน</span> : <span className={clsMuted}>ไม่มีข้อมูลแพล้นท์</span>}
-      </p>
+      <PlantCard load={load} truck={truck} plant={plant} />
 
       <h4 className="mb-1 mt-2 text-[13px] font-semibold">ค่าซ่อม<Tag kind="cum" /></h4>
       <div className="grid grid-cols-3 gap-1.5 text-center">
