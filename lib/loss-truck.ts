@@ -23,6 +23,10 @@ export type Truck = {
   atms_m?: Record<string, Partial<Record<Bucket, number>>>
   /** Estimate for the latest ATMS month that has no GPM yet (ประมาณการ); absent when the last 3 GPM months had no revenue */
   est?: Estimate | null
+  /** latest GPM month: operating result before allocation (GPM), allocated SG&A, depreciation (non-cash); EBIT = GPM − SG&A */
+  gpm?: number | null; sga?: number | null; dep?: number | null
+  /** maintenance agent's proposal type for this truck, if any */
+  rep_kind?: "ขาย/ตัด" | "ด่านงบซ่อม" | "ซ่อมให้จบ" | "ย้ายแพล้นท์" | "ติดตาม" | "อื่นๆ" | null
 }
 /**
  * ประมาณการ: revenue = ATMS working days × revenue per GPM working day (last 3 GPM months);
@@ -45,13 +49,16 @@ export function atmsMonth(t: Truck, month: string): { days: Partial<Record<Bucke
   return { days: d, total, work, share: work / total }
 }
 export type Plant = { key: string; plant: string; unit: string; q_last: number | null; fc: number | null; trend: number | null; n: number | null; q_truck_m: number | null; q_truck_d: number | null; own_now: number | null }
-export type FleetMonth = { m: number; th: string; n: number; rev: number; ebit: number; n_loss: number; ebit_loss: number }
+export type FleetMonth = { m: number; th: string; n: number; rev: number; ebit: number; n_loss: number; ebit_loss: number; gpm_loss?: number; sga_loss?: number }
+/** Fleet-level estimate for the latest ATMS month (ประมาณการ). loss_sure/point/maybe = trucks with est EBIT < −err / < 0 / < +err. */
+export type EstFleet = { month: string; n_trucks: number; n_all: number; n_short: number; n_none: number; rev: number; ebit: number; loss_sure: number; loss_point: number; loss_maybe: number; band: number; min_days: number; err_baht: number }
 export type Insight = { id: string; agent: string; title: string; insights: string[]; meeting_flow?: string[]; n_items: number }
 export type Snapshot = {
   _id: string; month: string; month_th: string; prev_th: string; computed_at: string
   sources: Record<string, string>; fleet_month: FleetMonth[]; trucks: Truck[]; plants: Plant[]; insights: Insight[]
   /** ATMS months in the snapshot, last one = latest status month (may be after the GPM month) */
   atms_months?: { month: string; to: string }[]
+  est_fleet?: EstFleet | null
 }
 export type MonthRow = {
   k: string; m: number; no: string; fleet: string; plant: string; unit: string | null
@@ -217,4 +224,68 @@ export function short(n: number | null | undefined): string {
   if (n == null || Number.isNaN(n)) return "—"
   const a = Math.abs(n), s = n < 0 ? "−" : ""
   return a >= 1e6 ? `${s}${(a / 1e6).toFixed(2)}M` : a >= 1e3 ? `${s}${Math.round(a / 1e3)}k` : `${s}${Math.round(a)}`
+}
+
+// ── redesign helpers (pure) ────────────────────────────────────
+/** A note counts as a decision only when it has an owner, a decision, and a finish date (or the decision is "ติดตามต่อ"). */
+export function isDecided(n: Pick<Note, "dept" | "decision" | "due">): boolean {
+  return !!n.dept && !!n.decision && (!!n.due || n.decision === "ติดตามต่อ")
+}
+/** Truck keys that have at least one complete decision. */
+export function decidedKeys(notes: Note[]): Set<string> {
+  return new Set(notes.filter(isDecided).map((n) => n.k))
+}
+/** yyyy-mm-dd of a date in local time, `days` after it (for the default due date). */
+export function isoDatePlus(from: Date, days: number): string {
+  const d = new Date(from.getFullYear(), from.getMonth(), from.getDate() + days)
+  const p = (n: number) => String(n).padStart(2, "0")
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+/** GPM / SG&A of a truck for the latest GPM month. Missing GPM is backed out of EBIT = GPM − SG&A. */
+export function gpmSga(t: Pick<Truck, "ebit" | "gpm" | "sga">): { gpm: number; sga: number } {
+  const sga = t.sga ?? 0
+  return { gpm: t.gpm ?? t.ebit + sga, sga }
+}
+export type SplitGroup = Group & { gpm: number; sga: number }
+/** Like groupBy, plus the GPM and SG&A parts (EBIT = GPM − SG&A), worst EBIT first. */
+export function groupSplit(trucks: Truck[], key: (t: Truck) => string): SplitGroup[] {
+  const m = new Map<string, SplitGroup>()
+  for (const t of trucks) {
+    const k = key(t); const g = m.get(k) ?? { key: k, n: 0, ebit: 0, gpm: 0, sga: 0 }
+    const s = gpmSga(t)
+    g.n += 1; g.ebit += t.ebit; g.gpm += s.gpm; g.sga += s.sga; m.set(k, g)
+  }
+  return [...m.values()].sort((a, b) => a.ebit - b.ebit)
+}
+/**
+ * "back" = worked < minDays in `prev` and ≥ minDays in `cur`; "stuck" = < minDays in both.
+ * null when ATMS has no status row for the truck in `cur`, or the truck already worked ≥ minDays in `prev`.
+ */
+export function resumeGroup(t: Truck, prev: string, cur: string, minDays = 20): "back" | "stuck" | null {
+  if (!atmsMonth(t, cur)) return null
+  if ((t.atms_m?.[prev]?.work ?? 0) >= minDays) return null
+  return (t.atms_m?.[cur]?.work ?? 0) >= minDays ? "back" : "stuck"
+}
+/** Days in repair + PM in one ATMS month (null when no row). */
+export function repairDays(t: Truck, month: string): number | null {
+  const a = atmsMonth(t, month)
+  return a ? (a.days.repair ?? 0) + (a.days.pm ?? 0) : null
+}
+/** Expected-finish text from ATMS ("15/07/26" = dd/mm/yy, CE) → Date at local midnight, or null. */
+export function parseExpect(s: string | null | undefined): Date | null {
+  const m = s?.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/)
+  if (!m) return null
+  const y = Number(m[3]) < 100 ? 2000 + Number(m[3]) : Number(m[3])
+  return new Date(y, Number(m[2]) - 1, Number(m[1]))
+}
+/** Garage status of a truck's expected finish: late, no date although it is in a garage, or fine/none. */
+export function expectState(t: Truck, today: Date): "late" | "missing" | "ok" | "none" {
+  const d = parseExpect(t.atms.expect)
+  if (d) return d < new Date(today.getFullYear(), today.getMonth(), today.getDate()) ? "late" : "ok"
+  if (t.atms.expect) return "ok"
+  return t.atms.garage ? "missing" : "none"
+}
+/** Signed money like "+0.53M" / "−4.57M" (plus sign for ≥ 0) — for estimates, where no colour is used. */
+export function shortSigned(n: number): string {
+  return `${n >= 0 ? "+" : ""}${short(n)}`
 }

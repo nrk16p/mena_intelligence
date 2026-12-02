@@ -2,31 +2,22 @@
 
 import Link from "next/link"
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { Bar, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 import { Download, Search } from "lucide-react"
-import { EMPTY_FILTER, atmsCode, atmsMonth, truckListRows, deptKey, fmt, filterTrucks, groupBy, kpis, short, type Filter, type Note, type Scope, type Snapshot, type Truck } from "@/lib/loss-truck"
-import { ATMS_CODES, ATMS_LABEL, clsMuted, clsPanel, monthLabel, notesByTruck } from "./helpers"
+import { EMPTY_FILTER, atmsCode, atmsMonth, truckListRows, decidedKeys, deptKey, fmt, filterTrucks, groupBy, kpis, type Filter, type Note, type Scope, type Snapshot, type Truck } from "@/lib/loss-truck"
+import { ATMS_CODES, ATMS_LABEL, PLANT_ERR, clsMuted, clsPanel, monthLabel, notesByTruck } from "./helpers"
 import { Detail } from "./Detail"
 import { downloadXlsx } from "./excel"
 import { Meeting } from "./Meeting"
-import { AtmsChip, BarList, Chip, Ebit, EmptyBox, ErrorBox, Skeleton } from "./ui"
+import { DeptBox, Headline, Kpis, TrendCharts } from "./Overview"
+import { Ops } from "./Ops"
+import { AtmsChip, Chip, Ebit, EmptyBox, ErrorBox, FilterChip, Skeleton, Tag } from "./ui"
 
 type Api = { data: Snapshot | null; months: string[]; me: string; isAdmin: boolean }
 const sel = "rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-[13px] dark:border-white/10 dark:bg-[#14161f]"
 /** "2026-12-01T20:54+07:00" → "1/12 20:54", "2026-11-28" → "28/11" */
 const ddmmhm = (s?: string) => { const m = s?.match(/^\d{4}-(\d{2})-(\d{2})(?:T(\d{2}:\d{2}))?/); return m ? `${Number(m[2])}/${Number(m[1])}${m[3] ? ` ${m[3]}` : ""}` : "—" }
 
-function Kpi({ label, value, sub, warn }: { label: string; value: string; sub?: string; warn?: boolean }) {
-  return (
-    <div className={`${clsPanel} px-4 py-3 ${warn ? "ring-1 ring-amber-300 dark:ring-amber-700/60" : ""}`}>
-      <div className={`text-[12px] ${clsMuted}`}>{label}</div>
-      <div className="text-2xl font-bold tabular-nums text-gray-900 dark:text-white">{value}</div>
-      {sub && <div className={`text-[12px] tabular-nums ${warn ? "font-medium text-amber-700 dark:text-amber-400" : clsMuted}`}>{sub}</div>}
-    </div>
-  )
-}
-
-const TruckRow = memo(function TruckRow({ t, picked, nNotes, onPick, am }: { t: Truck; picked: boolean; nNotes: number; onPick: (k: string, scroll: boolean) => void; am: string | null }) {
+const TruckRow = memo(function TruckRow({ t, picked, nNotes, done, onPick, am }: { t: Truck; picked: boolean; nNotes: number; done: boolean; onPick: (k: string, scroll: boolean) => void; am: string | null }) {
   const a = am ? atmsMonth(t, am) : null
   const c = atmsCode(t.atms.status)
   return (
@@ -51,7 +42,7 @@ const TruckRow = memo(function TruckRow({ t, picked, nNotes, onPick, am }: { t: 
       <td className="px-2 text-right tabular-nums">{fmt(t.rep.total)}</td>
       <td className="px-2"><AtmsChip code={c} title={t.atms.status ?? ""} /></td>
       <td className={`px-2 text-right tabular-nums ${a && a.share < 0.65 ? "font-semibold text-rose-600 dark:text-rose-400" : ""}`} title={a ? `วิ่ง ${a.work} จาก ${a.total} วันที่มีสถานะ` : "ATMS ไม่มีข้อมูลคันนี้"}>{a ? `${a.work}/${a.total}` : "—"}</td>
-      <td className="whitespace-nowrap px-2">{nNotes > 0 ? <Chip tone="emerald">มติ {nNotes}</Chip> : t.streak >= 2 ? <Chip tone="amber">ยังไม่มีมติ</Chip> : <span className="text-gray-400">—</span>}</td>
+      <td className="whitespace-nowrap px-2">{done ? <Chip tone="emerald">มติ {nNotes}</Chip> : nNotes > 0 ? <Chip tone="amber" title="มีมติแต่ยังไม่มีวันเสร็จ">มติไม่ครบ</Chip> : t.streak >= 2 ? <Chip tone="amber">ยังไม่มีมติ</Chip> : <span className="text-gray-400">—</span>}</td>
     </tr>
   )
 })
@@ -65,6 +56,7 @@ export default function LossMakingTruckPage() {
   const [notes, setNotes] = useState<Note[]>([]); const [notesErr, setNotesErr] = useState("")
   const [filter, setFilter] = useState<Filter>(EMPTY_FILTER)
   const [pickedK, setPickedK] = useState<string | null>(null)
+  const [undec, setUndec] = useState(false); const [chronic, setChronic] = useState(false)
   const detailRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -92,14 +84,18 @@ export default function LossMakingTruckPage() {
   const am = snap?.atms_months?.length ? snap.atms_months[snap.atms_months.length - 1].month : null
   const two = useMemo(() => trucks.filter((t) => t.streak >= 2), [trucks])
   const byDept = useMemo(() => groupBy(two, (t) => deptKey(t.dept)), [two])
-  const byCause = useMemo(() => groupBy(two, (t) => t.cause ?? "ไม่ระบุ"), [two])
-  const rows = useMemo(() => filterTrucks(trucks, filter), [trucks, filter])
   const nBy = useMemo(() => notesByTruck(notes), [notes])
-  const noNote = useMemo(() => two.filter((t) => !nBy.has(t.k)).length, [two, nBy])
+  const decided = useMemo(() => decidedKeys(notes), [notes])
+  const nUndecided = useMemo(() => two.filter((t) => !decided.has(t.k)).length, [two, decided])
+  const nChronic = K.n_chronic
+  const rows = useMemo(() => {
+    let r = filterTrucks(trucks, undec ? { ...filter, scope: "two" } : filter)
+    if (undec) r = r.filter((t) => !decided.has(t.k))
+    if (chronic) r = r.filter((t) => t.ebit < 0 && t.loss_n >= 5)
+    return r
+  }, [trucks, filter, undec, chronic, decided])
   const fleets = useMemo(() => [...new Set(trucks.map((t) => t.fleet))].sort(), [trucks])
-  const nMonths = useMemo(() => Math.max(0, ...trucks.map((t) => t.n_m)), [trucks])
   const picked = useMemo(() => trucks.find((t) => t.k === pickedK) ?? null, [trucks, pickedK])
-  const chart = useMemo(() => (snap?.fleet_month ?? []).map((f) => ({ th: f.th, n_loss: f.n_loss, ebit: Math.round(Math.abs(f.ebit_loss) / 1e4) / 100 })), [snap]) // ยอดที่เสียเป็นค่าบวก แกนขวาเรียง 0 → 5M จากล่างขึ้นบน
 
   const pick = useCallback((k: string, scroll: boolean) => {
     setPickedK(k)
@@ -109,10 +105,11 @@ export default function LossMakingTruckPage() {
   const onStatus = useCallback((id: string, s: Note["status"]) => setNotes((a) => a.map((n) => (n._id === id ? { ...n, status: s } : n))), [])
   const onDeleted = useCallback((id: string) => setNotes((a) => a.filter((n) => n._id !== id)), [])
   const setF = (p: Partial<Filter>) => setFilter((f) => ({ ...f, ...p }))
-
-  const headline = snap && two.length > 0
-    ? `${snap.month_th} ขาดทุน ${K.n_loss} คัน ในนี้ ${K.n_two} คันขาดทุน 2 เดือนติด เสียไป ${short(Math.abs(K.ebit_two2))} บาท ส่วนใหญ่อยู่ที่${byDept[0]?.key ?? "—"}`
-    : snap ? `${snap.month_th} ขาดทุน ${K.n_loss} คัน ไม่มีคันที่ขาดทุน 2 เดือนติด` : ""
+  const goTo = useCallback((id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }), [])
+  const pickDept = (d: string) => { setF({ dept: filter.dept === d ? "" : d, scope: "two" }); setUndec(false); setTimeout(() => goTo("trucks"), 50) }
+  const showUndecided = () => { setUndec(true); setFilter({ ...EMPTY_FILTER, scope: "two" }); setChronic(false); setTimeout(() => goTo("trucks"), 50) }
+  const dirty = JSON.stringify(filter) !== JSON.stringify(EMPTY_FILTER) || undec || chronic
+  const clearAll = () => { setFilter(EMPTY_FILTER); setUndec(false); setChronic(false) }
 
   return (
     <div className="mx-auto max-w-[1376px] space-y-4 pb-16 tabular-nums">
@@ -125,87 +122,80 @@ export default function LossMakingTruckPage() {
               {months.length === 0 && <option value="">—</option>}{months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
             </select></label>
         </div>
-        {state === "ok" && snap && <p className="text-[16px] font-medium text-gray-800 dark:text-gray-100">{headline}</p>}
+        {state === "ok" && snap && <Headline snap={snap} K={K} byDept={byDept} />}
         {state === "ok" && snap && (
           <div className={`flex flex-wrap items-center gap-x-3 text-[12px] ${clsMuted}`}>
-            <span>ข้อมูล ณ GPM ถึง {snap.month_th} · สถานะ ATMS {ddmmhm(snap.sources.atms_at)} · ใบเบิกซ่อมถึง {ddmmhm(snap.sources.wd_to)} · คาดการณ์แพล้นท์คลาดได้ราว 19%</span>
+            <span>รถบริษัท {fmt(K.n)} คัน · GPM ถึง {snap.month_th} · สถานะ ATMS {ddmmhm(snap.sources.atms_at)} · ใบเบิกซ่อมถึง {ddmmhm(snap.sources.wd_to)} · EBIT = GPM − ส่วนกลางที่ปันมา · คาดการณ์แพล้นท์คลาดได้ราว {PLANT_ERR}%</span>
             <details className="inline"><summary className="inline cursor-pointer underline underline-offset-2">คำที่ใช้</summary>
               <span className="mt-1 block max-w-[720px] rounded-lg bg-gray-100 p-2.5 text-[12px] text-gray-700 dark:bg-white/6 dark:text-gray-300">
-                EBIT = กำไรของรถคันนั้นหลังหักทุกอย่างรวมส่วนกลาง ติดลบคือขาดทุน · คันปกติ = ค่ากลางของรถบริษัทฟลีทเดียวกัน เดือนเดียวกัน ที่วิ่งได้ 20 วันขึ้นไป ใช้เป็นตัวเทียบ · ประมาณการ = ตัวเลขที่คิดจากงานย้อนหลัง ไม่ใช่ยอดจริง</span></details>
+                EBIT = กำไรของรถคันนั้นหลังหักทุกอย่างรวมส่วนกลาง ติดลบคือขาดทุน · คันปกติ = ค่ากลางของรถบริษัทฟลีทเดียวกัน เดือนเดียวกัน ที่วิ่งได้ 20 วันขึ้นไป · จริง = GPM ปิดเดือนแล้ว · ประมาณการ = คิดจากงานย้อนหลัง ยังไม่ปิดเดือน · สะสม 3 ปี = ค่าซ่อมรวมตั้งแต่ปี 67</span></details>
           </div>
         )}
       </header>
 
+      {state === "ok" && snap && (
+        <nav aria-label="ไปยังส่วนต่าง ๆ" className="sticky top-0 z-30 -mx-1 flex gap-1 rounded-xl border border-gray-200 bg-white/90 px-2 py-1.5 backdrop-blur dark:border-white/8 dark:bg-[#0d0f18]/90">
+          {([["overview", "ภาพรวม"], ["trucks", "รายคัน"], ["meeting", "มติ"]] as const).map(([id, l]) => (
+            <button key={id} type="button" onClick={() => goTo(id)} className="rounded-lg px-3 py-1 text-[13px] font-medium text-gray-700 hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-emerald-500 dark:text-gray-300 dark:hover:bg-white/8">{l}</button>
+          ))}
+        </nav>
+      )}
+
       {state === "error" && <ErrorBox msg={error} onRetry={() => { setState("loading"); setReload((n) => n + 1) }} />}
       {state === "loading" && (
-        <div className="space-y-4"><div className="grid grid-cols-2 gap-3 lg:grid-cols-6">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-20" />)}</div><Skeleton className="h-64" /><Skeleton className="h-96" /></div>
+        <div className="space-y-4"><div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{Array.from({ length: 4 }, (_, i) => <Skeleton key={i} className="h-28" />)}</div><Skeleton className="h-64" /><Skeleton className="h-96" /></div>
       )}
       {state === "ok" && !snap && <div className={`${clsPanel} p-6`}><EmptyBox>ยังไม่มีข้อมูลของเดือนนี้ ลองเลือกเดือนอื่น</EmptyBox></div>}
 
       {state === "ok" && snap && (
         <>
-          <section aria-label="ภาพรวม" className="grid grid-cols-2 gap-3 lg:grid-cols-6">
-            <Kpi label="รถทั้งหมด" value={fmt(K.n)} sub="คัน" />
-            <Kpi label={`ขาดทุน ${snap.month_th}`} value={fmt(K.n_loss)} sub={`เสีย ${short(Math.abs(K.ebit_loss))} บาท`} />
-            <Kpi label="ขาดทุน 2 เดือนติด" value={fmt(K.n_two)} sub={`เดือนนี้ ${short(Math.abs(K.ebit_two))} บาท`} />
-            <Kpi label="สองเดือนนี้เสียรวม" value={short(Math.abs(K.ebit_two2))} sub="กลุ่ม 2 เดือนติด" />
-            <Kpi label={`ขาดทุนเรื้อรัง`} value={fmt(K.n_chronic)} sub={`ตั้งแต่ 5 จาก ${nMonths} เดือน`} />
-            <Kpi label="ยังไม่มีมติ" value={fmt(noNote)} sub={`จาก ${K.n_two} คันที่ติด 2 เดือน`} warn={noNote > 0} />
-          </section>
+          <div id="overview" className="scroll-mt-14 space-y-4">
+            <Kpis snap={snap} K={K} nUndecided={nUndecided} onMeeting={() => goTo("meeting")} />
+            <section aria-label="แนวโน้มและแผนกต้นเหตุ" className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+              <TrendCharts snap={snap} />
+              <DeptBox snap={snap} two={two} decided={decided} picked={filter.dept} onPick={pickDept} />
+            </section>
+          </div>
 
-          <section aria-label="เสียไปเท่าไร ทำไมขาดทุน" className="grid gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
-            <div className={`${clsPanel} p-4`}>
-              <h2 className="text-[17px] font-semibold">เสียไปเท่าไร ตั้งแต่ต้นปี</h2><p className={`mb-2 text-[12px] ${clsMuted}`}>แท่ง = จำนวนคันขาดทุน · เส้น = EBIT ติดลบรวมของรถที่ขาดทุน (ล้านบาท)</p>
-              <div className="h-56" role="img" aria-label={`จำนวนคันขาดทุนรายเดือน ${(snap.fleet_month).map((f) => `${f.th} ${f.n_loss}`).join(" ")}`}>
-                <ResponsiveContainer width="100%" height="100%">
-                  <ComposedChart data={chart} margin={{ top: 8, right: 8, bottom: 0, left: -12 }}>
-                    <CartesianGrid vertical={false} stroke="#9ca3af" strokeOpacity={0.2} />
-                    <XAxis dataKey="th" tick={{ fontSize: 12, fill: "#9ca3af" }} tickLine={false} axisLine={false} />
-                    <YAxis yAxisId="n" tick={{ fontSize: 12, fill: "#9ca3af" }} tickLine={false} axisLine={false} width={40} />
-                    <YAxis yAxisId="e" orientation="right" domain={[0, (m: number) => Math.max(1, Math.ceil(m))]} allowDecimals={false} tickFormatter={(v) => `${v}M`} tick={{ fontSize: 12, fill: "#9ca3af" }} tickLine={false} axisLine={false} width={40} />
-                    <Tooltip formatter={(v, n) => (n === "ebit" ? [`−${Number(v).toFixed(2)} ล้านบาท`, "EBIT รถที่ขาดทุน"] : [`${v} คัน`, "ขาดทุน"])} contentStyle={{ borderRadius: 10, fontSize: 13 }} />
-                    <Bar yAxisId="n" dataKey="n_loss" name="n_loss" fill="#10b981" fillOpacity={0.75} radius={[4, 4, 0, 0]} />
-                    <Line yAxisId="e" dataKey="ebit" name="ebit" stroke="#e11d48" strokeWidth={2} dot={{ r: 3 }} />
-                  </ComposedChart>
-                </ResponsiveContainer>
-              </div>
-            </div>
-            <div className={`${clsPanel} p-4`}>
-              <h2 className="text-[17px] font-semibold">ทำไมขาดทุน (กลุ่ม 2 เดือนติด)</h2><p className={`mb-2 text-[12px] ${clsMuted}`}>กดแผนกเพื่อกรองตารางด้านล่าง · ตัวเลข = EBIT {snap.month_th} (บาท) / จำนวนคัน</p>
-              {byDept.length ? <BarList rows={byDept.map((g) => ({ key: g.key, value: g.ebit, sub: `${g.n} คัน` }))} color="bg-rose-500" picked={filter.dept} onPick={(k) => setF({ dept: filter.dept === k ? "" : k, scope: "two" })} /> : <EmptyBox>ไม่มีรถในกลุ่มนี้</EmptyBox>}
-              {byCause.length > 0 && <>
-                <h3 className="mb-1 mt-3 text-[13px] font-semibold">แยกตามสาเหตุ</h3>
-                <BarList rows={byCause.slice(0, 6).map((g) => ({ key: g.key, value: g.ebit, sub: `${g.n} คัน` }))} color="bg-amber-500" />
-              </>}
-            </div>
-          </section>
+          <Ops snap={snap} trucks={trucks} am={am} onPick={(k) => pick(k, true)} />
 
-          <section aria-labelledby="tb-h" className={`${clsPanel} p-4`}>
+          <section id="trucks" aria-labelledby="tb-h" className={`${clsPanel} scroll-mt-14 p-4`}>
             <div className="flex flex-wrap items-end justify-between gap-2">
-              <div><h2 id="tb-h" className="text-[17px] font-semibold">รถรายคัน</h2><p className={`text-[12px] ${clsMuted}`}>{rows.length} คัน เรียงจากเสียมากสุด · กดแถวเพื่อดูรายละเอียดด้านล่าง</p></div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2"><h2 id="tb-h" className="text-[17px] font-semibold">รถรายคัน</h2>
+                  {filter.dept && <FilterChip label={`กรอง: ${filter.dept}`} onClear={() => setF({ dept: "" })} />}
+                  {chronic && <FilterChip label="กรอง: เรื้อรัง" onClear={() => setChronic(false)} />}
+                </div>
+                <p className={`text-[12px] ${clsMuted}`}>{rows.length} คัน เรียงจากเสียมากสุด · กดแถวเพื่อดูรายละเอียดด้านล่าง</p>
+              </div>
               <div className="flex flex-wrap items-center gap-2">
                 <div role="radiogroup" aria-label="ขอบเขต" className="inline-flex gap-0.5 rounded-xl bg-gray-100 p-1 dark:bg-white/5">
-                  {([["two", "ติด 2 เดือน"], ["loss", "ขาดทุนเดือนนี้"], ["all", "ทั้งหมด"]] as [Scope, string][]).map(([v, l]) => (
-                    <button key={v} type="button" role="radio" aria-checked={filter.scope === v} onClick={() => setF({ scope: v })}
-                      className={`rounded-lg px-3 py-1 text-[13px] ${filter.scope === v ? "bg-white font-semibold text-emerald-800 ring-1 ring-emerald-200 dark:bg-[#14161f] dark:text-emerald-300 dark:ring-emerald-800/50" : "text-gray-600 dark:text-gray-400"}`}>{l}</button>
-                  ))}
+                  {([["two", "ติด 2 เดือน"], ["loss", "ขาดทุนเดือนนี้"], ["all", "ทั้งหมด"], ["undec", `ยังไม่มีมติ ${nUndecided}`]] as [Scope | "undec", string][]).map(([v, l]) => {
+                    const on = v === "undec" ? undec : !undec && filter.scope === v
+                    return (
+                      <button key={v} type="button" role="radio" aria-checked={on} onClick={() => (v === "undec" ? (setUndec(true), setF({ scope: "two" })) : (setUndec(false), setF({ scope: v })))}
+                        className={`rounded-lg px-3 py-1 text-[13px] ${on ? "bg-white font-semibold text-emerald-800 ring-1 ring-emerald-200 dark:bg-[#14161f] dark:text-emerald-300 dark:ring-emerald-800/50" : "text-gray-600 dark:text-gray-400"}`}>{l}</button>
+                    )
+                  })}
                 </div>
+                <button type="button" aria-pressed={chronic} onClick={() => setChronic((c) => !c)} title="ขาดทุน 5 เดือนขึ้นไป"
+                  className={`rounded-lg border px-2.5 py-1.5 text-[13px] ${chronic ? "border-emerald-300 bg-emerald-50 font-medium text-emerald-800 dark:border-emerald-700/60 dark:bg-emerald-950/30 dark:text-emerald-300" : "border-gray-200 text-gray-600 dark:border-white/10 dark:text-gray-300"}`}>เรื้อรัง {nChronic}</button>
                 <select aria-label="แผนก" value={filter.dept} onChange={(e) => setF({ dept: e.target.value })} className={sel}><option value="">ทุกแผนก</option>{[...new Set(trucks.map((t) => deptKey(t.dept)))].sort().map((d) => <option key={d}>{d}</option>)}</select>
                 <select aria-label="ฟลีท" value={filter.fleet} onChange={(e) => setF({ fleet: e.target.value })} className={sel}><option value="">ทุกฟลีท</option>{fleets.map((d) => <option key={d}>{d}</option>)}</select>
                 <select aria-label="สถานะ ATMS" value={filter.atms} onChange={(e) => setF({ atms: e.target.value })} className={sel}><option value="">ทุกสถานะ</option>{ATMS_CODES.map((c) => <option key={c} value={c}>{c} {ATMS_LABEL[c]}</option>)}</select>
                 <label className="relative"><span className="sr-only">ค้นหา</span><Search className="pointer-events-none absolute left-2 top-2 size-4 text-gray-400" aria-hidden />
                   <input value={filter.q} onChange={(e) => setF({ q: e.target.value })} placeholder="เบอร์ / ทะเบียน / แพล้นท์" className={`${sel} w-[200px] pl-8`} /></label>
-                {JSON.stringify(filter) !== JSON.stringify(EMPTY_FILTER) && <button type="button" onClick={() => setFilter(EMPTY_FILTER)} className="text-[13px] text-emerald-700 underline underline-offset-2 dark:text-emerald-400">ล้างตัวกรอง</button>}
+                {dirty && <button type="button" onClick={clearAll} className="text-[13px] text-emerald-700 underline underline-offset-2 dark:text-emerald-400">ล้างตัวกรอง</button>}
                 <button type="button" disabled={!rows.length} title="ดาวน์โหลดรายชื่อรถตามตัวกรองตอนนี้"
                   onClick={() => {
                     const amTh = am ? monthLabel(am) : ""
-                    const scopeTh = { two: "ติด 2 เดือน", loss: `ขาดทุน ${snap.month_th}`, all: "ทุกคัน" }[filter.scope]
-                    const what = [scopeTh, filter.dept, filter.fleet, filter.atms && `ATMS ${filter.atms}`, filter.q.trim() && `ค้นหา ${filter.q.trim()}`].filter(Boolean).join(" ")
+                    const scopeTh = undec ? "ยังไม่มีมติ" : { two: "ติด 2 เดือน", loss: `ขาดทุน ${snap.month_th}`, all: "ทุกคัน" }[filter.scope]
+                    const what = [scopeTh, chronic && "เรื้อรัง", filter.dept, filter.fleet, filter.atms && `ATMS ${filter.atms}`, filter.q.trim() && `ค้นหา ${filter.q.trim()}`].filter(Boolean).join(" ")
                     const counts = new Map([...nBy.entries()].map(([k, v]) => [k, v.length]))
                     downloadXlsx(`รถรายคัน ${what} ${snap.month_th}.xlsx`.replace(/[\\/:*?"<>|]/g, " "), [{ name: "รถรายคัน", rows: truckListRows(rows, snap, am, amTh, counts) }])
                   }}
                   className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-[13px] font-medium text-emerald-800 disabled:opacity-40 dark:border-emerald-800/60 dark:bg-emerald-950/30 dark:text-emerald-300">
-                  <Download className="size-4" aria-hidden /> Excel ({rows.length} คัน)
+                  <Download className="size-4" aria-hidden /> Excel รายชื่อรถ ({rows.length} คัน)
                 </button>
               </div>
             </div>
@@ -213,37 +203,20 @@ export default function LossMakingTruckPage() {
             <div className="mt-3 max-h-[440px] overflow-auto rounded-xl border border-gray-100 dark:border-white/6">
               <table className="w-full min-w-[1080px] border-collapse">
                 <thead className={`sticky top-0 z-10 bg-gray-50 text-[12px] dark:bg-[#14161f] ${clsMuted}`}>
-                  <tr>{[["เบอร์", "l"], ["ฟลีท", "l"], ["แพล้นท์ตอนนี้", "l"], [snap.month_th, "r"], [snap.prev_th, "r"], ["ติดกัน (เดือน)", "r"], ["ขาดทุน x/N", "r"], ["สาเหตุ", "l"], ["ค่าซ่อม 3 ปี", "r"], ["ATMS ตอนนี้", "l"], [am ? `วิ่ง ${monthLabel(am)}` : "วิ่ง", "r"], ["มติ", "l"]].map(([h, a]) => <th key={h} scope="col" className={`px-2 py-2 font-medium ${a === "r" ? "text-right" : "text-left"}`}>{h}</th>)}</tr>
+                  <tr>{([["เบอร์", "l"], ["ฟลีท", "l"], ["แพล้นท์ตอนนี้", "l"], [<>EBIT {snap.month_th}<Tag kind="actual" /></>, "r"], [<>{snap.prev_th}<Tag kind="actual" /></>, "r"], ["ติดกัน (เดือน)", "r"], ["ขาดทุน x/N", "r"], ["สาเหตุ", "l"], [<>ค่าซ่อม<Tag kind="cum" /></>, "r"], ["ATMS ตอนนี้", "l"], [am ? `วิ่ง ${monthLabel(am)}` : "วิ่ง", "r"], ["มติ", "l"]] as [React.ReactNode, string][]).map(([h, a], i) => <th key={i} scope="col" className={`px-2 py-2 font-medium ${a === "r" ? "text-right" : "text-left"}`}>{h}</th>)}</tr>
                 </thead>
-                <tbody>{rows.map((t) => <TruckRow key={t.k} t={t} picked={t.k === pickedK} nNotes={nBy.get(t.k)?.length ?? 0} onPick={pick} am={am} />)}</tbody>
+                <tbody>{rows.map((t) => <TruckRow key={t.k} t={t} picked={t.k === pickedK} nNotes={nBy.get(t.k)?.length ?? 0} done={decided.has(t.k)} onPick={pick} am={am} />)}</tbody>
               </table>
               {rows.length === 0 && <div className="p-4"><EmptyBox>ไม่มีรถตามตัวกรองนี้</EmptyBox></div>}
             </div>
           </section>
 
-          <div ref={detailRef} className="scroll-mt-4">
+          <div ref={detailRef} className="scroll-mt-14">
             {picked ? <Detail snap={snap} truck={picked} list={rows} onNav={(k) => pick(k, false)} notes={nBy.get(picked.k) ?? []} onCreated={onCreated} onStatus={onStatus} onDeleted={onDeleted} />
               : <div className={`${clsPanel} p-4`}><EmptyBox>เลือกรถจากตารางเพื่อดูว่าทำไมขาดทุน และบันทึกมติ</EmptyBox></div>}
           </div>
 
-          <Meeting snap={snap} notes={notes} onStatus={onStatus} onDeleted={onDeleted} />
-
-          {snap.insights.length > 0 && (
-            <section aria-labelledby="in-h" className={`${clsPanel} p-4`}>
-              <h2 id="in-h" className="text-[17px] font-semibold">ข้อเสนอจาก Agent</h2><p className={`mb-3 text-[12px] ${clsMuted}`}>{snap.insights.length} Agent · กดเพื่อเปิดอ่าน</p>
-              <div className="space-y-2">
-                {snap.insights.map((i) => (
-                  <details key={i.id} className="rounded-xl border border-gray-200 dark:border-white/10">
-                    <summary className="cursor-pointer select-none px-3 py-2 text-[14px] font-medium">{i.agent} · {i.title} <span className={`text-[12px] font-normal ${clsMuted}`}>{i.n_items} ข้อเสนอ</span></summary>
-                    <div className="space-y-2 px-3 pb-3 text-[13px]">
-                      <ul className="list-disc space-y-1 pl-5">{i.insights.map((b, n) => <li key={n}>{b}</li>)}</ul>
-                      {i.meeting_flow && i.meeting_flow.length > 0 && <div><h3 className="mb-1 font-semibold">ลำดับคุยในประชุม</h3><ol className="list-decimal space-y-0.5 pl-5">{i.meeting_flow.map((b, n) => <li key={n}>{b}</li>)}</ol></div>}
-                    </div>
-                  </details>
-                ))}
-              </div>
-            </section>
-          )}
+          <Meeting snap={snap} notes={notes} onStatus={onStatus} onDeleted={onDeleted} onShowUndecided={showUndecided} />
         </>
       )}
     </div>

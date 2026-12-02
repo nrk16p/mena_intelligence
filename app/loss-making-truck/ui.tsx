@@ -25,8 +25,9 @@ export const EmptyBox = ({ children }: { children: React.ReactNode }) => (
 )
 
 /** EBIT with sign in text, colour only as a second cue */
-export function Ebit({ v, className = "" }: { v: number | null | undefined; className?: string }) {
-  const c = v == null ? "text-gray-400" : v < 0 ? "text-rose-700 dark:text-rose-400" : "text-gray-800 dark:text-gray-200"
+export function Ebit({ v, className = "", plain }: { v: number | null | undefined; className?: string; plain?: boolean }) {
+  // plain = estimate: never red or green
+  const c = v == null ? "text-gray-400" : plain ? "text-gray-600 dark:text-gray-300" : v < 0 ? "text-rose-700 dark:text-rose-400" : "text-gray-800 dark:text-gray-200"
   return <span className={`tabular-nums ${c} ${className}`}>{fmt(v)}</span>
 }
 
@@ -108,5 +109,25 @@ export function GapBars({ rows }: { rows: { key: string; label: string; hint: st
         )
       })}
     </ul>
+  )
+}
+
+/** Tiny tag after a money figure: what kind of number it is. Estimates are dashed grey, never red or green. */
+export function Tag({ kind }: { kind: "actual" | "est" | "cum" }) {
+  const t = {
+    actual: ["จริง", "bg-gray-100 text-gray-600 dark:bg-white/8 dark:text-gray-300", "ตัวเลขจริงจาก GPM ที่ปิดเดือนแล้ว"],
+    est: ["ประมาณการ", "border border-dashed border-gray-400 text-gray-600 dark:border-gray-500 dark:text-gray-300", "ยังไม่ปิดเดือน คิดจากงานย้อนหลัง"],
+    cum: ["สะสม 3 ปี", "bg-gray-100 text-gray-600 dark:bg-white/8 dark:text-gray-300", "ยอดรวมตั้งแต่ปี 67"],
+  }[kind]
+  return <span title={t[2]} className={`ml-1 inline-block whitespace-nowrap rounded px-1 align-middle text-[11px] font-normal leading-4 ${t[1]}`}>{t[0]}</span>
+}
+
+/** Removable filter chip: "กรอง: ยานยนต์ ×" */
+export function FilterChip({ label, onClear }: { label: string; onClear: () => void }) {
+  return (
+    <button type="button" onClick={onClear} aria-label={`เอาตัวกรอง ${label} ออก`}
+      className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[12px] font-medium text-emerald-800 ring-1 ring-inset ring-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 dark:ring-emerald-800/50">
+      {label}<span aria-hidden className="text-[14px] leading-none">×</span>
+    </button>
   )
 }

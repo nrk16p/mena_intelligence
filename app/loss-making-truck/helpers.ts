@@ -51,6 +51,11 @@ export function summaryRows(notes: Note[]): (string | number | null)[][] {
   return rows
 }
 
+/** "2026-11" → "พ.ย." */
+export const monthShort = (m: string) => TH_MONTH[Number(m.slice(5, 7)) - 1] ?? m
+/** error band of the plant forecast, as shown on the page */
+export const PLANT_ERR = 19
+
 export const clsPanel = "rounded-2xl border border-gray-200 bg-white dark:border-white/8 dark:bg-[#0d0f18]"
 export const clsMuted = "text-gray-500 dark:text-gray-400"
 

@@ -9,10 +9,10 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react"
 import { ChevronLeft, ChevronRight, Info, Lightbulb, Maximize2, Minimize2 } from "lucide-react"
-import { BUCKETS, BUCKET_LABEL, TH_MONTH, atmsCode, atmsMonth, deptKey, fmt, historySummary, type Bucket, repairByType, short, type Note, type Snapshot, type Truck, type TruckDetail } from "@/lib/loss-truck"
-import { clsMuted, monthLabel, proposalToDraft, topGaps } from "./helpers"
+import { BUCKETS, BUCKET_LABEL, TH_MONTH, atmsCode, atmsMonth, deptKey, fmt, gpmSga, historySummary, type Bucket, repairByType, short, type Note, type Snapshot, type Truck, type TruckDetail } from "@/lib/loss-truck"
+import { PLANT_ERR, clsMuted, monthLabel, proposalToDraft, topGaps } from "./helpers"
 import { NoteForm, NoteRow, type Draft } from "./NoteForm"
-import { AtmsChip, Chip, Ebit, EmptyBox, ErrorBox, Skeleton } from "./ui"
+import { AtmsChip, Chip, Ebit, EmptyBox, ErrorBox, Skeleton, Tag } from "./ui"
 
 const CACHE = new Map<string, TruckDetail>()
 const INFLIGHT = new Set<string>()
@@ -31,7 +31,7 @@ function prefetch(month: string, k: string) {
   fetchDetail(month, k).then((d) => CACHE.set(key, d)).catch(() => {}).finally(() => INFLIGHT.delete(key))
 }
 
-const Zone = ({ title, help, children, className = "" }: { title: string; help?: string; children: React.ReactNode; className?: string }) => (
+const Zone = ({ title, help, children, className = "" }: { title: React.ReactNode; help?: string; children: React.ReactNode; className?: string }) => (
   <section className={`flex min-h-0 flex-col rounded-xl border border-gray-200 bg-white p-3 dark:border-white/8 dark:bg-[#0d0f18] lg:overflow-y-auto ${className}`}>
     <h3 className="text-[14px] font-semibold text-gray-900 dark:text-white">{title}</h3>
     {help && <p className={`text-[12px] ${clsMuted}`}>{help}</p>}
@@ -54,7 +54,7 @@ function History({ load, retry }: { load: Load; retry: () => void }) {
   const maxAbs = Math.max(1, ...rows.map((r) => Math.abs(r.ebit)))
   const per = (q: number, d: number) => (d ? (q / d).toFixed(1) : "—")
   return (
-    <Zone title="GPM ย้อนหลัง" help="เท่าที่มี · ม.ค. ถึงเดือนล่าสุด">
+    <Zone title={<>GPM ย้อนหลัง<Tag kind="actual" /></>} help="เท่าที่มี · ม.ค. ถึงเดือนล่าสุด · บาท">
       {load.s === "loading" ? <Skeleton className="h-48" /> : load.s === "error" ? <ErrorBox msg={load.msg} onRetry={retry} /> : !rows.length ? <EmptyBox>ไม่มีข้อมูลรายเดือน</EmptyBox> : (
         <table className="w-full text-[12px] tabular-nums">
           <thead className={clsMuted}><tr>
@@ -82,6 +82,28 @@ function History({ load, retry }: { load: Load; retry: () => void }) {
   )
 }
 
+/** EBIT = GPM − SG&A, with depreciation (not cash) as a memo line. One mini waterfall: run result, allocated centre cost, total. */
+function Finance({ snap, truck }: { snap: Snapshot; truck: Truck }) {
+  const { gpm, sga } = gpmSga(truck)
+  const max = Math.max(1, Math.abs(gpm), sga, Math.abs(truck.ebit))
+  const bar = (v: number, tone: string) => <span aria-hidden className="relative block h-1.5 w-[70px] rounded-sm bg-gray-100 dark:bg-white/6"><span className="absolute inset-y-[-1px] left-1/2 w-px bg-gray-300 dark:bg-white/20" /><span className={`absolute inset-y-0 rounded-sm ${tone}`} style={{ width: `${Math.max(2, (Math.abs(v) / max) * 50)}%`, ...(v < 0 ? { right: "50%" } : { left: "50%" }) }} /></span>
+  const row = (k: React.ReactNode, v: number, tone: string, strong?: boolean) => (
+    <div className={`flex items-center gap-2 py-0.5 text-[13px] ${strong ? "border-t border-gray-200 pt-1 font-semibold dark:border-white/10" : ""}`}>
+      <span className={`flex-1 ${strong ? "" : clsMuted}`}>{k}</span>{bar(v, tone)}<span className="w-[64px] text-right tabular-nums">{fmt(v)}</span>
+    </div>
+  )
+  return (
+    <div className="mt-2 rounded-lg bg-gray-50 px-2 py-1.5 dark:bg-white/5" aria-label={`EBIT ${monthLabel(snap.month)} แยกส่วน`}>
+      {truck.gpm == null && truck.sga == null ? <p className={`text-[12px] ${clsMuted}`}>ไม่มีตัวเลข GPM / ส่วนกลางของคันนี้</p> : <>
+        {row("ขาดทุนจากการวิ่ง (GPM)", gpm, gpm < 0 ? "bg-rose-500" : "bg-gray-400")}
+        {row("− ส่วนกลางที่ปันมา (SG&A)", -sga, "bg-gray-400")}
+        {row("= EBIT", truck.ebit, truck.ebit < 0 ? "bg-rose-500" : "bg-gray-400", true)}
+        {truck.dep != null && <div className={`mt-0.5 flex justify-between text-[12px] ${clsMuted}`}><span>ค่าเสื่อม (ไม่ใช่เงินสด)</span><span className="tabular-nums">{fmt(truck.dep)}</span></div>}
+      </>}
+    </div>
+  )
+}
+
 function Summary({ snap, truck, load, retry }: { snap: Snapshot; truck: Truck; load: Load; retry: () => void }) {
   const last = load.s === "ok" ? load.d.monthly[load.d.monthly.length - 1] : undefined
   const bench = last?.bench_ebit ?? null
@@ -91,11 +113,12 @@ function Summary({ snap, truck, load, retry }: { snap: Snapshot; truck: Truck; l
     <Zone title="สรุปคันนี้" help={`${monthLabel(snap.month)} เทียบกับคันปกติ`}>
       <div className="flex flex-wrap items-baseline gap-x-2">
         <Ebit v={truck.ebit} className="text-[34px] font-bold leading-none" />
-        <span className="text-[13px] font-medium">{truck.ebit < 0 ? "ขาดทุน (บาท)" : "กำไร (บาท)"}</span>
+        <span className="text-[13px] font-medium">{truck.ebit < 0 ? "ขาดทุน" : "กำไร"} EBIT {monthLabel(snap.month)}<Tag kind="actual" /></span>
       </div>
       <p className={`mt-0.5 text-[13px] tabular-nums ${clsMuted}`}>
         {load.s === "loading" ? "คันปกติ …" : bench == null ? "คันปกติ — (ไม่มีตัวเทียบ)" : <>คันปกติ {fmt(bench)} · ต่างกัน <b className={truck.ebit - bench < 0 ? "text-rose-700 dark:text-rose-400" : ""}>{fmt(truck.ebit - bench)}</b></>}
       </p>
+      <Finance snap={snap} truck={truck} />
       <div className="mt-2 flex flex-wrap gap-1.5">
         <Chip tone="rose">ขาดทุน {truck.loss_n}/{truck.n_m} เดือน</Chip>
         <Chip tone="amber">ติดกัน {truck.streak} เดือน</Chip>
@@ -116,8 +139,8 @@ function Summary({ snap, truck, load, retry }: { snap: Snapshot; truck: Truck; l
           ))}</ul>
         )}
       <dl className="mt-3 border-t border-gray-100 pt-1.5 dark:border-white/6">
-        <Line k={`ค่าซ่อม 3 ปี (${truck.rep.mr ?? 0} ใบ)`} v={<b>{short(truck.rep.total)}</b>} />
-        <Line k="เฉลี่ยต่อเดือน" v={short(truck.rep.per_m)} />
+        <Line k={<>ค่าซ่อม ({truck.rep.mr ?? 0} ใบ)<Tag kind="cum" /></>} v={<b>{short(truck.rep.total)}</b>} />
+        <Line k={<>เฉลี่ยต่อเดือน<Tag kind="cum" /></>} v={short(truck.rep.per_m)} />
       </dl>
     </Zone>
   )
@@ -160,16 +183,17 @@ function Latest({ snap, truck, load }: { snap: Snapshot; truck: Truck; load: Loa
       </dl>
 
       {later && (
-        <div className="mt-2 rounded-lg border border-dashed border-amber-300 bg-amber-50/50 p-2 dark:border-amber-700/60 dark:bg-amber-950/20">
-          <div className="flex items-center gap-1.5"><h4 className="text-[13px] font-semibold">EBIT {monthLabel(am)}</h4><Chip tone="amber">ประมาณการ</Chip></div>
+        <div className="mt-2 rounded-lg border border-dashed border-gray-400 bg-gray-50 p-2 dark:border-gray-500 dark:bg-white/[0.03]">
+          <div className="flex flex-wrap items-center gap-1.5"><h4 className="text-[13px] font-semibold">คาดการณ์ {monthLabel(am)} (ยังไม่ปิดเดือน)</h4><Tag kind="est" /></div>
           {est ? (
             <>
+              {est.work_days < 5 && <p className={`mt-1 text-[12px] font-medium text-gray-700 dark:text-gray-200`}>จอดเกือบทั้งเดือน · ส่วนใหญ่คือค่าคงที่</p>}
               <dl className="mt-1">
-                <Line k={`รายได้ (${est.work_days} วัน × ${fmt(est.rev_per_day)})`} v={fmt(est.rev)} />
+                <Line k={`รายได้ (${est.work_days} วัน × ${fmt(est.rev_per_day)})`} v={<>≈ {fmt(est.rev)} <span className={`text-[12px] ${clsMuted}`}>±{Math.round((snap.est_fleet?.band ?? 0.15) * 100)}%</span></>} />
                 <Line k="− ค่าเที่ยว + น้ำมัน" v={fmt(-Math.abs(est.var_cost))} />
                 <Line k="− ค่าคงที่" v={fmt(-Math.abs(est.fixed))} />
                 <Line k="− ซ่อมจากใบเบิก" v={fmt(-Math.abs(est.repair))} />
-                <Line k="= EBIT ประมาณ" v={<Ebit v={est.ebit} className="text-[15px] font-bold" />} strong />
+                <Line k="= EBIT ประมาณ" v={<>≈ <Ebit v={est.ebit} plain className="text-[15px] font-bold" />{snap.est_fleet && <span className={`text-[12px] ${clsMuted}`}> (±{short(snap.est_fleet.err_baht)})</span>}</>} strong />
               </dl>
               <details className="mt-1 text-[12px]">
                 <summary className={`inline-flex cursor-pointer items-center gap-1 ${clsMuted}`}><Info className="size-3.5" aria-hidden />วิธีคิดและความคลาด</summary>
@@ -177,16 +201,16 @@ function Latest({ snap, truck, load }: { snap: Snapshot; truck: Truck; load: Loa
                 <p className={`mt-1 ${clsMuted}`}>ย้อนทดสอบ: {snap.sources.est_backtest ?? "—"}{snap.sources.est_wd_to ? ` · ใบเบิกซ่อมถึง ${snap.sources.est_wd_to}` : ""}</p>
               </details>
             </>
-          ) : <p className={`mt-1 text-[13px] ${clsMuted}`}>ประมาณไม่ได้ 3 เดือนล่าสุดไม่มีรายได้ให้เทียบ</p>}
+          ) : <p className={`mt-1 text-[13px] ${clsMuted}`}>ประมาณไม่ได้ (3 เดือนล่าสุดไม่มีรายได้)</p>}
         </div>
       )}
 
       <p className="mt-2 text-[13px]">
         <span className="font-medium">แพล้นท์ {plant?.plant ?? truck.plant_use ?? "—"}</span>{" "}
-        {plant ? <span className={`tabular-nums ${clsMuted}`}>เดือนหน้าคาด {plant.fc == null ? "—" : `${fmt(plant.fc)} ${plant.unit}`} · แนวโน้ม {plant.trend == null ? "—" : `${plant.trend > 0 ? "+" : ""}${(plant.trend * 100).toFixed(0)}%`} · {plant.q_truck_d == null ? "—" : plant.q_truck_d.toFixed(1)}/คัน/วัน</span> : <span className={clsMuted}>ไม่มีข้อมูลแพล้นท์</span>}
+        {plant ? <span className={`tabular-nums ${clsMuted}`}>เดือนหน้าคาด {plant.fc == null ? "—" : `${fmt(plant.fc)} ${plant.unit} ±${PLANT_ERR}%`} · แนวโน้ม {plant.trend == null ? "—" : `${plant.trend > 0 ? "+" : ""}${(plant.trend * 100).toFixed(0)}%`} · {plant.q_truck_d == null ? "—" : plant.q_truck_d.toFixed(1)}/คัน/วัน</span> : <span className={clsMuted}>ไม่มีข้อมูลแพล้นท์</span>}
       </p>
 
-      <h4 className="mb-1 mt-2 text-[13px] font-semibold">ค่าซ่อม 3 ปี</h4>
+      <h4 className="mb-1 mt-2 text-[13px] font-semibold">ค่าซ่อม<Tag kind="cum" /></h4>
       <div className="grid grid-cols-3 gap-1.5 text-center">
         {([["ปี 67", truck.rep.y67], ["ปี 68", truck.rep.y68], ["ปี 69", truck.rep.y69]] as const).map(([l, v]) => (
           <div key={l} className="rounded-lg bg-gray-50 px-1 py-1 dark:bg-white/5"><div className={`text-[12px] ${clsMuted}`}>{l}</div><div className="text-[14px] font-semibold tabular-nums">{short(v)}</div></div>
@@ -274,13 +298,13 @@ export function Detail({ snap, truck, list, onNav, notes, onCreated, onStatus, o
         <h2 className="text-[22px] font-bold leading-none tabular-nums">{truck.no}</h2>
         <span className={`text-[13px] ${clsMuted}`}>{truck.k} · {truck.fleet} · {truck.size}{truck.age != null ? ` · อายุ ${truck.age} ปี` : ""}</span>
         <span className="flex items-center gap-3 text-[13px]">
-          <span>EBIT {monthLabel(snap.month)} <Ebit v={truck.ebit} className="text-[16px] font-bold" /></span>
+          <span>EBIT {monthLabel(snap.month)} <Ebit v={truck.ebit} className="text-[16px] font-bold" /><Tag kind="actual" /></span>
           <span className={clsMuted}>ติดกัน {truck.streak} เดือน</span>
           <AtmsChip code={code} />
         </span>
         <span className="ml-auto flex flex-wrap items-center gap-1.5">
           {fsErr && <span role="alert" className="text-[12px] text-rose-700 dark:text-rose-400">{fsErr}</span>}
-          <span className={`text-[12px] tabular-nums ${clsMuted}`} aria-live="polite">{idx >= 0 ? `${idx + 1} / ${list.length}` : `นอกรายการ · ${list.length} คัน`}</span>
+          <span className={`text-[12px] tabular-nums ${clsMuted}`} aria-live="polite">{idx >= 0 ? <>คันที่ <b className="text-[14px] text-gray-900 dark:text-white">{idx + 1}</b> / {list.length}</> : `นอกรายการ · ${list.length} คัน`}<span className="hidden xl:inline"> · ลูกศร ← → เปลี่ยนคัน</span></span>
           <button type="button" className={navBtn} disabled={!prev} onClick={() => prev && onNav(prev.k)} title="ลูกศรซ้าย"><ChevronLeft className="size-4" aria-hidden />ก่อนหน้า</button>
           <button type="button" className={navBtn} disabled={!next} onClick={() => next && onNav(next.k)} title="ลูกศรขวา">ถัดไป<ChevronRight className="size-4" aria-hidden /></button>
           <button type="button" className={navBtn} onClick={toggleFs} aria-pressed={isFs}>{isFs ? <Minimize2 className="size-4" aria-hidden /> : <Maximize2 className="size-4" aria-hidden />}{isFs ? "ออกเต็มจอ" : "เต็มจอ"}</button>

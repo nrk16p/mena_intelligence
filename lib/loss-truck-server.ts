@@ -5,8 +5,15 @@ import { getUserPermissions } from "@/lib/permissions"
 import clientPromise from "@/lib/mongo"
 import { COL_MAIN, COL_TRUCK, DB, LT_PERM, type Snapshot, type TruckDetail } from "@/lib/loss-truck"
 
+/**
+ * Local preview without Google sign-in: only when NOT production and LOSS_TRUCK_DEV_NOAUTH=1.
+ * Notes then live in memory (see notes route) so a preview never writes to Mongo.
+ */
+export const devNoAuth = () => process.env.NODE_ENV !== "production" && process.env.LOSS_TRUCK_DEV_NOAUTH === "1"
+
 /** Signed-in user with the `budget` group (admins have every group), or null. */
 export async function ltUser(): Promise<{ email: string; isAdmin: boolean } | null> {
+  if (devNoAuth()) return { email: "preview@localhost", isAdmin: true }
   const session = await getServerSession(authOptions)
   const email = session?.user?.email
   if (!email) return null

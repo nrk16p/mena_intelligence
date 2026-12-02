@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { atmsCode, atmsMonth, truckListRows, deptKey, deptSheets, EMPTY_FILTER, filterTrucks, groupBy, historySummary, kpis, NoteInput, repairByType, reportText, short, sortNotes, type Note, type Truck } from "./loss-truck"
+import { decidedKeys, expectState, gpmSga, groupSplit, isDecided, isoDatePlus, parseExpect, repairDays, resumeGroup, shortSigned, atmsCode, atmsMonth, truckListRows, deptKey, deptSheets, EMPTY_FILTER, filterTrucks, groupBy, historySummary, kpis, NoteInput, repairByType, reportText, short, sortNotes, type Note, type Truck } from "./loss-truck"
 
 const T = (o: Partial<Truck>): Truck => ({
   k: "สบ.1", no: "X1", fleet: "Asia", size: "โม่ใหญ่", plant: "บางกรวย", brand: null, age: 10, unit: "คิว",
@@ -95,5 +95,44 @@ describe("loss-truck", () => {
   it("short numbers", () => {
     expect(short(-3440771)).toBe("−3.44M")
     expect(short(52000)).toBe("52k")
+  })
+  it("a note is a decision only with owner, decision and due (or follow-up)", () => {
+    expect(isDecided({ dept: "ยานยนต์", decision: "ตัด/ขาย", due: "2026-12-20" })).toBe(true)
+    expect(isDecided({ dept: "ยานยนต์", decision: "ตัด/ขาย", due: "" })).toBe(false)
+    expect(isDecided({ dept: "ยานยนต์", decision: "ติดตามต่อ", due: "" })).toBe(true)
+    expect(decidedKeys([note({ k: "a", due: "2026-12-20" }), note({ k: "b", due: "" })])).toEqual(new Set(["a"]))
+  })
+  it("default due = today + 14 days across month end", () => {
+    expect(isoDatePlus(new Date(2026, 11, 2), 14)).toBe("2026-12-16")
+    expect(isoDatePlus(new Date(2026, 11, 25), 14)).toBe("2027-01-08")
+  })
+  it("GPM and SG&A split: EBIT = GPM − SG&A, missing GPM backed out", () => {
+    expect(gpmSga({ ebit: -12325, gpm: -3704, sga: 8620 })).toEqual({ gpm: -3704, sga: 8620 })
+    expect(gpmSga({ ebit: -100, gpm: null, sga: 30 })).toEqual({ gpm: -70, sga: 30 })
+    const g = groupSplit([T({ ebit: -10, gpm: -4, sga: 6, dept: "ยานยนต์" }), T({ ebit: -20, gpm: -15, sga: 5, dept: "ยานยนต์" })], (t) => deptKey(t.dept))
+    expect(g).toEqual([{ key: "ยานยนต์", n: 2, ebit: -30, gpm: -19, sga: 11 }])
+  })
+  it("back to work vs still stuck, by ATMS working days", () => {
+    const m = (a: number, b: number) => T({ atms_m: { "2026-10": { work: a, repair: 30 - a }, "2026-11": { work: b, repair: 30 - b } } })
+    expect(resumeGroup(m(8, 24), "2026-10", "2026-11")).toBe("back")
+    expect(resumeGroup(m(8, 12), "2026-10", "2026-11")).toBe("stuck")
+    expect(resumeGroup(m(25, 12), "2026-10", "2026-11")).toBeNull()
+    expect(resumeGroup(T({}), "2026-10", "2026-11")).toBeNull()
+    expect(repairDays(T({ atms_m: { "2026-11": { repair: 10, pm: 2, work: 18 } } }), "2026-11")).toBe(12)
+  })
+  it("expected finish: late, missing date in a garage, fine", () => {
+    const today = new Date(2026, 11, 2)
+    expect(parseExpect("15/07/26")).toEqual(new Date(2026, 6, 15))
+    expect(parseExpect("เร็ว ๆ นี้")).toBeNull()
+    const a = (garage: string | null, expect: string | null) => T({ atms: { ...T({}).atms, garage, expect } })
+    expect(expectState(a("อู่ A", "15/07/26"), today)).toBe("late")
+    expect(expectState(a("อู่ A", "20/12/26"), today)).toBe("ok")
+    expect(expectState(a("อู่ A", null), today)).toBe("missing")
+    expect(expectState(a(null, null), today)).toBe("none")
+  })
+  it("signed short money", () => {
+    expect(shortSigned(531237)).toBe("+531k")
+    expect(shortSigned(2338118)).toBe("+2.34M")
+    expect(shortSigned(-4570756)).toBe("−4.57M")
   })
 })

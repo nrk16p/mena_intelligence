@@ -2,13 +2,28 @@ import { NextRequest, NextResponse } from "next/server"
 import { ObjectId } from "mongodb"
 import clientPromise from "@/lib/mongo"
 import { COL_NOTES, DB, deptKey, NoteInput, NotePatch } from "@/lib/loss-truck"
-import { ltUser, MONTH_RE, readSnapshot } from "@/lib/loss-truck-server"
+import { devNoAuth, ltUser, MONTH_RE, readSnapshot } from "@/lib/loss-truck-server"
 
 export const dynamic = "force-dynamic"
 
 // Meeting notes (analytics.loss_truck_notes). Anyone who can open the page reads and adds notes and moves their status;
 // a note is deleted only by the person who wrote it or an admin. Truck facts on a note come from the snapshot, not the client.
-const col = async () => (await clientPromise).db(DB).collection(COL_NOTES)
+// Local preview without sign-in keeps notes in memory, so trying the page never writes to Mongo.
+type Mem = { _id: ObjectId } & Record<string, unknown>
+const g = globalThis as unknown as { __ltNotes?: Mem[] }
+const memCol = () => {
+  const a = (g.__ltNotes ??= [])
+  const hit = (f: Record<string, unknown>) => (d: Mem) => Object.entries(f).every(([k, v]) => (v instanceof ObjectId ? String(d[k]) === String(v) : d[k] === v))
+  return {
+    find: (f: Record<string, unknown>) => ({ sort: () => ({ limit: () => ({ toArray: async () => a.filter(hit(f)) }) }) }),
+    findOne: async (f: Record<string, unknown>) => a.find(hit(f)) ?? null,
+    insertOne: async (d: Record<string, unknown>) => { const _id = new ObjectId(); a.push({ ...d, _id }); return { insertedId: _id } },
+    updateOne: async (f: Record<string, unknown>, u: { $set: Record<string, unknown> }) => { const d = a.find(hit(f)); if (d) Object.assign(d, u.$set); return { matchedCount: d ? 1 : 0 } },
+    deleteOne: async (f: Record<string, unknown>) => { const i = a.findIndex(hit(f)); if (i >= 0) a.splice(i, 1); return { deletedCount: i >= 0 ? 1 : 0 } },
+  }
+}
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const col = async (): Promise<any> => (devNoAuth() ? memCol() : (await clientPromise).db(DB).collection(COL_NOTES))
 const bad = (error: string, status = 400) => NextResponse.json({ success: false, error }, { status })
 const oid = (s: string | null) => (s && ObjectId.isValid(s) ? new ObjectId(s) : null)
 const out = (d: Record<string, unknown>) => ({ ...d, _id: String(d._id) })
