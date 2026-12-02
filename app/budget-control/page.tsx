@@ -374,12 +374,12 @@ function Pivot({ rows }: { rows: Row[] }) {
             const open = !closed[g]
             return (
               <FragmentRows key={g}>
-                <PivotLine label={GROUP_LABEL[g] ?? g} c={sumCells(gr)} kind="group" open={open} onToggle={() => setClosed({ ...closed, [g]: open })} carry />
+                <PivotLine label={GROUP_LABEL[g] ?? g} c={sumCells(gr)} kind="group" open={open} onToggle={() => setClosed({ ...closed, [g]: open })} />
                 {open && CATS.map((cat) => {
                   const r = gr.filter((x) => x.category === cat)
-                  return r.length ? <PivotLine key={cat} label={CAT_LABEL[cat]} c={sumCells(r)} kind="child" carry /> : null
+                  return r.length ? <PivotLine key={cat} label={CAT_LABEL[cat]} c={sumCells(r)} kind="child" /> : null
                 })}
-                {g === company[company.length - 1] && <PivotLine label="รวมรถบริษัท" c={sumCells(rows.filter((r) => r.group.endsWith("บริษัท")))} kind="total" carry />}
+                {g === company[company.length - 1] && <PivotLine label="รวมรถบริษัท" c={sumCells(rows.filter((r) => r.group.endsWith("บริษัท")))} kind="total" />}
               </FragmentRows>
             )
           })}
@@ -411,12 +411,12 @@ function FleetPivot({ cells, month, groupIds }: { cells: FleetCellIn[] | undefin
                     const k = `${g}|${r.fleet}`
                     return (
                       <FragmentRows key={k}>
-                        <PivotLine label={r.fleet} c={cellOf(r)} kind="group" open={!!open[k]} onToggle={() => setOpen({ ...open, [k]: !open[k] })} carry />
-                        {open[k] && CATEGORIES.map((c) => <PivotLine key={c} label={CAT_LABEL[c]} c={r.cats[c]} kind="child" carry />)}
+                        <PivotLine label={r.fleet} c={cellOf(r)} kind="group" open={!!open[k]} onToggle={() => setOpen({ ...open, [k]: !open[k] })} />
+                        {open[k] && CATEGORIES.map((c) => <PivotLine key={c} label={CAT_LABEL[c]} c={r.cats[c]} kind="child" />)}
                       </FragmentRows>
                     )
                   })}
-                  <PivotLine label={`รวม ${g} บริษัท`} c={sumCell(gr.map(cellOf))} kind="total" carry />
+                  <PivotLine label={`รวม ${g} บริษัท`} c={sumCell(gr.map(cellOf))} kind="total" />
                 </FragmentRows>
               )
             })}

@@ -6,7 +6,7 @@ import { UsageMeter } from "./UsageMeter"
 
 // One row of the งบคงเหลือ tables (ตามกลุ่ม / ตามฟลีท / ตาม VS). Same columns everywhere. `pr` already includes
 // `carry` (approved PRs of the 3 months before, goods not all in): it counts in this month until it becomes DD or WD
-// (user 2/12/69). The carry column only shows how much of PR อนุมัติ came from earlier months.
+// (user 2/12/69). No column of its own (user 3/12/69: ไม่ต้องมี).
 // A closed month (user 2/12/69) has its own, shorter columns: งบ · WD · ยกไป · คงเหลือ = งบ − WD. Its open money was
 // moved to `out` by closeOut(), so dd / pr / pend / carry are 0 and the same maths gives งบ − WD.
 export type Cell = { budget: number; wd: number; dd: number; pr: number; pend: number; carry?: number; out?: number }
@@ -51,7 +51,6 @@ export function PivotHead({ first, remainTip }: { first: string; remainTip?: str
           <>
             <th scope="col" className={TH}>PR รออนุมัติ</th>
             <th scope="col" className={TH}>ถ้า PR รอผ่าน</th>
-            <CarryTH />
           </>
         )}
         <th scope="col" className={TH}>ใช้ไป</th>
@@ -60,19 +59,8 @@ export function PivotHead({ first, remainTip }: { first: string; remainTip?: str
   )
 }
 
-/** Header cell of the carry column, same words on every table. */
-function CarryTH() {
-  return (
-    <th scope="col" className={TH}>
-      <span title="PR ที่อนุมัติใน 3 เดือนก่อน ของยังมาไม่ครบ · รวมอยู่ในช่อง PR อนุมัติแล้ว หักคงเหลือเดือนนี้จนกว่าจะรับของ (DD) หรือตัดจ่าย (WD)" className="inline-flex items-center gap-1">
-        ในนั้น ยกมาจากเดือนก่อน <Info size={12} aria-hidden="true" />
-      </span>
-    </th>
-  )
-}
-
-export function PivotLine({ label, c, kind, open, onToggle, carry = false, extra }: {
-  label: React.ReactNode; c: Cell; kind: "owner" | "group" | "child" | "total"; open?: boolean; onToggle?: () => void; carry?: boolean; extra?: React.ReactNode
+export function PivotLine({ label, c, kind, open, onToggle, extra }: {
+  label: React.ReactNode; c: Cell; kind: "owner" | "group" | "child" | "total"; open?: boolean; onToggle?: () => void; extra?: React.ReactNode
 }) {
   const closed = useContext(ClosedMonth) !== null
   const hasB = c.budget !== 0
@@ -112,7 +100,6 @@ export function PivotLine({ label, c, kind, open, onToggle, carry = false, extra
         <>
           <td className={`${TD} text-amber-700 dark:text-amber-400`}>{c.pend ? fmt(c.pend) : "—"}</td>
           <td className={`${TD} ${hasB ? neg(rem - c.pend) : ""}`}>{hasB ? fmt(rem - c.pend) : "—"}</td>
-          {carry && <td className={`${TD} text-gray-600 dark:text-gray-400`}>{Math.round(c.carry ?? 0) ? fmt(c.carry ?? 0) : "—"}</td>}
         </>
       )}
       <td className={TD}><UsageMeter pct={pct} /></td>

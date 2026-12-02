@@ -91,20 +91,20 @@ export default function VsPivot({ cells, month }: { cells: FleetCellIn[] | undef
           <tbody>
             {groups.map((g) => (
               <FragmentRows key={g.key}>
-                <PivotLine kind="owner" carry c={sumCell(g.rows.map(cellOf))}
+                <PivotLine kind="owner" c={sumCell(g.rows.map(cellOf))}
                   label={g.nick === null ? NOBODY : <>คุณ{g.nick || "…"} <span className="font-normal text-gray-500 dark:text-gray-400">{g.rows.length} ฟลีท</span></>} />
                 {g.rows.map((r) => {
                   const k = `${r.groupId}|${r.fleet}`
                   return (
                     <FragmentRows key={k}>
-                      <PivotLine label={r.fleet} c={cellOf(r)} kind="group" open={!!open[k]} onToggle={() => setOpen({ ...open, [k]: !open[k] })} carry />
-                      {open[k] && CATEGORIES.map((c) => <PivotLine key={c} label={CAT_LABEL[c]} c={r.cats[c]} kind="child" carry />)}
+                      <PivotLine label={r.fleet} c={cellOf(r)} kind="group" open={!!open[k]} onToggle={() => setOpen({ ...open, [k]: !open[k] })} />
+                      {open[k] && CATEGORIES.map((c) => <PivotLine key={c} label={CAT_LABEL[c]} c={r.cats[c]} kind="child" />)}
                     </FragmentRows>
                   )
                 })}
               </FragmentRows>
             ))}
-            <PivotLine label="รวมรถบริษัท ML+MS" c={sumCell(rows.map(cellOf))} kind="total" carry />
+            <PivotLine label="รวมรถบริษัท ML+MS" c={sumCell(rows.map(cellOf))} kind="total" />
           </tbody>
         </table>
       </div>
