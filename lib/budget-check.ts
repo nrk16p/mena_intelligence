@@ -221,13 +221,13 @@ export function checkPrFleet(
 }
 
 // ---------- ตามฟลีท tab ----------
-export type FleetCell = { budget: number; wd: number; dd: number; pr: number; pend: number; buy: number }
-export type FleetCellIn = { group: string; fleet: string; category: Category; wd: number; dd_open: number; pr_open: number; pr_pending: number; pr_approved?: number }
+export type FleetCell = { budget: number; wd: number; dd: number; pr: number; pend: number; buy: number; carry: number }
+export type FleetCellIn = { group: string; fleet: string; category: Category; wd: number; dd_open: number; pr_open: number; pr_pending: number; pr_approved?: number; pr_carry?: number }
 /** ATMS fleets left out of the per-fleet views (user 27/11/69: รถขาย ML เอาออก). */
 export const HIDDEN_FLEETS = new Set(["รถขาย", "รถขายแล้ว"])
 
 export type FleetPivotRow = { groupId: string; fleet: string; atms: string; cats: Record<Category, FleetCell> } // atms = raw ATMS ฟลีท ("" = none)
-const emptyFleetCell = (): FleetCell => ({ budget: 0, wd: 0, dd: 0, pr: 0, pend: 0, buy: 0 })
+const emptyFleetCell = (): FleetCell => ({ budget: 0, wd: 0, dd: 0, pr: 0, pend: 0, buy: 0, carry: 0 })
 
 /** Company money by ATMS fleet ("Asia ML", "Cpac MS" …) with each fleet's own budget for the month. `byFleet` is the
  *  snapshot's group × fleet × category cells (group on the day the money was booked). Fleets with a budget but no
@@ -259,7 +259,7 @@ export function fleetPivot(byFleet: FleetCellIn[], file: FleetBudgetFile, month:
     const name = !x.fleet ? "ไม่ระบุฟลีท" : fleetLabel(x.fleet, fleetId)
     const c = row(groupId, name, x.fleet ?? "").cats[x.category]
     if (!c) continue
-    c.wd += x.wd; c.dd += x.dd_open; c.pr += x.pr_open; c.pend += x.pr_pending; c.buy += x.pr_approved ?? 0
+    c.wd += x.wd; c.dd += x.dd_open; c.pr += x.pr_open; c.pend += x.pr_pending; c.buy += x.pr_approved ?? 0; c.carry += x.pr_carry ?? 0
   }
   const total = (r: FleetPivotRow) => CATEGORIES.reduce((s, c) => s + r.cats[c].budget, 0)
   const order = (g: string) => [...groupIds, ...groupIds.map((x) => `${x} ร่วม`)].indexOf(g)

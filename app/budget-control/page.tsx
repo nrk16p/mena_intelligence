@@ -9,7 +9,7 @@ import AgeSplitTab from "./AgeSplitTab"
 import CheckTab from "./CheckTab"
 import FleetBudgetTab from "./FleetBudgetTab"
 import fleetBudget from "./fleet-budget-2569.json"
-import { FragmentRows, PivotLine, TH, type Cell } from "./PivotLine"
+import { CarryTH, FragmentRows, PivotLine, TH, sumCell, type Cell } from "./PivotLine"
 import { TIER, TierLegend } from "./UsageMeter"
 import VsPivot from "./VsPivot"
 import { CATEGORIES, fleetPivot, usageTier, type FleetBudgetFile, type FleetCellIn } from "@/lib/budget-check"
@@ -355,11 +355,7 @@ function Pivot({ rows }: { rows: Row[] }) {
             </th>
             <th scope="col" className={TH}>PR รออนุมัติ</th>
             <th scope="col" className={TH}>ถ้า PR รอผ่าน</th>
-            <th scope="col" className={TH}>
-              <span title="PR ที่อนุมัติใน 3 เดือนก่อน ของยังมาไม่ครบ · ดูประกอบ ไม่หักจากคงเหลือ เพราะนับในงบเดือนที่อนุมัติไปแล้ว" className="inline-flex items-center gap-1">
-                PR เดือนก่อน ยังไม่รับของ <Info size={12} aria-hidden="true" />
-              </span>
-            </th>
+            <CarryTH />
             <th scope="col" className={TH}>ใช้ไป</th>
           </tr>
         </thead>
@@ -389,13 +385,13 @@ function FleetPivot({ cells, month, groupIds }: { cells: FleetCellIn[] | undefin
   if (!cells) {
     return <p className="rounded-xl border border-gray-200 bg-white p-4 text-[14px] text-gray-700 dark:border-white/8 dark:bg-[#0d0f18] dark:text-gray-300">ยอดรายฟลีทยังไม่พร้อม รอรอบคำนวณถัดไป (ทุกชั่วโมง 07:25–20:25)</p>
   }
-  const cellOf = (r: (typeof rows)[number]) => CATEGORIES.reduce((a, c) => ({ budget: a.budget + r.cats[c].budget, wd: a.wd + r.cats[c].wd, dd: a.dd + r.cats[c].dd, pr: a.pr + r.cats[c].pr, pend: a.pend + r.cats[c].pend }), { budget: 0, wd: 0, dd: 0, pr: 0, pend: 0 })
+  const cellOf = (r: (typeof rows)[number]): Cell => sumCell(CATEGORIES.map((c) => r.cats[c]))
   const groups = [...new Set(rows.map((r) => r.groupId))]
   return (
     <div className="grid gap-2">
       <p className="text-[12px] text-gray-500 dark:text-gray-400">งบจากแท็บงบรายฟลีท (ซ่อมปันตามอายุรถ PM กับยางปันตามจำนวนคัน) · วิธีคิดเหมือนตามกลุ่ม</p>
       <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white dark:border-white/8 dark:bg-[#0d0f18]">
-        <table className="w-full min-w-[1080px] border-collapse text-[14px]">
+        <table className="w-full min-w-[1200px] border-collapse text-[14px]">
           <thead>
             <tr className="bg-gray-50 text-[12px] text-gray-600 dark:bg-white/3 dark:text-gray-400">
               <th scope="col" className="px-3.5 py-2.5 text-left font-semibold">ฟลีท / ประเภท</th>
@@ -406,6 +402,7 @@ function FleetPivot({ cells, month, groupIds }: { cells: FleetCellIn[] | undefin
               <th scope="col" className={`${TH} bg-emerald-50/60 dark:bg-emerald-950/20`}>คงเหลือ</th>
               <th scope="col" className={TH}>PR รออนุมัติ</th>
               <th scope="col" className={TH}>ถ้า PR รอผ่าน</th>
+              <CarryTH />
               <th scope="col" className={TH}>ใช้ไป</th>
             </tr>
           </thead>
@@ -418,12 +415,12 @@ function FleetPivot({ cells, month, groupIds }: { cells: FleetCellIn[] | undefin
                     const k = `${g}|${r.fleet}`
                     return (
                       <FragmentRows key={k}>
-                        <PivotLine label={r.fleet} c={cellOf(r)} kind="group" open={!!open[k]} onToggle={() => setOpen({ ...open, [k]: !open[k] })} />
-                        {open[k] && CATEGORIES.map((c) => <PivotLine key={c} label={CAT_LABEL[c]} c={r.cats[c]} kind="child" />)}
+                        <PivotLine label={r.fleet} c={cellOf(r)} kind="group" open={!!open[k]} onToggle={() => setOpen({ ...open, [k]: !open[k] })} carry />
+                        {open[k] && CATEGORIES.map((c) => <PivotLine key={c} label={CAT_LABEL[c]} c={r.cats[c]} kind="child" carry />)}
                       </FragmentRows>
                     )
                   })}
-                  <PivotLine label={`รวม ${g} บริษัท`} c={gr.reduce((a, r) => { const x = cellOf(r); return { budget: a.budget + x.budget, wd: a.wd + x.wd, dd: a.dd + x.dd, pr: a.pr + x.pr, pend: a.pend + x.pend } }, { budget: 0, wd: 0, dd: 0, pr: 0, pend: 0 })} kind="total" />
+                  <PivotLine label={`รวม ${g} บริษัท`} c={sumCell(gr.map(cellOf))} kind="total" carry />
                 </FragmentRows>
               )
             })}

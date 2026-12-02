@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react"
 import fleetBudget from "./fleet-budget-2569.json"
-import { FragmentRows, PivotLine, TH, sumCell, type Cell } from "./PivotLine"
+import { CarryTH, FragmentRows, PivotLine, TH, sumCell, type Cell } from "./PivotLine"
 import { CATEGORIES, fleetPivot, type Category, type FleetBudgetFile, type FleetCellIn, type FleetPivotRow } from "@/lib/budget-check"
 import { ownerOf } from "@/lib/fleet-owners"
 import { OwnerEditor, type Owner } from "./OwnerEditor"
@@ -86,7 +86,7 @@ export default function VsPivot({ cells, month }: { cells: FleetCellIn[] | undef
         onRename={rename} onRemove={remove} onAdd={add} onMove={move} onReset={() => { setDraft(saved ?? []); setMsg(null) }} onSave={save} />
 
       <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white dark:border-white/8 dark:bg-[#0d0f18]">
-        <table className="w-full min-w-[1080px] border-collapse text-[14px]">
+        <table className="w-full min-w-[1200px] border-collapse text-[14px]">
           <thead>
             <tr className="bg-gray-50 text-[12px] text-gray-600 dark:bg-white/3 dark:text-gray-400">
               <th scope="col" className="px-3.5 py-2.5 text-left font-semibold">ฟลีท / ประเภท</th>
@@ -97,26 +97,27 @@ export default function VsPivot({ cells, month }: { cells: FleetCellIn[] | undef
               <th scope="col" className={`${TH} bg-emerald-50/60 dark:bg-emerald-950/20`}>คงเหลือ</th>
               <th scope="col" className={TH}>PR รออนุมัติ</th>
               <th scope="col" className={TH}>ถ้า PR รอผ่าน</th>
+              <CarryTH />
               <th scope="col" className={TH}>ใช้ไป</th>
             </tr>
           </thead>
           <tbody>
             {groups.map((g) => (
               <FragmentRows key={g.key}>
-                <PivotLine kind="owner" c={sumCell(g.rows.map(cellOf))}
+                <PivotLine kind="owner" carry c={sumCell(g.rows.map(cellOf))}
                   label={g.nick === null ? NOBODY : <>คุณ{g.nick || "…"} <span className="font-normal text-gray-500 dark:text-gray-400">{g.rows.length} ฟลีท</span></>} />
                 {g.rows.map((r) => {
                   const k = `${r.groupId}|${r.fleet}`
                   return (
                     <FragmentRows key={k}>
-                      <PivotLine label={r.fleet} c={cellOf(r)} kind="group" open={!!open[k]} onToggle={() => setOpen({ ...open, [k]: !open[k] })} />
-                      {open[k] && CATEGORIES.map((c) => <PivotLine key={c} label={CAT_LABEL[c]} c={r.cats[c]} kind="child" />)}
+                      <PivotLine label={r.fleet} c={cellOf(r)} kind="group" open={!!open[k]} onToggle={() => setOpen({ ...open, [k]: !open[k] })} carry />
+                      {open[k] && CATEGORIES.map((c) => <PivotLine key={c} label={CAT_LABEL[c]} c={r.cats[c]} kind="child" carry />)}
                     </FragmentRows>
                   )
                 })}
               </FragmentRows>
             ))}
-            <PivotLine label="รวมรถบริษัท ML+MS" c={sumCell(rows.map(cellOf))} kind="total" />
+            <PivotLine label="รวมรถบริษัท ML+MS" c={sumCell(rows.map(cellOf))} kind="total" carry />
           </tbody>
         </table>
       </div>

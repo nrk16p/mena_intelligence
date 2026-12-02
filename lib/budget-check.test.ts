@@ -239,6 +239,11 @@ describe("fleetPivot", () => {
     const rows = fleetPivot([cell("ML|บริษัท", "รถขาย", "ซ่อม", 4728), cell("ML|บริษัท", "Asia", "ซ่อม", 1)], file, "2026-11", true)
     expect(rows.some((r) => r.fleet.startsWith("รถขาย"))).toBe(false)
   })
+  it("carry = PR approved in the 3 months before, per fleet, kept out of the PR column", () => {
+    const rows = fleetPivot([{ ...cell("ML|บริษัท", "Asia", "ซ่อม", 0, 0, 20), pr_carry: 35 }, { ...cell("ML|บริษัท", "Asia", "ซ่อม", 0), pr_carry: 5 }], file, "2026-11")
+    expect(rows.find((r) => r.fleet === "Asia ML")!.cats.ซ่อม).toMatchObject({ carry: 40, pr: 20 })
+    expect(rows.find((r) => r.fleet === "Asia ML")!.cats.PM.carry).toBe(0)
+  })
   it("buy leg = PR approved this month per fleet", () => {
     const rows = fleetPivot([{ ...cell("ML|บริษัท", "Asia", "ซ่อม", 0, 0, 20), pr_approved: 70 }], file, "2026-11")
     expect(rows.find((r) => r.fleet === "Asia ML")!.cats.ซ่อม).toMatchObject({ buy: 70, pr: 20 })
@@ -255,7 +260,7 @@ describe("fleetPivot", () => {
     expect(asia.atms).toBe("Asia")
     expect(rows.find((r) => r.fleet === "Scco ML")!.atms).toBe("Scco ML")
     expect(rows.find((r) => r.fleet === "ไม่ระบุฟลีท")!.atms).toBe("")
-    expect(asia.cats.ซ่อม).toEqual({ budget: 300_000, wd: 150, dd: 10, pr: 20, pend: 5, buy: 0 })
+    expect(asia.cats.ซ่อม).toEqual({ budget: 300_000, wd: 150, dd: 10, pr: 20, pend: 5, buy: 0, carry: 0 })
     expect(asia.cats.ยาง).toMatchObject({ budget: 200_000, wd: 7 })
     expect(rows.find((r) => r.fleet === "Acon ML")!.cats.ซ่อม).toMatchObject({ budget: 20_000, wd: 9 })
     expect(rows.some((r) => r.fleet.startsWith("อื่น"))).toBe(false)

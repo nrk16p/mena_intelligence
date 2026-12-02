@@ -1,10 +1,10 @@
 "use client"
 
-import { ChevronRight } from "lucide-react"
+import { ChevronRight, Info } from "lucide-react"
 import { UsageMeter } from "./UsageMeter"
 
-// One row of the งบคงเหลือ tables (ตามกลุ่ม / ตามฟลีท / ตาม VS). Same columns everywhere; the "PR เดือนก่อน"
-// column only on the group table (`carry`).
+// One row of the งบคงเหลือ tables (ตามกลุ่ม / ตามฟลีท / ตาม VS). Same columns everywhere, the "PR เดือนก่อน"
+// column included (`carry`): approved PRs of the 3 months before whose goods aren't all in, shown apart from คงเหลือ.
 export type Cell = { budget: number; wd: number; dd: number; pr: number; pend: number; carry?: number }
 
 export const TH = "px-3.5 py-2.5 text-right font-semibold"
@@ -13,7 +13,18 @@ const neg = (v: number) => (v < 0 ? "text-red-700 dark:text-red-400" : "")
 const fmt = (n: number) => (n < 0 ? "−" : "") + Math.abs(Math.round(n)).toLocaleString("en-US")
 
 export const sumCell = (cells: Cell[]): Cell =>
-  cells.reduce((a, x) => ({ budget: a.budget + x.budget, wd: a.wd + x.wd, dd: a.dd + x.dd, pr: a.pr + x.pr, pend: a.pend + x.pend }), { budget: 0, wd: 0, dd: 0, pr: 0, pend: 0 })
+  cells.reduce((a, x) => ({ budget: a.budget + x.budget, wd: a.wd + x.wd, dd: a.dd + x.dd, pr: a.pr + x.pr, pend: a.pend + x.pend, carry: (a.carry ?? 0) + (x.carry ?? 0) }), { budget: 0, wd: 0, dd: 0, pr: 0, pend: 0, carry: 0 })
+
+/** Header cell of the carry column, same words on every table. */
+export function CarryTH() {
+  return (
+    <th scope="col" className={TH}>
+      <span title="PR ที่อนุมัติใน 3 เดือนก่อน ของยังมาไม่ครบ · ดูประกอบ ไม่หักจากคงเหลือ เพราะนับในงบเดือนที่อนุมัติไปแล้ว" className="inline-flex items-center gap-1">
+        PR เดือนก่อน ยังไม่รับของ <Info size={12} aria-hidden="true" />
+      </span>
+    </th>
+  )
+}
 
 export function PivotLine({ label, c, kind, open, onToggle, carry = false, extra }: {
   label: React.ReactNode; c: Cell; kind: "owner" | "group" | "child" | "total"; open?: boolean; onToggle?: () => void; carry?: boolean; extra?: React.ReactNode
