@@ -1,12 +1,17 @@
 "use client"
 
+import { createContext, useContext } from "react"
 import { ChevronRight, Info } from "lucide-react"
 import { UsageMeter } from "./UsageMeter"
 
 // One row of the งบคงเหลือ tables (ตามกลุ่ม / ตามฟลีท / ตาม VS). Same columns everywhere. `pr` already includes
 // `carry` (approved PRs of the 3 months before, goods not all in): it counts in this month until it becomes DD or WD
 // (user 2/12/69). The carry column only shows how much of PR อนุมัติ came from earlier months.
-export type Cell = { budget: number; wd: number; dd: number; pr: number; pend: number; carry?: number }
+// A closed month (user 2/12/69) has its own, shorter columns: งบ · WD · ยกไป · คงเหลือ = งบ − WD. Its open money was
+// moved to `out` by closeOut(), so dd / pr / pend / carry are 0 and the same maths gives งบ − WD.
+export type Cell = { budget: number; wd: number; dd: number; pr: number; pend: number; carry?: number; out?: number }
+/** Label of the next month ("ธ.ค. 69") when the page shows a closed month, else null. */
+export const ClosedMonth = createContext<string | null>(null)
 
 export const TH = "px-3.5 py-2.5 text-right font-semibold"
 const TD = "px-3.5 py-2 text-right"
@@ -14,10 +19,49 @@ const neg = (v: number) => (v < 0 ? "text-red-700 dark:text-red-400" : "")
 const fmt = (n: number) => (n < 0 ? "−" : "") + Math.abs(Math.round(n)).toLocaleString("en-US")
 
 export const sumCell = (cells: Cell[]): Cell =>
-  cells.reduce((a, x) => ({ budget: a.budget + x.budget, wd: a.wd + x.wd, dd: a.dd + x.dd, pr: a.pr + x.pr, pend: a.pend + x.pend, carry: (a.carry ?? 0) + (x.carry ?? 0) }), { budget: 0, wd: 0, dd: 0, pr: 0, pend: 0, carry: 0 })
+  cells.reduce((a, x) => ({ budget: a.budget + x.budget, wd: a.wd + x.wd, dd: a.dd + x.dd, pr: a.pr + x.pr, pend: a.pend + x.pend, carry: (a.carry ?? 0) + (x.carry ?? 0), out: (a.out ?? 0) + (x.out ?? 0) }), { budget: 0, wd: 0, dd: 0, pr: 0, pend: 0, carry: 0, out: 0 })
+
+/** Header row shared by every งบคงเหลือ table. */
+export function PivotHead({ first, remainTip }: { first: string; remainTip?: string }) {
+  const next = useContext(ClosedMonth)
+  return (
+    <thead>
+      <tr className="bg-gray-50 text-[12px] text-gray-600 dark:bg-white/3 dark:text-gray-400">
+        <th scope="col" className="px-3.5 py-2.5 text-left font-semibold">{first}</th>
+        <th scope="col" className={TH}>งบ</th>
+        <th scope="col" className={TH}>ตัดจ่ายแล้ว (WD)</th>
+        {next === null ? (
+          <>
+            <th scope="col" className={TH}>รับของแล้วรอเบิก (DD)</th>
+            <th scope="col" className={TH}>PR อนุมัติ</th>
+          </>
+        ) : (
+          <th scope="col" className={TH}>
+            <span title={`ตอนปิดเดือนยังค้างอยู่ (รับของแล้วรอเบิก + PR อนุมัติที่ยังไม่รับของ) · ไม่หักเดือนนี้ ไปหักใน ${next} จนกว่าจะตัดจ่าย`} className="inline-flex items-center gap-1">
+              ยกไป {next} <Info size={12} aria-hidden="true" />
+            </span>
+          </th>
+        )}
+        <th scope="col" className={`${TH} bg-emerald-50/60 dark:bg-emerald-950/20`}>
+          <span title={next === null ? remainTip : "เดือนที่ปิดแล้ว: งบ − ตัดจ่ายแล้ว (WD)"} className="inline-flex items-center gap-1">
+            คงเหลือ {(next !== null || remainTip) && <Info size={12} aria-hidden="true" />}
+          </span>
+        </th>
+        {next === null && (
+          <>
+            <th scope="col" className={TH}>PR รออนุมัติ</th>
+            <th scope="col" className={TH}>ถ้า PR รอผ่าน</th>
+            <CarryTH />
+          </>
+        )}
+        <th scope="col" className={TH}>ใช้ไป</th>
+      </tr>
+    </thead>
+  )
+}
 
 /** Header cell of the carry column, same words on every table. */
-export function CarryTH() {
+function CarryTH() {
   return (
     <th scope="col" className={TH}>
       <span title="PR ที่อนุมัติใน 3 เดือนก่อน ของยังมาไม่ครบ · รวมอยู่ในช่อง PR อนุมัติแล้ว หักคงเหลือเดือนนี้จนกว่าจะรับของ (DD) หรือตัดจ่าย (WD)" className="inline-flex items-center gap-1">
@@ -30,6 +74,7 @@ export function CarryTH() {
 export function PivotLine({ label, c, kind, open, onToggle, carry = false, extra }: {
   label: React.ReactNode; c: Cell; kind: "owner" | "group" | "child" | "total"; open?: boolean; onToggle?: () => void; carry?: boolean; extra?: React.ReactNode
 }) {
+  const closed = useContext(ClosedMonth) !== null
   const hasB = c.budget !== 0
   const used = c.wd + c.dd + c.pr
   const rem = c.budget - used
@@ -54,12 +99,22 @@ export function PivotLine({ label, c, kind, open, onToggle, carry = false, extra
       </th>
       <td className={TD}>{hasB ? fmt(c.budget) : "—"}</td>
       <td className={TD}>{fmt(c.wd)}</td>
-      <td className={TD}>{fmt(c.dd)}</td>
-      <td className={TD}>{fmt(c.pr)}</td>
+      {closed ? (
+        <td className={`${TD} text-gray-500 dark:text-gray-400`}>{Math.round(c.out ?? 0) ? fmt(c.out ?? 0) : "—"}</td>
+      ) : (
+        <>
+          <td className={TD}>{fmt(c.dd)}</td>
+          <td className={TD}>{fmt(c.pr)}</td>
+        </>
+      )}
       <td className={`${TD} bg-emerald-50/50 font-semibold dark:bg-emerald-950/20 ${hasB ? neg(rem) : ""}`}>{hasB ? fmt(rem) : "—"}</td>
-      <td className={`${TD} text-amber-700 dark:text-amber-400`}>{c.pend ? fmt(c.pend) : "—"}</td>
-      <td className={`${TD} ${hasB ? neg(rem - c.pend) : ""}`}>{hasB ? fmt(rem - c.pend) : "—"}</td>
-      {carry && <td className={`${TD} text-gray-600 dark:text-gray-400`}>{Math.round(c.carry ?? 0) ? fmt(c.carry ?? 0) : "—"}</td>}
+      {!closed && (
+        <>
+          <td className={`${TD} text-amber-700 dark:text-amber-400`}>{c.pend ? fmt(c.pend) : "—"}</td>
+          <td className={`${TD} ${hasB ? neg(rem - c.pend) : ""}`}>{hasB ? fmt(rem - c.pend) : "—"}</td>
+          {carry && <td className={`${TD} text-gray-600 dark:text-gray-400`}>{Math.round(c.carry ?? 0) ? fmt(c.carry ?? 0) : "—"}</td>}
+        </>
+      )}
       <td className={TD}><UsageMeter pct={pct} /></td>
     </tr>
   )

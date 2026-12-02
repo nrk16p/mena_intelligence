@@ -4,22 +4,22 @@ import Link from "next/link"
 import { useSession } from "next-auth/react"
 import { isBiUser } from "@/lib/bi"
 import { useEffect, useMemo, useState } from "react"
-import { ChevronLeft, ChevronRight, Info, RefreshCw } from "lucide-react"
+import { ChevronLeft, ChevronRight, RefreshCw } from "lucide-react"
 import AgeSplitTab from "./AgeSplitTab"
 import CheckTab from "./CheckTab"
 import FleetBudgetTab from "./FleetBudgetTab"
 import fleetBudget from "./fleet-budget-2569.json"
-import { CarryTH, FragmentRows, PivotLine, TH, sumCell, type Cell } from "./PivotLine"
+import { ClosedMonth, FragmentRows, PivotHead, PivotLine, sumCell, type Cell } from "./PivotLine"
 import { TIER, TierLegend } from "./UsageMeter"
 import VsPivot from "./VsPivot"
-import { CATEGORIES, LAG_MAX_H, fleetPivot, lagH, laggingSources, usageTier, type FleetBudgetFile, type FleetCellIn } from "@/lib/budget-check"
+import { CATEGORIES, LAG_MAX_H, closeOut, fleetPivot, isClosedMonth, lagH, laggingSources, usageTier, type FleetBudgetFile, type FleetCellIn } from "@/lib/budget-check"
 import type { Branch } from "@/lib/budget-access"
 
 const BRANCH_LABEL: Record<Branch, string> = { ศลบ: "ลาดกระบัง · ศลบ", สสบ: "สระบุรี · สสบ" }
 
 // ── Snapshot shape (written by mena-backend-services job `budget-control`) ──
 type Category = "ซ่อม" | "PM" | "ยาง"
-type Row = { group: string; category: Category; budget: number; wd: number; wd_yesterday: number; dd_open: number; pr_open: number; pr_approved: number; pr_pending: number; pr_carry?: number }
+type Row = { group: string; category: Category; budget: number; wd: number; wd_yesterday: number; dd_open: number; pr_open: number; pr_approved: number; pr_pending: number; pr_carry?: number; out?: number }
 type Pending = { code: string; date: string; plate: string; group: string; category: Category; total: number; levels_done: number; requester: string; note: string }
 type OpenLine = { group: string; category: Category; plate: string; dd: string; pr: string; received: string; item: string; qty: number; open_qty: number; open_amount: number }
 type PlateRow = { plate: string; group: string; wd: number; dd_open: number; pr_open: number; pr_pending: number; fleet?: string | null }
@@ -57,6 +57,12 @@ const dropOutside = (s: Snapshot | null): Snapshot | null => {
   return { ...s, rows: keep(s.rows) ?? [], pending_prs: keep(s.pending_prs), dd_open_lines: keep(s.dd_open_lines), by_plate: keep(s.by_plate),
     owner_switched: s.owner_switched?.map((w) => ({ ...w, changes: w.changes.filter((c) => c.group !== "อื่น") })).filter((w) => w.changes.length > 1) }
 }
+/** Closed month: open money moves to `out` (ยกไป), so every table works out คงเหลือ = งบ − WD (user 2/12/69). */
+const closeMonth = (s: Snapshot | null): Snapshot | null =>
+  s && isClosedMonth(s.month)
+    ? { ...s, rows: s.rows.map(closeOut), by_fleet: s.by_fleet?.map(closeOut), by_plate: s.by_plate?.map(closeOut), pending_prs: [] }
+    : s
+const nextMonth = (m: string) => new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 1)).toISOString().slice(0, 7)
 const ddmm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`
 const monthLabel = (m: string) => `${TH_MONTH[Number(m.slice(5, 7)) - 1]} ${String(Number(m.slice(0, 4)) + 543).slice(2)}`
 
@@ -69,7 +75,7 @@ const hhmm = (d: Date | null) => (d ? d.toLocaleString("th-TH", { timeZone: "Asi
 const dayTime = (d: Date | null) => (d ? d.toLocaleString("th-TH", { timeZone: "Asia/Bangkok", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—")
 const ageH = (d: Date | null) => (d ? (Date.now() - d.getTime()) / 3600_000 : Infinity)
 
-const sumCells = (rows: Row[]): Cell => rows.reduce((a, r) => ({ budget: a.budget + r.budget, wd: a.wd + r.wd, dd: a.dd + r.dd_open, pr: a.pr + r.pr_open + (r.pr_carry ?? 0), pend: a.pend + r.pr_pending, carry: (a.carry ?? 0) + (r.pr_carry ?? 0) }), { budget: 0, wd: 0, dd: 0, pr: 0, pend: 0, carry: 0 })
+const sumCells = (rows: Row[]): Cell => rows.reduce((a, r) => ({ budget: a.budget + r.budget, wd: a.wd + r.wd, dd: a.dd + r.dd_open, pr: a.pr + r.pr_open + (r.pr_carry ?? 0), pend: a.pend + r.pr_pending, carry: (a.carry ?? 0) + (r.pr_carry ?? 0), out: (a.out ?? 0) + (r.out ?? 0) }), { budget: 0, wd: 0, dd: 0, pr: 0, pend: 0, carry: 0, out: 0 })
 
 // ── Page ───────────────────────────────────────────────────────
 export default function BudgetControlPage() {
@@ -107,7 +113,7 @@ export default function BudgetControlPage() {
         setCanCheck(j.canCheck === true)
         // no snapshot for this month yet (e.g. the 1st before 07:25): show the newest one instead
         if (!j.data && j.months?.length && !j.months.includes(month)) { setMonth(j.months[0]); return }
-        setData(dropOutside(j.data))
+        setData(closeMonth(dropOutside(j.data)))
         setState("ok")
       })
       .catch((e: Error) => { if (alive) { setError(e.message); setState("error") } })
@@ -119,6 +125,8 @@ export default function BudgetControlPage() {
   const shown = view === "vs" && data?.branch !== "ศลบ" ? "group" : view // ทีม VS ดูแลแค่ ML / MS ลาดกระบัง
   const stale = data && data.pace < 1 && ageH(computed) > 2
   const lagging = data ? laggingSources(data) : []
+  const closedNext = data && isClosedMonth(data.month) ? monthLabel(nextMonth(data.month)) : null
+  const today = computed && dayTime(computed).split(" ")[0] === dayTime(new Date()).split(" ")[0] && ageH(computed) < 24
 
   return (
     <div className="mx-auto max-w-[1376px] space-y-4 pb-16 tabular-nums">
@@ -156,7 +164,7 @@ export default function BudgetControlPage() {
             <button type="button" onClick={() => setSrcOpen((o) => !o)} aria-expanded={srcOpen}
               className="inline-flex min-h-[38px] items-center gap-2 rounded-full border border-gray-200 bg-white px-4 text-[13px] text-gray-700 dark:border-white/10 dark:bg-[#0d0f18] dark:text-gray-300">
               <span aria-hidden="true" className={`h-2 w-2 rounded-full ${stale || lagging.length ? "bg-amber-500" : "bg-emerald-500"}`} />
-              {stale ? `ข้อมูลค้าง ${Math.floor(ageH(computed))} ชม.` : `อัปเดต ${hhmm(computed)}`}
+              {stale ? `ข้อมูลค้าง ${Math.floor(ageH(computed))} ชม.` : closedNext ? `ปิดเดือน · คำนวณ ${dayTime(computed)}` : `อัปเดต ${today ? hhmm(computed) : dayTime(computed)}`}
               {data.pace < 1 && !stale && <span className="text-gray-500">· ทุก 1 ชม.</span>}
               <ChevronRight size={13} aria-hidden="true" className={`transition-transform motion-reduce:transition-none ${srcOpen ? "rotate-90" : ""}`} />
             </button>
@@ -179,7 +187,7 @@ export default function BudgetControlPage() {
         </div>
       )}
       {state === "ok" && data && (
-        <>
+        <ClosedMonth.Provider value={closedNext}>
           {stale && (
             <p role="note" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-900 dark:border-amber-800/50 dark:bg-amber-950/40 dark:text-amber-200">
               ตัวเลขนี้คำนวณเมื่อ {dayTime(computed)} รอบล่าสุดยังไม่สำเร็จ อย่าใช้ตัดสินอนุมัติ PR จนกว่าจะอัปเดต
@@ -190,7 +198,12 @@ export default function BudgetControlPage() {
               {lagging.map((x) => `${x.name} ${x.hours >= 24 ? `${Math.floor(x.hours / 24)} วัน` : `${Math.floor(x.hours)} ชม.`}`).join(" · ")} ไม่ได้อัปเดตตอนคำนวณรอบนี้ ตัวเลขช่องนั้นอาจยังไม่รวมรายการล่าสุด
             </p>
           )}
-          <Summary data={data} />
+          {closedNext && (
+            <p role="note" className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-[13px] text-gray-700 dark:border-white/10 dark:bg-white/3 dark:text-gray-300">
+              เดือนนี้ปิดแล้ว คงเหลือนับแค่ตัดจ่าย (WD) ของที่ค้างตอนสิ้นเดือนไปหักใน {closedNext}
+            </p>
+          )}
+          <Summary data={data} next={closedNext} />
           <nav aria-label="มุมมอง" className="overflow-x-auto border-b border-gray-200 dark:border-white/10">
             <div role="tablist" className="flex min-w-max items-end gap-6 px-1">
               {([
@@ -231,7 +244,7 @@ export default function BudgetControlPage() {
           {tab === "check" && canCheck && <CheckTab />}
           {tab === "age" && <AgeSplitTab branch={data.branch} />}
           {tab === "fleet" && <FleetBudgetTab />}
-        </>
+        </ClosedMonth.Provider>
       )}
     </div>
   )
@@ -279,7 +292,7 @@ function SourcePanel({ data, computed }: { data: Snapshot; computed: Date | null
   )
 }
 
-function Summary({ data }: { data: Snapshot }) {
+function Summary({ data, next }: { data: Snapshot; next: string | null }) {
   const c = sumCells(data.rows.filter((r) => r.group.endsWith("บริษัท")))
   const used = c.wd + c.dd + c.pr
   const rem = c.budget - used
@@ -290,7 +303,7 @@ function Summary({ data }: { data: Snapshot }) {
   return (
     <section aria-label="สรุปรถบริษัท" className="space-y-4 rounded-xl border border-gray-200 bg-white p-5 dark:border-white/8 dark:bg-[#0d0f18]">
       <div className="flex flex-wrap items-end gap-x-12 gap-y-4">
-        <div title="งบ − ตัดจ่ายแล้ว − รับของแล้วรอเบิก − PR อนุมัติ (ยังไม่รับของ)">
+        <div title={next ? "งบ − ตัดจ่ายแล้ว (WD)" : "งบ − ตัดจ่ายแล้ว − รับของแล้วรอเบิก − PR อนุมัติ (ยังไม่รับของ)"}>
           <p className="text-[13px] text-gray-500 dark:text-gray-400">คงเหลือ · รถบริษัท {data.branch === "สสบ" ? "เทรลเลอร์ + ตู้เย็น" : "ML+MS"}</p>
           <p className={`text-[40px] font-bold leading-tight ${rem < 0 ? "text-red-700 dark:text-red-400" : "text-gray-900 dark:text-white"}`}>{fmt(rem)}</p>
           <p className="text-[13px] text-gray-600 dark:text-gray-300">
@@ -299,12 +312,16 @@ function Summary({ data }: { data: Snapshot }) {
           </p>
         </div>
         <dl className="flex flex-wrap gap-8">
-          {[
+          {(next ? [
+            ["งบ", short(c.budget), fmt(c.budget), ""],
+            ["ตัดจ่ายแล้ว", short(c.wd), fmt(c.wd), ""],
+            [`ยกไป ${next}`, short(c.out ?? 0), `ค้างตอนสิ้นเดือน ${fmt(c.out ?? 0)} · ไม่หักเดือนนี้`, "text-gray-500 dark:text-gray-400"],
+          ] : [
             ["งบ", short(c.budget), fmt(c.budget), ""],
             ["ใช้ไป", short(used), `ตัดจ่าย ${fmt(c.wd)} + รับของรอเบิก ${fmt(c.dd)} + PR อนุมัติ ${fmt(c.pr)}`, ""],
             ["PR รออนุมัติ", short(c.pend), fmt(c.pend), "text-amber-700 dark:text-amber-400"],
             ["ถ้าผ่าน", short(rem - c.pend), fmt(rem - c.pend), rem - c.pend < 0 ? "text-red-700 dark:text-red-400" : ""],
-          ].map(([k, v, tip, cls]) => (
+          ]).map(([k, v, tip, cls]) => (
             <div key={k} title={tip}>
               <dt className="text-[13px] text-gray-500 dark:text-gray-400">{k}</dt>
               <dd className={`text-xl font-semibold text-gray-900 dark:text-white ${cls}`}>{v}</dd>
@@ -323,8 +340,8 @@ function Summary({ data }: { data: Snapshot }) {
         </div>
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-gray-600 dark:text-gray-400">
           <Legend swatch="bg-emerald-800">ตัดจ่ายแล้ว</Legend>
-          <Legend swatch="bg-emerald-500">รับของแล้วรอเบิก</Legend>
-          <Legend style={{ background: "repeating-linear-gradient(135deg,#2F8F6B 0 2px,#D6EEE4 2px 4px)" }}>PR อนุมัติ</Legend>
+          {!next && <Legend swatch="bg-emerald-500">รับของแล้วรอเบิก</Legend>}
+          {!next && <Legend style={{ background: "repeating-linear-gradient(135deg,#2F8F6B 0 2px,#D6EEE4 2px 4px)" }}>PR อนุมัติ</Legend>}
           <Legend swatch="bg-gray-900 dark:bg-white" thin>งบ</Legend>
           {data.pace < 1 && <span className="inline-flex items-center gap-1.5"><span className="h-3 border-l-2 border-dashed border-gray-500" />วันนี้</span>}
           {used > c.budget && <Legend style={{ background: "repeating-linear-gradient(45deg,#B42318 0 2px,#fff 2px 4px)" }}><span className="text-red-700 dark:text-red-400">เกินงบ</span></Legend>}
@@ -350,24 +367,7 @@ function Pivot({ rows }: { rows: Row[] }) {
   return (
     <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white dark:border-white/8 dark:bg-[#0d0f18]">
       <table className="w-full min-w-[1200px] border-collapse text-[14px]">
-        <thead>
-          <tr className="bg-gray-50 text-[12px] text-gray-600 dark:bg-white/3 dark:text-gray-400">
-            <th scope="col" className="px-3.5 py-2.5 text-left font-semibold">กลุ่ม / ประเภท</th>
-            <th scope="col" className={TH}>งบ</th>
-            <th scope="col" className={TH}>ตัดจ่ายแล้ว (WD)</th>
-            <th scope="col" className={TH}>รับของแล้วรอเบิก (DD)</th>
-            <th scope="col" className={TH}>PR อนุมัติ</th>
-            <th scope="col" className={`${TH} bg-emerald-50/60 dark:bg-emerald-950/20`}>
-              <span title="งบ − ตัดจ่ายแล้ว − รับของแล้วรอเบิก − PR อนุมัติ (รวม PR 3 เดือนก่อนที่ยังไม่รับของ) · เงินแต่ละก้อนอยู่ได้ช่องเดียว (PR → PO → DD → WD) · ไม่นับ PR เข้าสต๊อก และน้ำมันเชื้อเพลิง" className="inline-flex items-center gap-1">
-                คงเหลือ <Info size={12} aria-hidden="true" />
-              </span>
-            </th>
-            <th scope="col" className={TH}>PR รออนุมัติ</th>
-            <th scope="col" className={TH}>ถ้า PR รอผ่าน</th>
-            <CarryTH />
-            <th scope="col" className={TH}>ใช้ไป</th>
-          </tr>
-        </thead>
+        <PivotHead first="กลุ่ม / ประเภท" remainTip="งบ − ตัดจ่ายแล้ว − รับของแล้วรอเบิก − PR อนุมัติ (รวม PR 3 เดือนก่อนที่ยังไม่รับของ) · เงินแต่ละก้อนอยู่ได้ช่องเดียว (PR → PO → DD → WD) · ไม่นับ PR เข้าสต๊อก และน้ำมันเชื้อเพลิง" />
         <tbody>
           {groups.map((g) => {
             const gr = rows.filter((r) => r.group === g)
@@ -401,20 +401,7 @@ function FleetPivot({ cells, month, groupIds }: { cells: FleetCellIn[] | undefin
       <p className="text-[12px] text-gray-500 dark:text-gray-400">งบจากแท็บงบรายฟลีท (ซ่อมปันตามอายุรถ PM กับยางปันตามจำนวนคัน) · วิธีคิดเหมือนตามกลุ่ม</p>
       <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white dark:border-white/8 dark:bg-[#0d0f18]">
         <table className="w-full min-w-[1200px] border-collapse text-[14px]">
-          <thead>
-            <tr className="bg-gray-50 text-[12px] text-gray-600 dark:bg-white/3 dark:text-gray-400">
-              <th scope="col" className="px-3.5 py-2.5 text-left font-semibold">ฟลีท / ประเภท</th>
-              <th scope="col" className={TH}>งบ</th>
-              <th scope="col" className={TH}>ตัดจ่ายแล้ว (WD)</th>
-              <th scope="col" className={TH}>รับของแล้วรอเบิก (DD)</th>
-              <th scope="col" className={TH}>PR อนุมัติ</th>
-              <th scope="col" className={`${TH} bg-emerald-50/60 dark:bg-emerald-950/20`}>คงเหลือ</th>
-              <th scope="col" className={TH}>PR รออนุมัติ</th>
-              <th scope="col" className={TH}>ถ้า PR รอผ่าน</th>
-              <CarryTH />
-              <th scope="col" className={TH}>ใช้ไป</th>
-            </tr>
-          </thead>
+          <PivotHead first="ฟลีท / ประเภท" />
           <tbody>
             {groups.map((g) => {
               const gr = rows.filter((r) => r.groupId === g)

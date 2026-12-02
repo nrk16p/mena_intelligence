@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react"
 import fleetBudget from "./fleet-budget-2569.json"
-import { CarryTH, FragmentRows, PivotLine, TH, sumCell, type Cell } from "./PivotLine"
+import { FragmentRows, PivotHead, PivotLine, sumCell, type Cell } from "./PivotLine"
 import { CATEGORIES, fleetPivot, type Category, type FleetBudgetFile, type FleetCellIn, type FleetPivotRow } from "@/lib/budget-check"
 import { ownerOf } from "@/lib/fleet-owners"
 import { OwnerEditor, type Owner } from "./OwnerEditor"
@@ -87,20 +87,7 @@ export default function VsPivot({ cells, month }: { cells: FleetCellIn[] | undef
 
       <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white dark:border-white/8 dark:bg-[#0d0f18]">
         <table className="w-full min-w-[1200px] border-collapse text-[14px]">
-          <thead>
-            <tr className="bg-gray-50 text-[12px] text-gray-600 dark:bg-white/3 dark:text-gray-400">
-              <th scope="col" className="px-3.5 py-2.5 text-left font-semibold">ฟลีท / ประเภท</th>
-              <th scope="col" className={TH}>งบ</th>
-              <th scope="col" className={TH}>ตัดจ่ายแล้ว (WD)</th>
-              <th scope="col" className={TH}>รับของแล้วรอเบิก (DD)</th>
-              <th scope="col" className={TH}>PR อนุมัติ</th>
-              <th scope="col" className={`${TH} bg-emerald-50/60 dark:bg-emerald-950/20`}>คงเหลือ</th>
-              <th scope="col" className={TH}>PR รออนุมัติ</th>
-              <th scope="col" className={TH}>ถ้า PR รอผ่าน</th>
-              <CarryTH />
-              <th scope="col" className={TH}>ใช้ไป</th>
-            </tr>
-          </thead>
+          <PivotHead first="ฟลีท / ประเภท" />
           <tbody>
             {groups.map((g) => (
               <FragmentRows key={g.key}>

@@ -222,13 +222,13 @@ export function checkPrFleet(
 }
 
 // ---------- ตามฟลีท tab ----------
-export type FleetCell = { budget: number; wd: number; dd: number; pr: number; pend: number; buy: number; carry: number }
-export type FleetCellIn = { group: string; fleet: string; category: Category; wd: number; dd_open: number; pr_open: number; pr_pending: number; pr_approved?: number; pr_carry?: number }
+export type FleetCell = { budget: number; wd: number; dd: number; pr: number; pend: number; buy: number; carry: number; out: number }
+export type FleetCellIn = { group: string; fleet: string; category: Category; wd: number; dd_open: number; pr_open: number; pr_pending: number; pr_approved?: number; pr_carry?: number; out?: number }
 /** ATMS fleets left out of the per-fleet views (user 27/11/69: รถขาย ML เอาออก). */
 export const HIDDEN_FLEETS = new Set(["รถขาย", "รถขายแล้ว"])
 
 export type FleetPivotRow = { groupId: string; fleet: string; atms: string; cats: Record<Category, FleetCell> } // atms = raw ATMS ฟลีท ("" = none)
-const emptyFleetCell = (): FleetCell => ({ budget: 0, wd: 0, dd: 0, pr: 0, pend: 0, buy: 0, carry: 0 })
+const emptyFleetCell = (): FleetCell => ({ budget: 0, wd: 0, dd: 0, pr: 0, pend: 0, buy: 0, carry: 0, out: 0 })
 
 /** Company money by ATMS fleet ("Asia ML", "Cpac MS" …) with each fleet's own budget for the month. `byFleet` is the
  *  snapshot's group × fleet × category cells (group on the day the money was booked). Fleets with a budget but no
@@ -260,13 +260,22 @@ export function fleetPivot(byFleet: FleetCellIn[], file: FleetBudgetFile, month:
     const name = !x.fleet ? "ไม่ระบุฟลีท" : fleetLabel(x.fleet, fleetId)
     const c = row(groupId, name, x.fleet ?? "").cats[x.category]
     if (!c) continue
-    c.wd += x.wd; c.dd += x.dd_open; c.pr += x.pr_open + (x.pr_carry ?? 0); c.pend += x.pr_pending; c.buy += x.pr_approved ?? 0; c.carry += x.pr_carry ?? 0
+    c.wd += x.wd; c.dd += x.dd_open; c.pr += x.pr_open + (x.pr_carry ?? 0); c.pend += x.pr_pending; c.buy += x.pr_approved ?? 0; c.carry += x.pr_carry ?? 0; c.out += x.out ?? 0
   }
   const total = (r: FleetPivotRow) => CATEGORIES.reduce((s, c) => s + r.cats[c].budget, 0)
   const order = (g: string) => [...groupIds, ...groupIds.map((x) => `${x} ร่วม`)].indexOf(g)
   const used = (r: FleetPivotRow) => CATEGORIES.reduce((s, c) => s + r.cats[c].wd + r.cats[c].buy, 0)
   return [...out.values()].sort((a, b) => order(a.groupId) - order(b.groupId) || total(b) - total(a) || used(b) - used(a) || a.fleet.localeCompare(b.fleet))
 }
+
+// ---------- closed month ----------
+/** A month before this Bangkok month is closed (user 2/12/69): its คงเหลือ is งบ − WD only. Whatever was still open at
+ *  month end (DD not issued, approved PR not received) is counted again next month as ยกมา, so here it only shows as
+ *  ยกไป and never comes off this month's budget. */
+export const isClosedMonth = (month: string, now = new Date()) => month < new Date(now.getTime() + 7 * 3600_000).toISOString().slice(0, 7)
+type OpenMoney = { dd_open: number; pr_open: number; pr_pending: number; pr_carry?: number; out?: number }
+export const closeOut = <T extends OpenMoney>(x: T): T =>
+  ({ ...x, out: x.dd_open + x.pr_open + (x.pr_carry ?? 0), dd_open: 0, pr_open: 0, pr_carry: 0, pr_pending: 0 })
 
 // ---------- data freshness ----------
 export const LAG_MAX_H = 2

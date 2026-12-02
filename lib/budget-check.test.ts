@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { checkPr, checkPrFleet, docKind, laggingSources, fleetBudgetFor, fleetLabel, fleetPivot, hasFleetTotals, itemCategory, isStockPlate, normPlate, remarkLine, usageTier, type PrDoc, type Snapshot } from "./budget-check"
+import { checkPr, checkPrFleet, closeOut, docKind, isClosedMonth, laggingSources, fleetBudgetFor, fleetLabel, fleetPivot, hasFleetTotals, itemCategory, isStockPlate, normPlate, remarkLine, usageTier, type PrDoc, type Snapshot } from "./budget-check"
 
 const snap = (over: Partial<Snapshot> = {}): Snapshot => ({
   month: "2026-11",
@@ -266,7 +266,7 @@ describe("fleetPivot", () => {
     expect(asia.atms).toBe("Asia")
     expect(rows.find((r) => r.fleet === "Scco ML")!.atms).toBe("Scco ML")
     expect(rows.find((r) => r.fleet === "ไม่ระบุฟลีท")!.atms).toBe("")
-    expect(asia.cats.ซ่อม).toEqual({ budget: 300_000, wd: 150, dd: 10, pr: 20, pend: 5, buy: 0, carry: 0 })
+    expect(asia.cats.ซ่อม).toEqual({ budget: 300_000, wd: 150, dd: 10, pr: 20, pend: 5, buy: 0, carry: 0, out: 0 })
     expect(asia.cats.ยาง).toMatchObject({ budget: 200_000, wd: 7 })
     expect(rows.find((r) => r.fleet === "Acon ML")!.cats.ซ่อม).toMatchObject({ budget: 20_000, wd: 9 })
     expect(rows.some((r) => r.fleet.startsWith("อื่น"))).toBe(false)
@@ -286,5 +286,23 @@ describe("laggingSources", () => {
   it("no stamp is not stale (old snapshots have no dd_scraped_at); closed months never warn", () => {
     expect(laggingSources(d({ dd_scraped_at: null }))).toEqual([])
     expect(laggingSources(d({ wd_at: at(50) }, 1))).toEqual([])
+  })
+})
+
+describe("closed month (user 2/12/69: คงเหลือ = งบ − WD, what is still open moves to ยกไป)", () => {
+  it("a month before this Bangkok month is closed; the 1st 00:30 BKK already counts as the new month", () => {
+    const now = new Date("2026-11-30T17:30:00Z") // 1 ธ.ค. 00:30 BKK
+    expect(isClosedMonth("2026-11", now)).toBe(true)
+    expect(isClosedMonth("2026-12", now)).toBe(false)
+    expect(isClosedMonth("2026-11", new Date("2026-11-30T16:30:00Z"))).toBe(false) // 30 พ.ย. 23:30 BKK
+  })
+  it("closeOut moves DD + PR อนุมัติ + PR ยกมา to out; pending drops; WD stays", () => {
+    expect(closeOut({ group: "ML|บริษัท", wd: 500, dd_open: 20, pr_open: 30, pr_carry: 40, pr_pending: 9 }))
+      .toEqual({ group: "ML|บริษัท", wd: 500, dd_open: 0, pr_open: 0, pr_carry: 0, pr_pending: 0, out: 90 })
+  })
+  it("fleetPivot carries out through to the cell, remaining is budget − WD", () => {
+    const file = { year: 2026, groups: [{ id: "ML", trucks: 1, repair: Array(12).fill(1000), pm: Array(12).fill(0), tyre: Array(12).fill(0), fleets: [{ fleet: "Asia", trucks: 1, repair_share: 1 }] }] }
+    const c = fleetPivot([closeOut({ group: "ML|บริษัท", fleet: "Asia", category: "ซ่อม" as const, wd: 600, dd_open: 100, pr_open: 50, pr_carry: 25, pr_pending: 5 })], file, "2026-11")[0].cats.ซ่อม
+    expect(c).toMatchObject({ budget: 1000, wd: 600, dd: 0, pr: 0, pend: 0, carry: 0, out: 175 })
   })
 })
