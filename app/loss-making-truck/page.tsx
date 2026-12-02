@@ -94,7 +94,7 @@ export default function LossMakingTruckPage() {
   const fleets = useMemo(() => [...new Set(trucks.map((t) => t.fleet))].sort(), [trucks])
   const nMonths = useMemo(() => Math.max(0, ...trucks.map((t) => t.n_m)), [trucks])
   const picked = useMemo(() => trucks.find((t) => t.k === pickedK) ?? null, [trucks, pickedK])
-  const chart = useMemo(() => (snap?.fleet_month ?? []).map((f) => ({ th: f.th, n_loss: f.n_loss, ebit: Math.round(f.ebit_loss / 1e4) / 100 })), [snap])
+  const chart = useMemo(() => (snap?.fleet_month ?? []).map((f) => ({ th: f.th, n_loss: f.n_loss, ebit: Math.round(Math.abs(f.ebit_loss) / 1e4) / 100 })), [snap]) // ยอดที่เสียเป็นค่าบวก แกนขวาเรียง 0 → 5M จากล่างขึ้นบน
 
   const pick = useCallback((k: string, scroll: boolean) => {
     setPickedK(k)
@@ -157,7 +157,7 @@ export default function LossMakingTruckPage() {
                     <CartesianGrid vertical={false} stroke="#9ca3af" strokeOpacity={0.2} />
                     <XAxis dataKey="th" tick={{ fontSize: 12, fill: "#9ca3af" }} tickLine={false} axisLine={false} />
                     <YAxis yAxisId="n" tick={{ fontSize: 12, fill: "#9ca3af" }} tickLine={false} axisLine={false} width={40} />
-                    <YAxis yAxisId="e" orientation="right" tick={{ fontSize: 12, fill: "#9ca3af" }} tickLine={false} axisLine={false} width={40} />
+                    <YAxis yAxisId="e" orientation="right" domain={[0, (m: number) => Math.max(1, Math.ceil(m))]} allowDecimals={false} tickFormatter={(v) => `${v}M`} tick={{ fontSize: 12, fill: "#9ca3af" }} tickLine={false} axisLine={false} width={40} />
                     <Tooltip formatter={(v, n) => (n === "ebit" ? [`${Number(v).toFixed(2)} ล้านบาท`, "เสีย"] : [`${v} คัน`, "ขาดทุน"])} contentStyle={{ borderRadius: 10, fontSize: 13 }} />
                     <Bar yAxisId="n" dataKey="n_loss" name="n_loss" fill="#10b981" fillOpacity={0.75} radius={[4, 4, 0, 0]} />
                     <Line yAxisId="e" dataKey="ebit" name="ebit" stroke="#e11d48" strokeWidth={2} dot={{ r: 3 }} />
