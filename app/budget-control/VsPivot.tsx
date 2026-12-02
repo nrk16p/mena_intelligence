@@ -3,15 +3,15 @@
 import { useEffect, useMemo, useState } from "react"
 import fleetBudget from "./fleet-budget-2569.json"
 import { FragmentRows, PivotHead, PivotLine, sumCell, type Cell } from "./PivotLine"
-import { CATEGORIES, fleetPivot, type Category, type FleetBudgetFile, type FleetCellIn, type FleetPivotRow } from "@/lib/budget-check"
+import { fleetPivot, type FleetBudgetFile, type FleetCellIn, type FleetPivotRow } from "@/lib/budget-check"
 import { ownerOf } from "@/lib/fleet-owners"
 import { OwnerEditor, type Owner } from "./OwnerEditor"
 
 // ตาม VS: company fleets (ML / MS ลาดกระบัง) grouped by the VS person who looks after them. Same columns and maths
-// as ตามฟลีท. Owners are edited in OwnerEditor above the table and saved to analytics.fleet_owners (BI only while in preview).
-const CAT_LABEL: Record<Category, string> = { ซ่อม: "ซ่อม/อะไหล่", PM: "PM", ยาง: "ยาง" }
+// as ตามฟลีท, but ซ่อม/อะไหล่ only: PM and tyres are left out of the VS view (user 3/12/69), same as the 07:00 LINE pictures.
+// Owners are edited in OwnerEditor above the table and saved to analytics.fleet_owners (BI only while in preview).
 const NOBODY = "ยังไม่มีคนดูแล"
-const cellOf = (r: FleetPivotRow): Cell => sumCell(CATEGORIES.map((c) => r.cats[c]))
+const cellOf = (r: FleetPivotRow): Cell => sumCell([r.cats.ซ่อม])
 
 export default function VsPivot({ cells, month }: { cells: FleetCellIn[] | undefined; month: string }) {
   const rows = useMemo(() => fleetPivot(cells ?? [], fleetBudget as FleetBudgetFile, month, false, ["ML", "MS"]), [cells, month])
@@ -22,7 +22,6 @@ export default function VsPivot({ cells, month }: { cells: FleetCellIn[] | undef
   const [loadErr, setLoadErr] = useState("")
   const [saving, setSaving] = useState(false)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
-  const [open, setOpen] = useState<Record<string, boolean>>({})
 
   useEffect(() => {
     let alive = true
@@ -87,21 +86,14 @@ export default function VsPivot({ cells, month }: { cells: FleetCellIn[] | undef
 
       <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white dark:border-white/8 dark:bg-[#0d0f18]">
         <table className="w-full min-w-[1200px] border-collapse text-[14px]">
-          <PivotHead first="ฟลีท / ประเภท" />
+          <caption className="px-3.5 py-2 text-left text-[13px] text-gray-500 dark:text-gray-400">ซ่อม/อะไหล่ เท่านั้น ไม่รวม PM และยาง</caption>
+          <PivotHead first="ฟลีท" />
           <tbody>
             {groups.map((g) => (
               <FragmentRows key={g.key}>
                 <PivotLine kind="owner" c={sumCell(g.rows.map(cellOf))}
                   label={g.nick === null ? NOBODY : <>คุณ{g.nick || "…"} <span className="font-normal text-gray-500 dark:text-gray-400">{g.rows.length} ฟลีท</span></>} />
-                {g.rows.map((r) => {
-                  const k = `${r.groupId}|${r.fleet}`
-                  return (
-                    <FragmentRows key={k}>
-                      <PivotLine label={r.fleet} c={cellOf(r)} kind="group" open={!!open[k]} onToggle={() => setOpen({ ...open, [k]: !open[k] })} />
-                      {open[k] && CATEGORIES.map((c) => <PivotLine key={c} label={CAT_LABEL[c]} c={r.cats[c]} kind="child" />)}
-                    </FragmentRows>
-                  )
-                })}
+                {g.rows.map((r) => <PivotLine key={`${r.groupId}|${r.fleet}`} label={r.fleet} c={cellOf(r)} kind="group" />)}
               </FragmentRows>
             ))}
             <PivotLine label="รวมรถบริษัท ML+MS" c={sumCell(rows.map(cellOf))} kind="total" />
