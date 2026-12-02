@@ -10,7 +10,7 @@ import { Chip, ErrorBox } from "./ui"
 export type Draft = { id: number; dept: string; text: string; kpi: string; src: string }
 const inp = "w-full rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 text-[13px] text-gray-900 focus:outline-none focus:ring-2 focus:ring-emerald-400 dark:border-white/10 dark:bg-[#14161f] dark:text-gray-100"
 
-export function NoteForm({ truck, month, draft, onCreated }: { truck: Truck; month: string; draft: Draft | null; onCreated: (n: Note) => void }) {
+export function NoteForm({ truck, month, draft, onCreated, compact }: { truck: Truck; month: string; draft: Draft | null; onCreated: (n: Note) => void; compact?: boolean }) {
   const [dept, setDept] = useState<string>(noteDept(truck.dept))
   const [decision, setDecision] = useState<string>(DECISIONS[0])
   const [text, setText] = useState(""); const [kpi, setKpi] = useState(""); const [due, setDue] = useState(""); const [src, setSrc] = useState("พิมพ์ในประชุม")
@@ -38,7 +38,7 @@ export function NoteForm({ truck, month, draft, onCreated }: { truck: Truck; mon
           <select value={decision} onChange={(e) => setDecision(e.target.value)} className={inp}>{DECISIONS.map((d) => <option key={d}>{d}</option>)}</select></label>
       </div>
       <label className="block text-[12px] text-gray-500 dark:text-gray-400">ทำอะไร
-        <textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} maxLength={2000} className={inp} placeholder="เช่น ซ่อมให้เสร็จภายใน 7 วัน" /></label>
+        <textarea value={text} onChange={(e) => setText(e.target.value)} rows={compact ? 2 : 3} maxLength={2000} className={inp} placeholder="เช่น ซ่อมให้เสร็จภายใน 7 วัน" /></label>
       <div className="grid grid-cols-2 gap-2">
         <label className="text-[12px] text-gray-500 dark:text-gray-400">วัดผลยังไง / เป้า
           <input value={kpi} onChange={(e) => setKpi(e.target.value)} maxLength={300} className={inp} /></label>

@@ -53,3 +53,10 @@ export function summaryRows(notes: Note[]): (string | number | null)[][] {
 
 export const clsPanel = "rounded-2xl border border-gray-200 bg-white dark:border-white/8 dark:bg-[#0d0f18]"
 export const clsMuted = "text-gray-500 dark:text-gray-400"
+
+/** Biggest gaps vs the normal truck (negative only), worst first. */
+export function topGaps(r: MonthRow, n = 3): { key: keyof MonthRow; label: string; hint: string; v: number }[] {
+  return WHY_ITEMS.map((w) => ({ ...w, v: r[w.key] as number | null }))
+    .filter((x): x is typeof x & { v: number } => x.v != null && x.v < 0)
+    .sort((a, b) => a.v - b.v).slice(0, n)
+}

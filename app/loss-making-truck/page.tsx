@@ -210,7 +210,7 @@ export default function LossMakingTruckPage() {
           </section>
 
           <div ref={detailRef} className="scroll-mt-4">
-            {picked ? <Detail key={`${snap.month}|${picked.k}`} snap={snap} truck={picked} notes={nBy.get(picked.k) ?? []} onCreated={onCreated} onStatus={onStatus} onDeleted={onDeleted} />
+            {picked ? <Detail snap={snap} truck={picked} list={rows} onNav={(k) => pick(k, false)} notes={nBy.get(picked.k) ?? []} onCreated={onCreated} onStatus={onStatus} onDeleted={onDeleted} />
               : <div className={`${clsPanel} p-4`}><EmptyBox>เลือกรถจากตารางเพื่อดูว่าทำไมขาดทุน และบันทึกมติ</EmptyBox></div>}
           </div>
 

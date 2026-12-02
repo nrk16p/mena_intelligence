@@ -21,7 +21,15 @@ export type Truck = {
   rep: Repair; atms: Atms; plant_key: string | null; plant_src: string | null; plant_use: string | null; n_props: number
   /** ATMS status days per month ("2026-11" → {work: 27, repair: 1, …}); months after the GPM month have no money yet */
   atms_m?: Record<string, Partial<Record<Bucket, number>>>
+  /** Estimate for the latest ATMS month that has no GPM yet (ประมาณการ); absent when the last 3 GPM months had no revenue */
+  est?: Estimate | null
 }
+/**
+ * ประมาณการ: revenue = ATMS working days × revenue per GPM working day (last 3 GPM months);
+ * EBIT = revenue − trip pay & fuel at the same share − monthly fixed costs (people, จป., other, depreciation, SG&A) − WD repair of that month.
+ * Back-tested on Oct (snapshot.sources.est_backtest).
+ */
+export type Estimate = { month: string; work_days: number; rev_per_day: number; rev: number; var_cost: number; fixed: number; repair: number; ebit: number }
 
 /** ATMS status groups (atms_status.py), in the order they are drawn. */
 export const BUCKETS = ["work", "repair", "pm", "accident", "nodriver", "leave", "noqueue", "S", "other"] as const
