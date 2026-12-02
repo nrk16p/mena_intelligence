@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { atmsCode, atmsMonth, deptKey, deptSheets, EMPTY_FILTER, filterTrucks, groupBy, historySummary, kpis, NoteInput, repairByType, reportText, short, sortNotes, type Note, type Truck } from "./loss-truck"
+import { atmsCode, atmsMonth, truckListRows, deptKey, deptSheets, EMPTY_FILTER, filterTrucks, groupBy, historySummary, kpis, NoteInput, repairByType, reportText, short, sortNotes, type Note, type Truck } from "./loss-truck"
 
 const T = (o: Partial<Truck>): Truck => ({
   k: "สบ.1", no: "X1", fleet: "Asia", size: "โม่ใหญ่", plant: "บางกรวย", brand: null, age: 10, unit: "คิว",
@@ -79,6 +79,18 @@ describe("loss-truck", () => {
     expect(atmsMonth(t, "2026-11")).toMatchObject({ total: 30, work: 27, share: 0.9 })
     expect(atmsMonth(t, "2026-10")).toBeNull()
     expect(atmsMonth(T({ atms_m: { "2026-11": {} } }), "2026-11")).toBeNull()
+  })
+  it("truck list sheet keeps the given order and fills ATMS/estimate columns", () => {
+    const ts = [T({ k: "x", no: "6656", ebit: -59591, streak: 2, dept: "ยานยนต์", atms_m: { "2026-11": { nodriver: 30 } }, est: null }), T({ k: "y", no: "6544", ebit: -58408, streak: 6, atms_m: { "2026-11": { work: 18, repair: 12 } }, est: { month: "2026-11", work_days: 18, rev_per_day: 3000, rev: 54000, var_cost: 1, fixed: 1, repair: 1, ebit: -5000 } })]
+    const rows = truckListRows(ts, { month_th: "ต.ค. 69", prev_th: "ก.ย. 69" }, "2026-11", "พ.ย. 69", new Map([["y", 1]]))
+    expect(rows).toHaveLength(3)
+    expect(rows[0]).toContain("วิ่ง พ.ย. 69 (วัน)")
+    const h = rows[0]; const col = (r: (string | number | null)[], name: string) => r[h.indexOf(name)]
+    expect(rows.slice(1).map((r) => r[0])).toEqual(["6656", "6544"])
+    expect(col(rows[1], "วิ่ง พ.ย. 69 (วัน)")).toBe(0)
+    expect(col(rows[1], "มติ")).toBe("ยังไม่มีมติ")
+    expect(col(rows[2], "EBIT ประมาณการ พ.ย. 69")).toBe(-5000)
+    expect(col(rows[2], "มติ")).toBe("มติ 1")
   })
   it("short numbers", () => {
     expect(short(-3440771)).toBe("−3.44M")

@@ -143,6 +143,24 @@ export function historySummary(rows: MonthRow[]) {
   }
 }
 
+/**
+ * The truck table as one Excel sheet: what the user sees (same filter and order) plus the columns behind it.
+ * `am` = latest ATMS month key, `notesByK` = number of meeting notes per truck.
+ */
+export function truckListRows(trucks: Truck[], snap: { month_th: string; prev_th: string }, am: string | null, amTh: string, notesByK: Map<string, number>): (string | number | null)[][] {
+  const head = ["เบอร์", "ทะเบียน", "ฟลีท", "ขนาด", "อายุ (ปี)", "แพล้นท์ GPM", "แพล้นท์ ATMS ตอนนี้", "ย้ายแพล้นท์", `EBIT ${snap.month_th}`, `EBIT ${snap.prev_th}`,
+    "ติดกัน (เดือน)", "ขาดทุน x/N", "EBIT สะสม", "แผนกต้นเหตุ", "สาเหตุ", "ทำไม (เทียบคันปกติ)", "ค่าซ่อม 3 ปี", "จ่ายมากสุด 3 อันดับ", "สถานะ ATMS ตอนนี้", "คนขับ", "อู่",
+    `วิ่ง ${amTh} (วัน)`, `วันที่มีสถานะ ${amTh}`, `รายได้ประมาณการ ${amTh}`, `EBIT ประมาณการ ${amTh}`, "มติ"]
+  const rows: (string | number | null)[][] = [head]
+  for (const t of trucks) {
+    const a = am ? atmsMonth(t, am) : null; const n = notesByK.get(t.k) ?? 0
+    rows.push([t.no, t.k, t.fleet, t.size, t.age, t.plant, t.atms.plant, t.atms.moved ? "ย้าย" : "", t.ebit, t.prev_ebit, t.streak, `${t.loss_n}/${t.n_m}`, t.ebit_ytd,
+      t.ebit < 0 ? deptKey(t.dept) : "", t.cause, t.why, t.rep.total, t.rep.top, t.atms.status, t.atms.driver, t.atms.garage,
+      a ? a.work : null, a ? a.total : null, t.est?.rev ?? null, t.est?.ebit ?? null, n ? `มติ ${n}` : t.streak >= 2 ? "ยังไม่มีมติ" : ""])
+  }
+  return rows
+}
+
 // ── notes ──────────────────────────────────────────────────────
 export const NoteInput = z.object({
   month: z.string().regex(/^\d{4}-\d{2}$/),

@@ -2,23 +2,11 @@
 
 import { useRef, useState } from "react"
 import { ClipboardCopy, Download } from "lucide-react"
-import * as XLSX from "xlsx"
-import { saveAs } from "file-saver"
+import { downloadXlsx as download } from "./excel"
 import { DEPTS, deptKey, deptSheets, kpis, reportText, sortNotes, type Note, type Snapshot } from "@/lib/loss-truck"
 import { clsMuted, clsPanel, summaryRows } from "./helpers"
 import { NoteRow } from "./NoteForm"
 import { EmptyBox } from "./ui"
-
-function download(name: string, sheets: { name: string; rows: (string | number | null)[][] }[]) {
-  const wb = XLSX.utils.book_new()
-  for (const s of sheets) {
-    const ws = XLSX.utils.aoa_to_sheet(s.rows)
-    ws["!cols"] = s.rows[0]?.map((_, i) => ({ wch: Math.min(48, Math.max(8, ...s.rows.slice(0, 60).map((r) => String(r[i] ?? "").length * 1.2))) }))
-    XLSX.utils.book_append_sheet(wb, ws, s.name)
-  }
-  const buf = XLSX.write(wb, { bookType: "xlsx", type: "array" })
-  saveAs(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), name)
-}
 
 export function Meeting({ snap, notes, onStatus, onDeleted }: { snap: Snapshot; notes: Note[]; onStatus: (id: string, s: Note["status"]) => void; onDeleted: (id: string) => void }) {
   const [copied, setCopied] = useState<"" | "ok" | "manual">("")

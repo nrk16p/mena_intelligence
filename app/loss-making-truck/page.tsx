@@ -3,10 +3,11 @@
 import Link from "next/link"
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Bar, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
-import { Search } from "lucide-react"
-import { EMPTY_FILTER, atmsCode, atmsMonth, deptKey, fmt, filterTrucks, groupBy, kpis, short, type Filter, type Note, type Scope, type Snapshot, type Truck } from "@/lib/loss-truck"
+import { Download, Search } from "lucide-react"
+import { EMPTY_FILTER, atmsCode, atmsMonth, truckListRows, deptKey, fmt, filterTrucks, groupBy, kpis, short, type Filter, type Note, type Scope, type Snapshot, type Truck } from "@/lib/loss-truck"
 import { ATMS_CODES, ATMS_LABEL, clsMuted, clsPanel, monthLabel, notesByTruck } from "./helpers"
 import { Detail } from "./Detail"
+import { downloadXlsx } from "./excel"
 import { Meeting } from "./Meeting"
 import { AtmsChip, BarList, Chip, Ebit, EmptyBox, ErrorBox, Skeleton } from "./ui"
 
@@ -195,6 +196,17 @@ export default function LossMakingTruckPage() {
                 <label className="relative"><span className="sr-only">ค้นหา</span><Search className="pointer-events-none absolute left-2 top-2 size-4 text-gray-400" aria-hidden />
                   <input value={filter.q} onChange={(e) => setF({ q: e.target.value })} placeholder="เบอร์ / ทะเบียน / แพล้นท์" className={`${sel} w-[200px] pl-8`} /></label>
                 {JSON.stringify(filter) !== JSON.stringify(EMPTY_FILTER) && <button type="button" onClick={() => setFilter(EMPTY_FILTER)} className="text-[13px] text-emerald-700 underline underline-offset-2 dark:text-emerald-400">ล้างตัวกรอง</button>}
+                <button type="button" disabled={!rows.length} title="ดาวน์โหลดรายชื่อรถตามตัวกรองตอนนี้"
+                  onClick={() => {
+                    const amTh = am ? monthLabel(am) : ""
+                    const scopeTh = { two: "ติด 2 เดือน", loss: `ขาดทุน ${snap.month_th}`, all: "ทุกคัน" }[filter.scope]
+                    const what = [scopeTh, filter.dept, filter.fleet, filter.atms && `ATMS ${filter.atms}`, filter.q.trim() && `ค้นหา ${filter.q.trim()}`].filter(Boolean).join(" ")
+                    const counts = new Map([...nBy.entries()].map(([k, v]) => [k, v.length]))
+                    downloadXlsx(`รถรายคัน ${what} ${snap.month_th}.xlsx`.replace(/[\\/:*?"<>|]/g, " "), [{ name: "รถรายคัน", rows: truckListRows(rows, snap, am, amTh, counts) }])
+                  }}
+                  className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-1.5 text-[13px] font-medium text-emerald-800 disabled:opacity-40 dark:border-emerald-800/60 dark:bg-emerald-950/30 dark:text-emerald-300">
+                  <Download className="size-4" aria-hidden /> Excel ({rows.length} คัน)
+                </button>
               </div>
             </div>
             {notesErr && <div className="mt-2"><ErrorBox msg={notesErr} /></div>}
