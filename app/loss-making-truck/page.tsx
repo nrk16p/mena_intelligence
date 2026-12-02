@@ -4,7 +4,7 @@ import Link from "next/link"
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Bar, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 import { Search } from "lucide-react"
-import { EMPTY_FILTER, atmsCode, deptKey, fmt, filterTrucks, groupBy, kpis, short, type Filter, type Note, type Scope, type Snapshot, type Truck } from "@/lib/loss-truck"
+import { EMPTY_FILTER, atmsCode, atmsMonth, deptKey, fmt, filterTrucks, groupBy, kpis, short, type Filter, type Note, type Scope, type Snapshot, type Truck } from "@/lib/loss-truck"
 import { ATMS_CODES, ATMS_LABEL, clsMuted, clsPanel, monthLabel, notesByTruck } from "./helpers"
 import { Detail } from "./Detail"
 import { Meeting } from "./Meeting"
@@ -25,7 +25,8 @@ function Kpi({ label, value, sub, warn }: { label: string; value: string; sub?: 
   )
 }
 
-const TruckRow = memo(function TruckRow({ t, picked, nNotes, onPick }: { t: Truck; picked: boolean; nNotes: number; onPick: (k: string, scroll: boolean) => void }) {
+const TruckRow = memo(function TruckRow({ t, picked, nNotes, onPick, am }: { t: Truck; picked: boolean; nNotes: number; onPick: (k: string, scroll: boolean) => void; am: string | null }) {
+  const a = am ? atmsMonth(t, am) : null
   const c = atmsCode(t.atms.status)
   return (
     <tr tabIndex={0} aria-selected={picked} data-k={t.k} onClick={() => onPick(t.k, true)}
@@ -48,6 +49,7 @@ const TruckRow = memo(function TruckRow({ t, picked, nNotes, onPick }: { t: Truc
       <td className="max-w-[160px] truncate px-2" title={t.cause ?? ""}>{t.cause ?? "—"}</td>
       <td className="px-2 text-right tabular-nums">{fmt(t.rep.total)}</td>
       <td className="px-2"><AtmsChip code={c} title={t.atms.status ?? ""} /></td>
+      <td className={`px-2 text-right tabular-nums ${a && a.share < 0.65 ? "font-semibold text-rose-600 dark:text-rose-400" : ""}`} title={a ? `วิ่ง ${a.work} จาก ${a.total} วันที่มีสถานะ` : "ATMS ไม่มีข้อมูลคันนี้"}>{a ? `${a.work}/${a.total}` : "—"}</td>
       <td className="whitespace-nowrap px-2">{nNotes > 0 ? <Chip tone="emerald">มติ {nNotes}</Chip> : t.streak >= 2 ? <Chip tone="amber">ยังไม่มีมติ</Chip> : <span className="text-gray-400">—</span>}</td>
     </tr>
   )
@@ -85,6 +87,8 @@ export default function LossMakingTruckPage() {
 
   const trucks = useMemo(() => snap?.trucks ?? [], [snap])
   const K = useMemo(() => kpis(trucks), [trucks])
+  /** latest ATMS month in the snapshot (can be after the GPM month), e.g. "2026-11" */
+  const am = snap?.atms_months?.length ? snap.atms_months[snap.atms_months.length - 1].month : null
   const two = useMemo(() => trucks.filter((t) => t.streak >= 2), [trucks])
   const byDept = useMemo(() => groupBy(two, (t) => deptKey(t.dept)), [two])
   const byCause = useMemo(() => groupBy(two, (t) => t.cause ?? "ไม่ระบุ"), [two])
@@ -197,9 +201,9 @@ export default function LossMakingTruckPage() {
             <div className="mt-3 max-h-[440px] overflow-auto rounded-xl border border-gray-100 dark:border-white/6">
               <table className="w-full min-w-[1080px] border-collapse">
                 <thead className={`sticky top-0 z-10 bg-gray-50 text-[12px] dark:bg-[#14161f] ${clsMuted}`}>
-                  <tr>{[["เบอร์", "l"], ["ฟลีท", "l"], ["แพล้นท์ตอนนี้", "l"], [snap.month_th, "r"], [snap.prev_th, "r"], ["ติดกัน (เดือน)", "r"], ["ขาดทุน x/N", "r"], ["สาเหตุ", "l"], ["ค่าซ่อม 3 ปี", "r"], ["ATMS", "l"], ["มติ", "l"]].map(([h, a]) => <th key={h} scope="col" className={`px-2 py-2 font-medium ${a === "r" ? "text-right" : "text-left"}`}>{h}</th>)}</tr>
+                  <tr>{[["เบอร์", "l"], ["ฟลีท", "l"], ["แพล้นท์ตอนนี้", "l"], [snap.month_th, "r"], [snap.prev_th, "r"], ["ติดกัน (เดือน)", "r"], ["ขาดทุน x/N", "r"], ["สาเหตุ", "l"], ["ค่าซ่อม 3 ปี", "r"], ["ATMS ตอนนี้", "l"], [am ? `วิ่ง ${monthLabel(am)}` : "วิ่ง", "r"], ["มติ", "l"]].map(([h, a]) => <th key={h} scope="col" className={`px-2 py-2 font-medium ${a === "r" ? "text-right" : "text-left"}`}>{h}</th>)}</tr>
                 </thead>
-                <tbody>{rows.map((t) => <TruckRow key={t.k} t={t} picked={t.k === pickedK} nNotes={nBy.get(t.k)?.length ?? 0} onPick={pick} />)}</tbody>
+                <tbody>{rows.map((t) => <TruckRow key={t.k} t={t} picked={t.k === pickedK} nNotes={nBy.get(t.k)?.length ?? 0} onPick={pick} am={am} />)}</tbody>
               </table>
               {rows.length === 0 && <div className="p-4"><EmptyBox>ไม่มีรถตามตัวกรองนี้</EmptyBox></div>}
             </div>

@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react"
 import { Lightbulb } from "lucide-react"
-import { TH_MONTH, atmsCode, fmt, repairByType, short, type Note, type Snapshot, type Truck, type TruckDetail } from "@/lib/loss-truck"
-import { WHY_ITEMS, clsMuted, clsPanel, monthLabel, proposalToDraft, yanCost } from "./helpers"
+import { BUCKETS, BUCKET_LABEL, TH_MONTH, atmsCode, atmsMonth, fmt, historySummary, type Bucket, repairByType, short, type Note, type Snapshot, type Truck, type TruckDetail } from "@/lib/loss-truck"
+import { WHY_ITEMS, clsMuted, clsPanel, monthLabel, proposalToDraft } from "./helpers"
 import { NoteForm, NoteRow, type Draft } from "./NoteForm"
 import { AtmsChip, BarList, Chip, Ebit, EmptyBox, ErrorBox, GapBars, Skeleton } from "./ui"
 
@@ -20,6 +20,80 @@ const Sec = ({ title, help, children }: { title: string; help?: string; children
 const Row = ({ k, v, strong }: { k: string; v: React.ReactNode; strong?: boolean }) => (
   <div className={`flex items-baseline justify-between gap-3 py-0.5 text-[13px] ${strong ? "border-t border-gray-200 font-semibold dark:border-white/10" : ""}`}><dt className={strong ? "" : clsMuted}>{k}</dt><dd className="text-right tabular-nums">{v}</dd></div>
 )
+
+const Stat = ({ label, value, sub }: { label: string; value: string; sub?: string }) => (
+  <div className="rounded-xl bg-gray-50 px-3 py-2 dark:bg-white/5"><div className={`text-[12px] ${clsMuted}`}>{label}</div><div className="text-[18px] font-semibold tabular-nums">{value}</div>{sub && <div className={`text-[11px] ${clsMuted}`}>{sub}</div>}</div>
+)
+const BUCKET_COLOR: Record<Bucket, string> = { work: "bg-emerald-500", repair: "bg-rose-500", pm: "bg-rose-300", accident: "bg-orange-500", nodriver: "bg-violet-500",
+  leave: "bg-amber-400", noqueue: "bg-sky-400", S: "bg-gray-400", other: "bg-gray-300" }
+/** ATMS status days per month (the GPM month and any later month already pulled), so the latest month shows how the truck is doing now. */
+function AtmsMonths({ snap, truck }: { snap: Snapshot; truck: Truck }) {
+  const months = snap.atms_months ?? []
+  if (!months.length) return null
+  return (
+    <Sec title="สถานะรถรายเดือน (ATMS)" help={`วันต่อสถานะจาก ATMS · เดือนล่าสุดถึง ${months[months.length - 1].to.slice(8, 10)}/${months[months.length - 1].to.slice(5, 7)} · ยังไม่มี GPM ของเดือนที่เลย ${monthLabel(snap.month)} จึงยังไม่มีตัวเงิน`}>
+      <div className="space-y-3">
+        {months.map(({ month }) => {
+          const a = atmsMonth(truck, month)
+          return (
+            <div key={month}>
+              <div className="mb-1 flex items-baseline justify-between gap-3 text-[13px]">
+                <span className="font-medium">{monthLabel(month)}{month > snap.month && <span className={`ml-1.5 text-[11px] ${clsMuted}`}>ล่าสุด</span>}</span>
+                <span className="tabular-nums">{a ? <>วิ่ง <b>{a.work}</b> จาก {a.total} วัน <span className={a.share < 0.65 ? "font-semibold text-rose-600 dark:text-rose-400" : clsMuted}>({Math.round(a.share * 100)}%)</span></> : <span className={clsMuted}>ATMS ไม่มีข้อมูลคันนี้</span>}</span>
+              </div>
+              {a && <>
+                <div className="flex h-3 overflow-hidden rounded-full bg-gray-100 dark:bg-white/6" role="img" aria-label={BUCKETS.filter((b) => a.days[b]).map((b) => `${BUCKET_LABEL[b]} ${a.days[b]} วัน`).join(" · ")}>
+                  {BUCKETS.filter((b) => a.days[b]).map((b) => <span key={b} className={BUCKET_COLOR[b]} style={{ width: `${((a.days[b] ?? 0) / a.total) * 100}%` }} />)}
+                </div>
+                <div className={`mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[12px] ${clsMuted}`}>
+                  {BUCKETS.filter((b) => a.days[b]).map((b) => <span key={b} className="inline-flex items-center gap-1"><span className={`inline-block h-2 w-2 rounded-full ${BUCKET_COLOR[b]}`} />{BUCKET_LABEL[b]} {a.days[b]}</span>)}
+                </div>
+              </>}
+            </div>
+          )
+        })}
+      </div>
+    </Sec>
+  )
+}
+
+/** Revenue and work Jan → latest: averages on top, then month by month with a total row. */
+function History({ load, monthTh, retry }: { load: Load; monthTh: string; retry: () => void }) {
+  const rows = load.s === "ok" ? load.d.monthly : []
+  const h = historySummary(rows)
+  const u = h.unit ?? "คิว"
+  const num1 = (v: number | null) => (v == null ? "—" : v.toFixed(1))
+  return (
+    <Sec title={`รายได้และงาน ย้อนหลัง ม.ค. ถึง ${monthTh}`} help={`จากไฟล์ GPM · ${u}/วัน = ${u}รวม ÷ วันทำงานรวม · เฉลี่ยต่อเดือนนับเฉพาะเดือนที่มีข้อมูล`}>
+      {load.s === "loading" ? <Skeleton className="h-40" /> : load.s === "error" ? <ErrorBox msg={load.msg} onRetry={retry} /> : !rows.length ? <EmptyBox>ไม่มีข้อมูลรายเดือน</EmptyBox> : (
+        <>
+          <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <Stat label="รายได้เฉลี่ยต่อเดือน" value={short(h.rev_per_month)} sub={`รวม ${short(h.revenue)} · ${h.months} เดือน`} />
+            <Stat label={`${u}รวม`} value={fmt(h.qty)} sub={`เฉลี่ย ${fmt(h.qty / h.months)} ${u}/เดือน`} />
+            <Stat label="วันทำงานรวม" value={fmt(h.days)} sub={`เฉลี่ย ${num1(h.days_per_month)} วัน/เดือน`} />
+            <Stat label={`${u}/วัน เฉลี่ย`} value={num1(h.qty_per_day)} sub={`รายได้ ${fmt(h.rev_per_day)} บาท/วัน`} />
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[720px] text-[13px] tabular-nums">
+              <thead className={`text-[12px] ${clsMuted}`}><tr>{["เดือน", "วันทำงาน", u, `${u}/วัน`, "รายได้", "รายได้/วัน", "EBIT", "สาเหตุ"].map((x, i) => <th key={x + i} className={`py-1 font-medium ${i === 0 || i === 7 ? "text-left" : "text-right"}`}>{x}</th>)}</tr></thead>
+              <tbody>{rows.map((r) => (
+                <tr key={r.m} className="border-t border-gray-100 dark:border-white/6">
+                  <td className="py-1">{TH_MONTH[r.m - 1]}</td><td className="text-right">{fmt(r.days)}</td><td className="text-right">{fmt(r.qty)}</td>
+                  <td className="text-right">{r.days ? (r.qty / r.days).toFixed(1) : "—"}</td><td className="text-right">{fmt(r.revenue)}</td>
+                  <td className="text-right">{r.days ? fmt(r.revenue / r.days) : "—"}</td><td className="text-right"><Ebit v={r.ebit} /></td><td className="pl-3 text-left">{r.cause ?? "—"}</td>
+                </tr>
+              ))}</tbody>
+              <tfoot><tr className="border-t-2 border-gray-200 font-semibold dark:border-white/15">
+                <td className="py-1.5">รวม / เฉลี่ย</td><td className="text-right">{fmt(h.days)}</td><td className="text-right">{fmt(h.qty)}</td><td className="text-right">{num1(h.qty_per_day)}</td>
+                <td className="text-right">{fmt(h.revenue)}</td><td className="text-right">{fmt(h.rev_per_day)}</td><td className="text-right"><Ebit v={h.ebit} /></td><td />
+              </tr></tfoot>
+            </table>
+          </div>
+        </>
+      )}
+    </Sec>
+  )
+}
 
 export function Detail({ snap, truck, notes, onCreated, onStatus, onDeleted }: {
   snap: Snapshot; truck: Truck; notes: Note[]; onCreated: (n: Note) => void; onStatus: (id: string, s: Note["status"]) => void; onDeleted: (id: string) => void
@@ -58,6 +132,9 @@ export function Detail({ snap, truck, notes, onCreated, onStatus, onDeleted }: {
           <AtmsChip code={code} />
         </span>
       </div>
+
+      <History load={load} monthTh={monthLabel(snap.month)} retry={retry} />
+      <AtmsMonths snap={snap} truck={truck} />
 
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="space-y-4">
@@ -145,19 +222,6 @@ export function Detail({ snap, truck, notes, onCreated, onStatus, onDeleted }: {
         </div>
       </div>
 
-      <details className={`${clsPanel} group`}>
-        <summary className="cursor-pointer select-none px-4 py-3 text-[15px] font-semibold">เดือนต่อเดือน ม.ค. ถึง {monthLabel(snap.month)} <span className={`text-[12px] font-normal ${clsMuted}`}>กดเพื่อเปิด</span></summary>
-        <div className="overflow-x-auto px-4 pb-4">
-          {load.s === "loading" ? <Skeleton className="h-32" /> : load.s === "error" ? <ErrorBox msg={load.msg} onRetry={retry} /> : d && d.monthly.length ? (
-            <table className="w-full min-w-[720px] text-[13px] tabular-nums">
-              <thead className={`text-[12px] ${clsMuted}`}><tr>{["เดือน", "วันวิ่ง", "ปริมาณ", "รายได้", "ค่าซ่อมบำรุง", "EBIT", "สาเหตุ"].map((h, i) => <th key={h} className={`py-1 font-medium ${i === 0 || i === 6 ? "text-left" : "text-right"}`}>{h}</th>)}</tr></thead>
-              <tbody>{d.monthly.map((r) => (
-                <tr key={r.m} className="border-t border-gray-100 dark:border-white/6"><td className="py-1">{TH_MONTH[r.m - 1]}</td><td className="text-right">{r.days}</td><td className="text-right">{fmt(r.qty)} {r.unit ?? ""}</td><td className="text-right">{fmt(r.revenue)}</td><td className="text-right">{fmt(yanCost(r))}</td><td className="text-right"><Ebit v={r.ebit} /></td><td className="pl-3 text-left">{r.cause ?? "—"}</td></tr>
-              ))}</tbody>
-            </table>
-          ) : <EmptyBox>ไม่มีข้อมูลรายเดือน</EmptyBox>}
-        </div>
-      </details>
     </div>
   )
 }

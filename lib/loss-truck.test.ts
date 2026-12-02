@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { atmsCode, deptKey, deptSheets, EMPTY_FILTER, filterTrucks, groupBy, kpis, NoteInput, repairByType, reportText, short, sortNotes, type Note, type Truck } from "./loss-truck"
+import { atmsCode, atmsMonth, deptKey, deptSheets, EMPTY_FILTER, filterTrucks, groupBy, historySummary, kpis, NoteInput, repairByType, reportText, short, sortNotes, type Note, type Truck } from "./loss-truck"
 
 const T = (o: Partial<Truck>): Truck => ({
   k: "สบ.1", no: "X1", fleet: "Asia", size: "โม่ใหญ่", plant: "บางกรวย", brand: null, age: 10, unit: "คิว",
@@ -67,6 +67,18 @@ describe("loss-truck", () => {
     expect(b.rows.slice(1).map((r) => r[0])).toEqual(["ME074"])
     expect(deptSheets("SG&A", trucks, [])[1].rows.slice(1).map((r) => r[0])).toEqual(["F017"])
     expect(deptSheets("SG&A", trucks, [])[0].name).toBe("SG&A มติประชุม")
+  })
+  it("history: averages over months with data, queue/day from totals", () => {
+    const r = (m: number, qty: number, days: number, revenue: number) => ({ m, qty, days, revenue, ebit: 0, unit: "คิว" }) as unknown as import("./loss-truck").MonthRow
+    const h = historySummary([r(1, 300, 20, 90000), r(2, 0, 0, 0), r(3, 150, 10, 45000)])
+    expect(h).toMatchObject({ months: 3, qty: 450, days: 30, revenue: 135000, rev_per_month: 45000, days_per_month: 10, qty_per_day: 15, rev_per_day: 4500, unit: "คิว" })
+    expect(historySummary([])).toMatchObject({ months: 0, qty_per_day: null, rev_per_month: null, unit: null })
+  })
+  it("ATMS month: days by group and share of days running", () => {
+    const t = T({ atms_m: { "2026-11": { work: 27, repair: 1, nodriver: 1, leave: 1 } } })
+    expect(atmsMonth(t, "2026-11")).toMatchObject({ total: 30, work: 27, share: 0.9 })
+    expect(atmsMonth(t, "2026-10")).toBeNull()
+    expect(atmsMonth(T({ atms_m: { "2026-11": {} } }), "2026-11")).toBeNull()
   })
   it("short numbers", () => {
     expect(short(-3440771)).toBe("−3.44M")

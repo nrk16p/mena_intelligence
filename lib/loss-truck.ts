@@ -19,6 +19,22 @@ export type Truck = {
   ebit: number; prev_ebit: number | null; streak: number; loss_n: number; n_m: number; ebit_ytd: number; chronic: boolean
   dept: string | null; cause: string | null; reason: string | null; why: string | null; action: string | null; tstatus: string | null
   rep: Repair; atms: Atms; plant_key: string | null; plant_src: string | null; plant_use: string | null; n_props: number
+  /** ATMS status days per month ("2026-11" → {work: 27, repair: 1, …}); months after the GPM month have no money yet */
+  atms_m?: Record<string, Partial<Record<Bucket, number>>>
+}
+
+/** ATMS status groups (atms_status.py), in the order they are drawn. */
+export const BUCKETS = ["work", "repair", "pm", "accident", "nodriver", "leave", "noqueue", "S", "other"] as const
+export type Bucket = (typeof BUCKETS)[number]
+export const BUCKET_LABEL: Record<Bucket, string> = { work: "วิ่งงาน", repair: "ซ่อม", pm: "PM", accident: "อุบัติเหตุ", nodriver: "รอคนขับ", leave: "คนขับลา/ขาด/วA", noqueue: "ไม่มีงาน (X)", S: "สถานะ S", other: "อื่นๆ" }
+/** Days in each group and the share of days the truck ran; null when ATMS has no row for the truck that month. */
+export function atmsMonth(t: Truck, month: string): { days: Partial<Record<Bucket, number>>; total: number; work: number; share: number } | null {
+  const d = t.atms_m?.[month]
+  if (!d) return null
+  const total = BUCKETS.reduce((s, b) => s + (d[b] ?? 0), 0)
+  if (!total) return null
+  const work = d.work ?? 0
+  return { days: d, total, work, share: work / total }
 }
 export type Plant = { key: string; plant: string; unit: string; q_last: number | null; fc: number | null; trend: number | null; n: number | null; q_truck_m: number | null; q_truck_d: number | null; own_now: number | null }
 export type FleetMonth = { m: number; th: string; n: number; rev: number; ebit: number; n_loss: number; ebit_loss: number }
@@ -26,6 +42,8 @@ export type Insight = { id: string; agent: string; title: string; insights: stri
 export type Snapshot = {
   _id: string; month: string; month_th: string; prev_th: string; computed_at: string
   sources: Record<string, string>; fleet_month: FleetMonth[]; trucks: Truck[]; plants: Plant[]; insights: Insight[]
+  /** ATMS months in the snapshot, last one = latest status month (may be after the GPM month) */
+  atms_months?: { month: string; to: string }[]
 }
 export type MonthRow = {
   k: string; m: number; no: string; fleet: string; plant: string; unit: string | null
@@ -97,6 +115,24 @@ export function repairByType(rows: TruckDetail["repair"]): { type: string; amoun
   const m = new Map<string, number>()
   for (const [, type, amt] of rows) m.set(type, (m.get(type) ?? 0) + amt)
   return [...m.entries()].map(([type, amount]) => ({ type, amount })).filter((x) => x.amount !== 0).sort((a, b) => b.amount - a.amount)
+}
+
+/**
+ * Work and revenue Jan → latest for one truck. Averages per month count only months the truck has a GPM row;
+ * queue/day = total queue ÷ total working days (not the mean of monthly ratios), same for revenue/day.
+ */
+export function historySummary(rows: MonthRow[]) {
+  const months = rows.length
+  const sum = (f: (r: MonthRow) => number) => rows.reduce((s, r) => s + (f(r) || 0), 0)
+  const qty = sum((r) => r.qty), days = sum((r) => r.days), revenue = sum((r) => r.revenue), ebit = sum((r) => r.ebit)
+  return {
+    months, qty, days, revenue, ebit,
+    rev_per_month: months ? revenue / months : null,
+    days_per_month: months ? days / months : null,
+    qty_per_day: days ? qty / days : null,
+    rev_per_day: days ? revenue / days : null,
+    unit: rows.length ? rows[rows.length - 1].unit : null,
+  }
 }
 
 // ── notes ──────────────────────────────────────────────────────
