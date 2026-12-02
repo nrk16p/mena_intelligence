@@ -1,0 +1,75 @@
+import { describe, expect, it } from "vitest"
+import { atmsCode, deptKey, deptSheets, EMPTY_FILTER, filterTrucks, groupBy, kpis, NoteInput, repairByType, reportText, short, sortNotes, type Note, type Truck } from "./loss-truck"
+
+const T = (o: Partial<Truck>): Truck => ({
+  k: "สบ.1", no: "X1", fleet: "Asia", size: "โม่ใหญ่", plant: "บางกรวย", brand: null, age: 10, unit: "คิว",
+  ebit: 0, prev_ebit: 0, streak: 0, loss_n: 0, n_m: 10, ebit_ytd: 0, chronic: false, dept: null, cause: null, reason: null, why: null, action: null, tstatus: null,
+  rep: { y67: 0, y68: 0, y69: 0, total: 0, per_m: 0, mr: 0, top: null },
+  atms: { status: "A รถทำงาน", sub: null, cust: null, plant: "บางกรวย", moved: false, driver: null, garage: null, expect: null },
+  plant_key: null, plant_src: null, plant_use: null, n_props: 0, ...o,
+})
+const trucks = [
+  T({ k: "a", no: "ME074", ebit: -279000, prev_ebit: -100000, streak: 6, loss_n: 6, dept: "ยานยนต์", atms: { ...T({}).atms, status: "B รถซ่อม", plant: "จอดอู่ลาดกระบัง" } }),
+  T({ k: "b", no: "6601", fleet: "Cpac", ebit: -50000, prev_ebit: 2000, streak: 1, loss_n: 3, dept: "HR (รอสรรหาคนขับ)" }),
+  T({ k: "c", no: "TH335", fleet: "SCCO", ebit: 40000, prev_ebit: -1, streak: 0, loss_n: 2 }),
+  T({ k: "d", no: "F017", ebit: -10000, prev_ebit: -5000, streak: 2, loss_n: 5, dept: "ค่าเสื่อม (รถใหม่)", atms: { ...T({}).atms, status: "ไม่มีใน ATMS" } }),
+]
+const note = (o: Partial<Note>): Note => ({ _id: "1", month: "2026-10", k: "a", no: "ME074", plate: "a", fleet: "Asia", ebit: -279000, streak: 6, cause_dept: "ยานยนต์", cause: "จอดซ่อม",
+  dept: "ยานยนต์", decision: "ตัด/ขาย", text: "เสนอขาย", kpi: "", due: "", src: "พิมพ์ในประชุม", status: "เปิด", created_by: "x@menatransport.co.th", created_at: "2026-12-02T09:00", ...o })
+
+describe("loss-truck", () => {
+  it("dept names fold into the meeting's departments", () => {
+    expect(deptKey("HR (รอสรรหาคนขับ)")).toBe("HR")
+    expect(deptKey("ค่าเสื่อม (รถใหม่)")).toBe("SG&A")
+    expect(deptKey(null)).toBe("ไม่ระบุ")
+    expect(deptKey("ยานยนต์")).toBe("ยานยนต์")
+  })
+  it("ATMS code is the status letter, '-' when the truck is not in ATMS", () => {
+    expect(atmsCode("B รถซ่อม")).toBe("B")
+    expect(atmsCode("ว รถว่าง")).toBe("ว")
+    expect(atmsCode("ไม่มีใน ATMS")).toBe("-")
+    expect(atmsCode(null)).toBe("-")
+  })
+  it("scope two = streak ≥ 2, worst EBIT first; filters combine", () => {
+    expect(filterTrucks(trucks, EMPTY_FILTER).map((t) => t.no)).toEqual(["ME074", "F017"])
+    expect(filterTrucks(trucks, { ...EMPTY_FILTER, scope: "loss" }).map((t) => t.no)).toEqual(["ME074", "6601", "F017"])
+    expect(filterTrucks(trucks, { ...EMPTY_FILTER, scope: "all", dept: "SG&A" }).map((t) => t.no)).toEqual(["F017"])
+    expect(filterTrucks(trucks, { ...EMPTY_FILTER, scope: "all", atms: "B" }).map((t) => t.no)).toEqual(["ME074"])
+    expect(filterTrucks(trucks, { ...EMPTY_FILTER, scope: "all", q: "จอดอู่" }).map((t) => t.no)).toEqual(["ME074"])
+  })
+  it("kpis add up", () => {
+    const k = kpis(trucks)
+    expect(k).toMatchObject({ n: 4, n_loss: 3, ebit_loss: -339000, n_two: 2, ebit_two: -289000, ebit_two2: -394000, n_chronic: 2, ebit_all: -299000 })
+  })
+  it("groupBy sorts worst first", () => {
+    expect(groupBy(trucks.filter((t) => t.ebit < 0), (t) => deptKey(t.dept))).toEqual([
+      { key: "ยานยนต์", n: 1, ebit: -279000 }, { key: "HR", n: 1, ebit: -50000 }, { key: "SG&A", n: 1, ebit: -10000 }])
+  })
+  it("repair by type sums years, drops zero, biggest first", () => {
+    expect(repairByType([[2567, "ยาง", 10], [2568, "ยาง", 5], [2569, "ระบบโม่", 20], [2569, "อื่นๆ", 0]])).toEqual([{ type: "ระบบโม่", amount: 20 }, { type: "ยาง", amount: 15 }])
+  })
+  it("note input is checked", () => {
+    expect(NoteInput.safeParse({ month: "2026-10", k: "a", dept: "ยานยนต์", decision: "ตัด/ขาย", text: " ขาย " }).data?.text).toBe("ขาย")
+    expect(NoteInput.safeParse({ month: "2026-10", k: "a", dept: "บัญชี", decision: "ตัด/ขาย", text: "x" }).success).toBe(false)
+    expect(NoteInput.safeParse({ month: "2026-10", k: "a", dept: "HR", decision: "ติดตามต่อ", text: "" }).success).toBe(false)
+    expect(NoteInput.safeParse({ month: "2026-10", k: "a", dept: "HR", decision: "ติดตามต่อ", text: "x", due: "15/12" }).success).toBe(false)
+  })
+  it("notes sort by department order then time; report text has no markdown", () => {
+    const ns = [note({ _id: "2", dept: "HR", created_at: "2026-12-02T08:00" }), note({ _id: "1" }), note({ _id: "3", created_at: "2026-12-02T10:00" })]
+    expect(sortNotes(ns).map((n) => n._id)).toEqual(["1", "3", "2"])
+    const txt = reportText("ต.ค. 69", kpis(trucks), ns)
+    expect(txt).toContain("ยานยนต์ (2 รายการ)")
+    expect(txt).not.toMatch(/[#*|]/)
+  })
+  it("a department's Excel has its decisions and its loss trucks", () => {
+    const [a, b] = deptSheets("ยานยนต์", trucks, [note({})])
+    expect(a.rows).toHaveLength(2)
+    expect(b.rows.slice(1).map((r) => r[0])).toEqual(["ME074"])
+    expect(deptSheets("SG&A", trucks, [])[1].rows.slice(1).map((r) => r[0])).toEqual(["F017"])
+    expect(deptSheets("SG&A", trucks, [])[0].name).toBe("SG&A มติประชุม")
+  })
+  it("short numbers", () => {
+    expect(short(-3440771)).toBe("−3.44M")
+    expect(short(52000)).toBe("52k")
+  })
+})

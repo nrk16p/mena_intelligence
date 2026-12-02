@@ -1,0 +1,13 @@
+import { redirect } from "next/navigation"
+import { getServerSession } from "next-auth/next"
+import { authOptions } from "@/lib/auth"
+import { getUserPermissions } from "@/lib/permissions"
+
+// รถขาดทุน sits under ผู้บริหาร with the same group as ควบคุมงบประมาณ (`budget`, user 2/12/69).
+export default async function Layout({ children }: { children: React.ReactNode }) {
+  const session = await getServerSession(authOptions)
+  if (!session) redirect("/login")
+  const { allowedGroups } = await getUserPermissions(session.user?.email)
+  if (!allowedGroups.includes("budget")) redirect("/unauthorized")
+  return <>{children}</>
+}

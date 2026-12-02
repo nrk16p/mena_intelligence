@@ -1,6 +1,6 @@
 import {
   BarChart3, Calculator, ClipboardList, FileText, Fuel, History, MapPin, PackageSearch,
-  Search, Settings2, Shield, TrendingUp, Trophy, Truck, Users, Warehouse, Wrench,
+  Search, Settings2, Shield, TrendingDown, TrendingUp, Trophy, Truck, Users, Warehouse, Wrench,
   type LucideIcon,
 } from "lucide-react"
 
@@ -53,6 +53,7 @@ export const NAV_SECTIONS: NavSection[] = [
   {
     key: "exec", label: "ผู้บริหาร", icon: BarChart3, pages: [
       BUDGET_PAGE,
+      { href: "/loss-making-truck", label: "วิเคราะห์รถขาดทุนรายคัน", type: "สาเหตุ", perm: "budget", icon: TrendingDown, aka: "Loss-Making Truck รถขาดทุน GPM EBIT ค่าซ่อม ATMS แพล้นท์ ประชุม" },
       { href: "/fleet-report", label: "ภาพรวมฟลีท", type: "ติดตาม", perm: "vehicle", icon: FileText, aka: "Fleet Report" },
       { href: "/cost-report", label: "รายงานประจำเดือน (MM)", type: "สาเหตุ", perm: "ops", icon: BarChart3, aka: "MM Report cost group" },
     ],

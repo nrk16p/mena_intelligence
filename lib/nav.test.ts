@@ -31,8 +31,8 @@ describe("nav config", () => {
     for (const h of hrefs) expect(fs.existsSync(path.join(APP, h, "page.tsx")), h).toBe(true)
   })
 
-  it("covers every page the old menu had (32 reports + 2 admin) plus ควบคุมงบประมาณ", () => {
-    expect(ALL_PAGES.length).toBe(35)
+  it("covers every page the old menu had (32 reports + 2 admin) plus ควบคุมงบประมาณ and รถขาดทุน", () => {
+    expect(ALL_PAGES.length).toBe(36)
   })
 
   it("each page's perm matches the group its layout checks", () => {
@@ -72,7 +72,7 @@ describe("ควบคุมงบประมาณ in two sections", () => {
   it("a user with only the budget group sees it under ผู้บริหาร", () => {
     const s = visibleSections(["budget"])
     expect(s.map((x) => x.key)).toEqual(["exec"])
-    expect(s[0].pages.map((p) => [p.href, p.type])).toEqual([["/budget-control", "ติดตาม"]])
+    expect(s[0].pages.map((p) => [p.href, p.type])).toEqual([["/budget-control", "ติดตาม"], ["/loss-making-truck", "สาเหตุ"]])
   })
   for (const key of ["budget_vs_lb", "budget_vs_sb"]) {
     it(`a VS user (${key}) sees only ยานยนต์ › VS › ควบคุมงบประมาณ`, () => {
@@ -91,6 +91,16 @@ describe("ควบคุมงบประมาณ in two sections", () => {
   it("an admin (every group) sees it in both", () => {
     const s = visibleSections(["budget", "budget_vs_lb", "budget_vs_sb", "ops"])
     expect(s.filter((x) => x.pages.some((p) => p.href === "/budget-control")).map((x) => x.key)).toEqual(["exec", "repair"])
+  })
+})
+
+describe("รถขาดทุน", () => {
+  it("sits under ผู้บริหาร only, with the budget group its layout checks", () => {
+    expect(NAV_SECTIONS.filter((s) => s.pages.some((p) => p.href === "/loss-making-truck")).map((s) => s.key)).toEqual(["exec"])
+    expect(layoutGroup("/loss-making-truck")).toBe("budget")
+  })
+  it("VS users do not see it", () => {
+    for (const k of ["budget_vs_lb", "budget_vs_sb"]) expect(visibleSections([k]).flatMap((s) => s.pages).some((p) => p.href === "/loss-making-truck")).toBe(false)
   })
 })
 

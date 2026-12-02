@@ -1,0 +1,158 @@
+import { z } from "zod"
+
+/**
+ * รถขาดทุน (Loss-Making Truck) — หมวดผู้บริหาร.
+ * Data is a monthly snapshot built offline from the GPM file + ATMS + WD (master_data/gpm/etl/truck_reasons/work/build_lm_snapshot.py)
+ * and stored in analytics.loss_truck_review (one doc per month) and analytics.loss_truck_review_truck (one doc per truck).
+ * Notes from the meeting live in analytics.loss_truck_notes. Nothing here is computed from live ATMS.
+ */
+export const LT_PERM = "budget"
+export const DB = "analytics"
+export const COL_MAIN = "loss_truck_review"
+export const COL_TRUCK = "loss_truck_review_truck"
+export const COL_NOTES = "loss_truck_notes"
+
+export type Repair = { y67: number | null; y68: number | null; y69: number | null; total: number | null; per_m: number | null; mr: number | null; top: string | null }
+export type Atms = { status: string | null; sub: string | null; cust: string | null; plant: string | null; moved: boolean; driver: string | null; garage: string | null; expect: string | null }
+export type Truck = {
+  k: string; no: string; fleet: string; size: string; plant: string; brand: string | null; age: number | null; unit: string | null
+  ebit: number; prev_ebit: number | null; streak: number; loss_n: number; n_m: number; ebit_ytd: number; chronic: boolean
+  dept: string | null; cause: string | null; reason: string | null; why: string | null; action: string | null; tstatus: string | null
+  rep: Repair; atms: Atms; plant_key: string | null; plant_src: string | null; plant_use: string | null; n_props: number
+}
+export type Plant = { key: string; plant: string; unit: string; q_last: number | null; fc: number | null; trend: number | null; n: number | null; q_truck_m: number | null; q_truck_d: number | null; own_now: number | null }
+export type FleetMonth = { m: number; th: string; n: number; rev: number; ebit: number; n_loss: number; ebit_loss: number }
+export type Insight = { id: string; agent: string; title: string; insights: string[]; meeting_flow?: string[]; n_items: number }
+export type Snapshot = {
+  _id: string; month: string; month_th: string; prev_th: string; computed_at: string
+  sources: Record<string, string>; fleet_month: FleetMonth[]; trucks: Truck[]; plants: Plant[]; insights: Insight[]
+}
+export type MonthRow = {
+  k: string; m: number; no: string; fleet: string; plant: string; unit: string | null
+  days: number; qty: number; trips: number | null; km: number | null; revenue: number; pay: number; fuel: number; parts: number; tires: number; pm: number; accident: number
+  jp: number; hr: number; other_expense: number; depreciation: number; gpm: number; sga: number; ebit: number; cashflow: number
+  st_work_atms: number | null; st_repair: number | null; st_nodriver: number | null; st_noqueue: number | null; st_accident: number | null; st_pm: number | null; st_leave: number | null
+  e_days: number | null; e_prod: number | null; e_price: number | null; e_pay: number | null; e_fuel: number | null; e_yan: number | null; e_jp: number | null; e_hr: number | null; e_acct: number | null
+  bench_ebit: number | null; tstatus: string | null; cause: string | null; dept: string | null; reason: string | null; why: string | null; action: string | null
+}
+export type Proposal = { no: string; k: string; agent: string; dept: string; proposal: string; kpi: string; target: string; priority: string; money: string }
+export type TruckDetail = { _id: string; month: string; k: string; monthly: MonthRow[]; repair: [number, string, number][]; plant_month: [number, number | null, number | null, number][]; proposals: Proposal[] }
+
+export const TH_MONTH = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."]
+
+/** Departments a meeting note can be handed to, in report order. */
+export const DEPTS = ["ยานยนต์", "จัดส่ง", "HR", "ลูกค้า", "แผนกข้อมูล", "จป.", "SG&A", "ผู้บริหาร"] as const
+export type Dept = (typeof DEPTS)[number]
+export const DECISIONS = ["ซ่อมให้จบ + วันคาดเสร็จ", "ด่านงบซ่อม", "ตัด/ขาย", "ย้ายแพล้นท์", "หาคนขับ/จัดคนแทน", "คุยราคา/ปริมาณกับลูกค้า", "ตรวจข้อมูล", "ติดตามต่อ"] as const
+export const NOTE_STATUS = ["เปิด", "กำลังทำ", "เสร็จ"] as const
+
+/** The snapshot's owning-department names → the meeting's department list. */
+export function deptKey(d: string | null | undefined): string {
+  if (!d) return "ไม่ระบุ"
+  if (d.startsWith("HR")) return "HR"
+  if (d.startsWith("ค่าเสื่อม") || d.startsWith("SG&A")) return "SG&A"
+  return d
+}
+
+export type Scope = "two" | "loss" | "all"
+export type Filter = { scope: Scope; dept: string; fleet: string; atms: string; q: string }
+export const EMPTY_FILTER: Filter = { scope: "two", dept: "", fleet: "", atms: "", q: "" }
+
+/** First letter of the ATMS status (A ทำงาน · B ซ่อม · ว ว่าง · อ อุบัติเหตุ) or "-" when ATMS has no status for the truck. */
+export const atmsCode = (s: string | null | undefined) => (s && /^[A-Za-zก-๙]/.test(s) && !s.startsWith("ไม่") ? s.split(" ")[0] : "-")
+
+export function filterTrucks(trucks: Truck[], f: Filter): Truck[] {
+  const q = f.q.trim().toLowerCase()
+  return trucks
+    .filter((t) => f.scope === "all" || (f.scope === "loss" ? t.ebit < 0 : t.streak >= 2))
+    .filter((t) => !f.dept || deptKey(t.dept) === f.dept)
+    .filter((t) => !f.fleet || t.fleet === f.fleet)
+    .filter((t) => !f.atms || atmsCode(t.atms.status) === f.atms)
+    .filter((t) => !q || [t.no, t.k, t.plant, t.atms.plant ?? ""].some((v) => v.toLowerCase().includes(q)))
+    .sort((a, b) => a.ebit - b.ebit)
+}
+
+export type Group = { key: string; n: number; ebit: number }
+/** Count and EBIT of the given trucks per key, worst EBIT first. */
+export function groupBy(trucks: Truck[], key: (t: Truck) => string): Group[] {
+  const m = new Map<string, Group>()
+  for (const t of trucks) {
+    const k = key(t); const g = m.get(k) ?? { key: k, n: 0, ebit: 0 }
+    g.n += 1; g.ebit += t.ebit; m.set(k, g)
+  }
+  return [...m.values()].sort((a, b) => a.ebit - b.ebit)
+}
+
+export function kpis(trucks: Truck[]) {
+  const loss = trucks.filter((t) => t.ebit < 0); const two = trucks.filter((t) => t.streak >= 2)
+  const sum = (a: Truck[], f: (t: Truck) => number) => a.reduce((s, t) => s + f(t), 0)
+  return {
+    n: trucks.length, n_loss: loss.length, ebit_loss: sum(loss, (t) => t.ebit), n_two: two.length, ebit_two: sum(two, (t) => t.ebit),
+    ebit_two2: sum(two, (t) => t.ebit + (t.prev_ebit ?? 0)), n_chronic: loss.filter((t) => t.loss_n >= 5).length, ebit_all: sum(trucks, (t) => t.ebit),
+  }
+}
+
+/** Repair spend per type over 3 years, biggest first. */
+export function repairByType(rows: TruckDetail["repair"]): { type: string; amount: number }[] {
+  const m = new Map<string, number>()
+  for (const [, type, amt] of rows) m.set(type, (m.get(type) ?? 0) + amt)
+  return [...m.entries()].map(([type, amount]) => ({ type, amount })).filter((x) => x.amount !== 0).sort((a, b) => b.amount - a.amount)
+}
+
+// ── notes ──────────────────────────────────────────────────────
+export const NoteInput = z.object({
+  month: z.string().regex(/^\d{4}-\d{2}$/),
+  k: z.string().min(1).max(40),
+  dept: z.enum(DEPTS),
+  decision: z.enum(DECISIONS),
+  text: z.string().trim().min(1).max(2000),
+  kpi: z.string().trim().max(300).default(""),
+  due: z.string().regex(/^(\d{4}-\d{2}-\d{2})?$/).default(""),
+  src: z.string().trim().max(120).default("พิมพ์ในประชุม"),
+})
+export type NoteInput = z.infer<typeof NoteInput>
+export const NotePatch = z.object({ status: z.enum(NOTE_STATUS) })
+export type Note = NoteInput & {
+  _id: string; no: string; plate: string; fleet: string; ebit: number; streak: number; cause_dept: string; cause: string
+  status: (typeof NOTE_STATUS)[number]; created_by: string; created_at: string; updated_at?: string
+}
+
+/** Notes in report order: department, then oldest first. */
+export function sortNotes(notes: Note[]): Note[] {
+  const rank = (d: string) => { const i = (DEPTS as readonly string[]).indexOf(d); return i < 0 ? 99 : i }
+  return [...notes].sort((a, b) => rank(a.dept) - rank(b.dept) || a.created_at.localeCompare(b.created_at))
+}
+
+/** Plain text summary to paste into LINE or email (no markdown). */
+export function reportText(monthTh: string, k: ReturnType<typeof kpis>, notes: Note[]): string {
+  const ns = sortNotes(notes); const lines = [`สรุปประชุมรถขาดทุน ${monthTh}`]
+  lines.push(`รถบริษัทขาดทุน ${k.n_loss} จาก ${k.n} คัน ขาดทุนติดกัน 2 เดือน ${k.n_two} คัน EBIT เดือนนี้ของกลุ่มนี้ ${short(k.ebit_two)} บาท`)
+  lines.push(`ที่ประชุมลงมติ ${ns.length} รายการ รวม ${new Set(ns.map((n) => n.k)).size} คัน`)
+  for (const d of [...new Set(ns.map((n) => n.dept))]) {
+    const v = ns.filter((n) => n.dept === d); lines.push("", `${d} (${v.length} รายการ)`)
+    for (const n of v) lines.push(`- ${n.no} ${n.plate}: ${n.decision} ${n.text}${n.kpi ? ` วัดผล ${n.kpi}` : ""}${n.due ? ` ภายใน ${n.due}` : ""}`)
+  }
+  if (!ns.length) lines.push("ยังไม่มีมติ")
+  return lines.join("\n")
+}
+
+/** Sheets for one department's Excel file: meeting decisions, then its trucks with the numbers behind them. */
+export function deptSheets(dept: string, trucks: Truck[], notes: Note[]): { name: string; rows: (string | number | null)[][] }[] {
+  const ns = sortNotes(notes).filter((n) => n.dept === dept)
+  const noteRows: (string | number | null)[][] = [["เบอร์", "ทะเบียน", "ฟลีท", "EBIT เดือนล่าสุด", "ขาดทุนติดกัน (เดือน)", "ต้นเหตุ (แผนก)", "สาเหตุหลัก", "มติ", "รายละเอียด", "ตัววัดผล / เป้า", "กำหนดเสร็จ", "สถานะ", "ที่มา", "ผู้บันทึก", "บันทึกเมื่อ", "ผลติดตาม (แผนกกรอก)"]]
+  for (const n of ns) noteRows.push([n.no, n.plate, n.fleet, n.ebit, n.streak, n.cause_dept, n.cause, n.decision, n.text, n.kpi, n.due, n.status, n.src, n.created_by, n.created_at.slice(0, 16).replace("T", " "), ""])
+  const keys = new Set(ns.map((n) => n.k))
+  const ts = trucks.filter((t) => t.ebit < 0 && (deptKey(t.dept) === dept || keys.has(t.k))).sort((a, b) => a.ebit - b.ebit)
+  const tRows: (string | number | null)[][] = [["เบอร์", "ทะเบียน", "ฟลีท", "แพล้นท์ GPM", "อายุ (ปี)", "EBIT เดือนล่าสุด", "EBIT เดือนก่อน", "ขาดทุนติดกัน", "ขาดทุน x/N", "EBIT สะสม", "แผนกต้นเหตุ", "สาเหตุหลัก", "ทำไม (เทียบคันปกติ)", "สถานะ ATMS", "แพล้นท์ ATMS", "คนขับ", "อู่", "คาดเสร็จ", "ค่าซ่อมรวม 3 ปี", "จ่ายมากสุด 3 อันดับ", "มติที่ประชุม"]]
+  for (const t of ts) tRows.push([t.no, t.k, t.fleet, t.plant, t.age, t.ebit, t.prev_ebit, t.streak, `${t.loss_n}/${t.n_m}`, t.ebit_ytd, deptKey(t.dept), t.cause, t.why, t.atms.status, t.atms.plant, t.atms.driver, t.atms.garage, t.atms.expect, t.rep.total, t.rep.top,
+    ns.filter((n) => n.k === t.k).map((n) => `${n.decision}: ${n.text}`).join("\n")])
+  const safe = (s: string) => s.replace(/[[\]:*?/\\]/g, " ").slice(0, 31)
+  return [{ name: safe(`${dept} มติประชุม`), rows: noteRows }, { name: safe(`${dept} รายคัน`), rows: tRows }]
+}
+
+export const fmt = (n: number | null | undefined) => (n == null || Number.isNaN(n) ? "—" : (n < 0 ? "−" : "") + Math.abs(Math.round(n)).toLocaleString("en-US"))
+export function short(n: number | null | undefined): string {
+  if (n == null || Number.isNaN(n)) return "—"
+  const a = Math.abs(n), s = n < 0 ? "−" : ""
+  return a >= 1e6 ? `${s}${(a / 1e6).toFixed(2)}M` : a >= 1e3 ? `${s}${Math.round(a / 1e3)}k` : `${s}${Math.round(a)}`
+}
