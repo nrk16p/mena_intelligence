@@ -92,16 +92,18 @@ export function TrendCharts({ snap }: { snap: Snapshot }) {
   return (
     <div className={`${clsPanel} p-4`}>
       <h2 className="text-[16px] font-semibold">ตั้งแต่ต้นปี</h2>
-      <div className={`mt-1 flex items-center gap-1 text-[12px] ${clsMuted}`}>% ของรถที่ขาดทุน<Tag kind="actual" /></div>
-      <div className="h-[96px]" role="img" aria-label={`สัดส่วนรถขาดทุนรายเดือน ${rows.map((r) => `${r.th} ${r.pct.toFixed(0)}%`).join(" ")}`}>
+      <div className={`mt-1 flex items-center gap-1 text-[12px] ${clsMuted}`}>% ของรถที่ขาดทุน · ตัวเลขในแท่ง = จำนวนคันที่ขาดทุน<Tag kind="actual" /></div>
+      <div className="h-[112px]" role="img" aria-label={`สัดส่วนรถขาดทุนรายเดือน ${rows.map((r) => `${r.th} ${r.pct.toFixed(0)}% (${r.n_loss}/${r.n} คัน)`).join(" ")}`}>
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={rows} margin={margin}>
             <CartesianGrid vertical={false} stroke="#9ca3af" strokeOpacity={0.15} />
             <XAxis dataKey="th" hide />
             <YAxis tick={tick} tickLine={false} axisLine={false} width={34} domain={[0, (m: number) => Math.ceil(m / 10) * 10]} tickCount={3} tickFormatter={(v) => `${v}%`} />
-            <Tooltip cursor={{ fill: "#9ca3af", fillOpacity: 0.08 }} formatter={(v) => [`${Number(v).toFixed(1)}%`, "ขาดทุน"]} contentStyle={{ borderRadius: 10, fontSize: 13 }} />
+            <Tooltip cursor={{ fill: "#9ca3af", fillOpacity: 0.08 }} contentStyle={{ borderRadius: 10, fontSize: 13 }}
+              formatter={(v, _n, item) => [`${Number(v).toFixed(1)}% · ${item?.payload?.n_loss ?? "—"} จาก ${item?.payload?.n ?? "—"} คัน`, "ขาดทุน"]} />
             <Bar dataKey="pct" fill="#f43f5e" fillOpacity={0.8} radius={[3, 3, 0, 0]} isAnimationActive={false}>
               <LabelList dataKey="pct" position="top" formatter={(v) => `${Number(v).toFixed(0)}%`} style={{ fontSize: 10, fill: "#6b7280" }} />
+              <LabelList dataKey="n_loss" position="insideBottom" offset={4} style={{ fontSize: 10, fontWeight: 600, fill: "#ffffff" }} />
             </Bar>
           </BarChart>
         </ResponsiveContainer>
