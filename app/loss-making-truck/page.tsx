@@ -150,7 +150,7 @@ export default function LossMakingTruckPage() {
 
           <section aria-label="เสียไปเท่าไร ทำไมขาดทุน" className="grid gap-4 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
             <div className={`${clsPanel} p-4`}>
-              <h2 className="text-[17px] font-semibold">เสียไปเท่าไร ตั้งแต่ต้นปี</h2><p className={`mb-2 text-[12px] ${clsMuted}`}>แท่ง = จำนวนคันขาดทุน · เส้น = ยอดที่เสีย (ล้านบาท)</p>
+              <h2 className="text-[17px] font-semibold">เสียไปเท่าไร ตั้งแต่ต้นปี</h2><p className={`mb-2 text-[12px] ${clsMuted}`}>แท่ง = จำนวนคันขาดทุน · เส้น = EBIT ติดลบรวมของรถที่ขาดทุน (ล้านบาท)</p>
               <div className="h-56" role="img" aria-label={`จำนวนคันขาดทุนรายเดือน ${(snap.fleet_month).map((f) => `${f.th} ${f.n_loss}`).join(" ")}`}>
                 <ResponsiveContainer width="100%" height="100%">
                   <ComposedChart data={chart} margin={{ top: 8, right: 8, bottom: 0, left: -12 }}>
@@ -158,7 +158,7 @@ export default function LossMakingTruckPage() {
                     <XAxis dataKey="th" tick={{ fontSize: 12, fill: "#9ca3af" }} tickLine={false} axisLine={false} />
                     <YAxis yAxisId="n" tick={{ fontSize: 12, fill: "#9ca3af" }} tickLine={false} axisLine={false} width={40} />
                     <YAxis yAxisId="e" orientation="right" domain={[0, (m: number) => Math.max(1, Math.ceil(m))]} allowDecimals={false} tickFormatter={(v) => `${v}M`} tick={{ fontSize: 12, fill: "#9ca3af" }} tickLine={false} axisLine={false} width={40} />
-                    <Tooltip formatter={(v, n) => (n === "ebit" ? [`${Number(v).toFixed(2)} ล้านบาท`, "เสีย"] : [`${v} คัน`, "ขาดทุน"])} contentStyle={{ borderRadius: 10, fontSize: 13 }} />
+                    <Tooltip formatter={(v, n) => (n === "ebit" ? [`−${Number(v).toFixed(2)} ล้านบาท`, "EBIT รถที่ขาดทุน"] : [`${v} คัน`, "ขาดทุน"])} contentStyle={{ borderRadius: 10, fontSize: 13 }} />
                     <Bar yAxisId="n" dataKey="n_loss" name="n_loss" fill="#10b981" fillOpacity={0.75} radius={[4, 4, 0, 0]} />
                     <Line yAxisId="e" dataKey="ebit" name="ebit" stroke="#e11d48" strokeWidth={2} dot={{ r: 3 }} />
                   </ComposedChart>
