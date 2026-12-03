@@ -12,6 +12,7 @@ import fleetBudget from "./fleet-budget-2569.json"
 import { ClosedMonth, FragmentRows, PivotHead, PivotLine, sumCell, type Cell } from "./PivotLine"
 import { TIER, TierLegend } from "./UsageMeter"
 import VsPivot from "./VsPivot"
+import type { WdLine } from "./VsDocs"
 import PrListTab, { type ApprovedPr } from "./PrListTab"
 import { CATEGORIES, LAG_MAX_H, closeOut, fleetPivot, isClosedMonth, lagH, laggingSources, usageTier, type FleetBudgetFile, type FleetCellIn } from "@/lib/budget-check"
 import type { Branch } from "@/lib/budget-access"
@@ -28,7 +29,7 @@ type Snapshot = {
   branch: string; month: string; cut: string; computed_at: string; pace: number
   sources: { wd_at: string | null; pr_at: string | null; po_at: string | null; dd_at: string | null; dd_scraped_at?: string | null; budget_at: string | null; plates_from: string | null; daily_to?: string | null; budget_lines: number }
   // the API sends pending_prs / dd_open_lines / by_plate / by_fleet / owner_switched to the BI team only
-  rows: Row[]; pending_prs?: Pending[]; approved_prs?: ApprovedPr[]; dd_open_lines?: OpenLine[]; by_plate?: PlateRow[]; by_fleet?: FleetCellIn[]
+  rows: Row[]; pending_prs?: Pending[]; approved_prs?: ApprovedPr[]; dd_open_lines?: OpenLine[]; by_plate?: PlateRow[]; by_fleet?: FleetCellIn[]; wd_lines?: WdLine[]
   owner_switched?: Switched[]
 }
 type Switched = { plate: string; changes: { from: string; group: string }[] }
@@ -55,7 +56,7 @@ const short = (n: number) => {
 const dropOutside = (s: Snapshot | null): Snapshot | null => {
   if (!s) return s
   const keep = <T extends { group: string }>(a: T[] | undefined) => a?.filter((x) => x.group !== "อื่น")
-  return { ...s, rows: keep(s.rows) ?? [], pending_prs: keep(s.pending_prs), approved_prs: keep(s.approved_prs), dd_open_lines: keep(s.dd_open_lines), by_plate: keep(s.by_plate),
+  return { ...s, rows: keep(s.rows) ?? [], pending_prs: keep(s.pending_prs), approved_prs: keep(s.approved_prs), dd_open_lines: keep(s.dd_open_lines), by_plate: keep(s.by_plate), wd_lines: keep(s.wd_lines),
     owner_switched: s.owner_switched?.map((w) => ({ ...w, changes: w.changes.filter((c) => c.group !== "อื่น") })).filter((w) => w.changes.length > 1) }
 }
 /** Closed month: open money moves to `out` (ยกไป), so every table works out คงเหลือ = งบ − WD (user 2/12/69). */
@@ -111,6 +112,7 @@ export default function BudgetControlPage() {
         setMonths(j.months ?? [])
         setBranches(j.branches ?? [])
         setScope(j.scope === "vs" ? "vs" : "all")
+        if (j.scope === "vs" && j.branch === "ศลบ") setView((v) => (v === "group" ? "vs" : v)) // VS team lands on their own view
         setCanCheck(j.canCheck === true)
         // no snapshot for this month yet (e.g. the 1st before 07:25): show the newest one instead
         if (!j.data && j.months?.length && !j.months.includes(month)) { setMonth(j.months[0]); return }
@@ -227,10 +229,10 @@ export default function BudgetControlPage() {
               ))}
             </div>
           </nav>
-          {tab === "overview" && bi && (
+          {tab === "overview" && (bi || data.branch === "ศลบ") && (
             <div className="flex flex-wrap items-center gap-3">
               <div role="radiogroup" aria-label="แบ่งตาม" className="inline-flex gap-0.5 rounded-xl bg-gray-100 p-1 dark:bg-white/5">
-                {([["group", "ตามกลุ่ม"], ["fleet", "ตามฟลีท"], ["vs", "ตาม VS"]] as const).filter(([k]) => k !== "vs" || data.branch === "ศลบ").map(([k, label]) => (
+                {([["group", "ตามกลุ่ม"], ["fleet", "ตามฟลีท"], ["vs", "ตาม VS"]] as const).filter(([k]) => (k !== "vs" || data.branch === "ศลบ") && (k !== "fleet" || bi)).map(([k, label]) => (
                   <button key={k} type="button" role="radio" aria-checked={shown === k} onClick={() => setView(k)}
                     className={`min-h-[34px] rounded-lg px-3.5 text-[13px] ${shown === k ? "bg-white font-semibold text-emerald-800 ring-1 ring-emerald-200 dark:bg-[#14161f] dark:text-emerald-300 dark:ring-emerald-800/50" : "text-gray-600 dark:text-gray-400"}`}>{label}</button>
                 ))}
@@ -238,9 +240,12 @@ export default function BudgetControlPage() {
               <span className="text-[13px] text-gray-500 dark:text-gray-400">{shown === "group" ? (data.branch === "สสบ" ? "เทรลเลอร์ ตู้เย็น บริษัท และรถร่วม" : "ML / MS บริษัท และรถร่วม") : shown === "fleet" ? "รถบริษัทแยกตามฟลีทใน ATMS เช่น Asia ML, Scco ML" : "ฟลีทรถบริษัท จัดตามคนดูแลในทีม VS"}</span>
             </div>
           )}
-          {tab === "overview" && (shown === "group" || !bi) && <Pivot rows={data.rows} />}
+          {tab === "overview" && (shown === "group" || (!bi && shown !== "vs")) && <Pivot rows={data.rows} />}
           {tab === "overview" && bi && shown === "fleet" && <FleetPivot cells={data.by_fleet} month={data.month} groupIds={BRANCH_GROUPS[data.branch] ?? ["ML", "MS"]} />}
-          {tab === "overview" && bi && shown === "vs" && <VsPivot cells={data.by_fleet} month={data.month} />}
+          {tab === "overview" && shown === "vs" && (
+            <VsPivot cells={data.by_fleet} month={data.month} bi={bi} closed={closedNext !== null}
+              lines={{ wd: data.wd_lines, dd: data.dd_open_lines, approved: data.approved_prs, pending: data.pending_prs }} />
+          )}
           {tab === "overview" && <TierLegend />}
           {tab === "prs" && <PrListTab pending={data.pending_prs} approved={data.approved_prs} groupLabel={(g) => GROUP_LABEL[g] ?? g} next={closedNext} />}
           {tab === "check" && canCheck && <CheckTab />}

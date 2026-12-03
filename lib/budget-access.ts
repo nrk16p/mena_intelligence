@@ -48,12 +48,13 @@ export function resolveBranch(allowedGroups: readonly string[], requested: strin
 }
 
 /** Snapshot fields the non-BI page reads (header, source times, the group × category rows, and the PR lists behind
- *  PR รออนุมัติ / PR อนุมัติ, open to everyone with page access since 3/12/69). */
-const VIEWER_FIELDS = ["branch", "month", "cut", "computed_at", "pace", "sources", "rows", "pending_prs", "approved_prs"] as const
+ *  PR รออนุมัติ / PR อนุมัติ, open to everyone with page access since 3/12/69). Since 3/12/69 also the per-fleet cells
+ *  and the WD / DD lines: each VS person checks their own fleets document by document on the ตาม VS view. */
+const VIEWER_FIELDS = ["branch", "month", "cut", "computed_at", "pace", "sources", "rows", "pending_prs", "approved_prs", "by_fleet", "dd_open_lines", "wd_lines"] as const
 
 /**
  * What the main route sends. The BI team gets the whole snapshot (their preview views use by_fleet etc.).
- * Everyone else gets only VIEWER_FIELDS: no open DD lines, per-plate or per-fleet figures.
+ * Everyone else gets only VIEWER_FIELDS: no per-plate figures or plate switches.
  */
 export function snapshotForViewer<T extends Record<string, unknown>>(doc: T | null, bi: boolean): Partial<T> | null {
   if (!doc || bi) return doc

@@ -61,7 +61,7 @@ describe("snapshotForViewer", () => {
     expect(snapshotForViewer(doc, true)).toBe(doc)
   })
   it("non-BI gets only header, sources and rows", () => {
-    expect(Object.keys(snapshotForViewer(doc, false) ?? {}).sort()).toEqual(["approved_prs", "branch", "computed_at", "cut", "month", "pace", "pending_prs", "rows", "sources"])
+    expect(Object.keys(snapshotForViewer(doc, false) ?? {}).sort()).toEqual(["approved_prs", "branch", "by_fleet", "computed_at", "cut", "dd_open_lines", "month", "pace", "pending_prs", "rows", "sources"])
   })
   it("passes null through", () => {
     expect(snapshotForViewer(null, false)).toBeNull()

@@ -6,14 +6,17 @@ import { FragmentRows, PivotHead, PivotLine, sumCell, type Cell } from "./PivotL
 import { fleetPivot, type FleetBudgetFile, type FleetCellIn, type FleetPivotRow } from "@/lib/budget-check"
 import { ownerOf } from "@/lib/fleet-owners"
 import { OwnerEditor, type Owner } from "./OwnerEditor"
+import VsDocs, { type VsLines } from "./VsDocs"
 
 // ตาม VS: company fleets (ML / MS ลาดกระบัง) grouped by the VS person who looks after them. Same columns and maths
 // as ตามฟลีท, but ซ่อม/อะไหล่ only: PM and tyres are left out of the VS view (user 3/12/69), same as the 07:00 LINE pictures.
-// Owners are edited in OwnerEditor above the table and saved to analytics.fleet_owners (BI only while in preview).
+// Owners are edited in OwnerEditor above the table and saved to analytics.fleet_owners (BI only).
+// Click a person or a fleet: VsDocs below lists every document behind its WD / DD / PR อนุมัติ / PR รออนุมัติ (user 3/12/69).
 const NOBODY = "ยังไม่มีคนดูแล"
 const cellOf = (r: FleetPivotRow): Cell => sumCell([r.cats.ซ่อม])
 
-export default function VsPivot({ cells, month }: { cells: FleetCellIn[] | undefined; month: string }) {
+export default function VsPivot({ cells, month, bi, lines, closed }: { cells: FleetCellIn[] | undefined; month: string; bi: boolean; lines: VsLines; closed: boolean }) {
+  const [pick, setPick] = useState<{ nick: string | null; fleet?: string } | null>(null)
   const rows = useMemo(() => fleetPivot(cells ?? [], fleetBudget as FleetBudgetFile, month, false, ["ML", "MS"]), [cells, month])
   const [saved, setSaved] = useState<Owner[] | null>(null)
   const [draft, setDraft] = useState<Owner[]>([])
@@ -77,12 +80,34 @@ export default function VsPivot({ cells, month }: { cells: FleetCellIn[] | undef
     ...draft.map((o, i) => ({ key: `o${i}`, nick: o.nick, rows: rows.filter((r) => r.atms && o.fleets.includes(r.atms)) })),
     { key: "none", nick: null, rows: rows.filter((r) => !ownerOf(draft, r.atms)) },
   ].filter((g) => g.nick !== null || g.rows.length)
+  // the picked person (default: the first one) or one of their fleets; documents match on the ATMS fleet name
+  const g0 = groups.find((g) => g.nick === (pick ? pick.nick : groups[0]?.nick)) ?? groups[0]
+  const row = pick?.fleet ? g0?.rows.find((r) => `${r.groupId}|${r.fleet}` === pick.fleet) : undefined
+  const sel = g0 && {
+    key: g0.key, fleet: row ? pick?.fleet : undefined,
+    title: row ? row.fleet : g0.nick === null ? NOBODY : `คุณ${g0.nick}`,
+    fleets: [...new Set((row ? [row] : g0.rows).map((r) => r.atms).filter(Boolean))],
+  }
   const when = meta.updatedAt ? new Date(meta.updatedAt).toLocaleString("th-TH", { timeZone: "Asia/Bangkok", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : null
 
   return (
     <div className="grid gap-3">
-      <OwnerEditor draft={draft} saved={saved ?? []} rows={rows} source={meta.source} warn={meta.warn} when={when} saving={saving} msg={msg}
-        onRename={rename} onRemove={remove} onAdd={add} onMove={move} onReset={() => { setDraft(saved ?? []); setMsg(null) }} onSave={save} />
+      {bi && <OwnerEditor draft={draft} saved={saved ?? []} rows={rows} source={meta.source} warn={meta.warn} when={when} saving={saving} msg={msg}
+        onRename={rename} onRemove={remove} onAdd={add} onMove={move} onReset={() => { setDraft(saved ?? []); setMsg(null) }} onSave={save} />}
+
+      <div role="radiogroup" aria-label="ดูรายการเอกสารของ" className="flex flex-wrap items-center gap-2">
+        <span className="text-[13px] text-gray-500 dark:text-gray-400">ดูเอกสารของ</span>
+        {groups.map((g) => {
+          const on = sel?.key === g.key && !sel.fleet
+          return (
+            <button key={g.key} type="button" role="radio" aria-checked={on} onClick={() => setPick({ nick: g.nick })}
+              className={`min-h-[34px] rounded-full px-3.5 text-[13px] ring-1 ${on ? "bg-emerald-50 font-semibold text-emerald-800 ring-emerald-300 dark:bg-emerald-950/30 dark:text-emerald-300 dark:ring-emerald-800/60" : "bg-white text-gray-700 ring-gray-200 hover:bg-gray-50 dark:bg-[#0d0f18] dark:text-gray-300 dark:ring-white/10"}`}>
+              {g.nick === null ? NOBODY : `คุณ${g.nick}`}
+            </button>
+          )
+        })}
+        <span className="text-[12px] text-gray-500 dark:text-gray-400">หรือกดชื่อฟลีทในตาราง</span>
+      </div>
 
       <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white dark:border-white/8 dark:bg-[#0d0f18]">
         <table className="w-full min-w-[1200px] border-collapse text-[14px]">
@@ -92,14 +117,21 @@ export default function VsPivot({ cells, month }: { cells: FleetCellIn[] | undef
             {groups.map((g) => (
               <FragmentRows key={g.key}>
                 <PivotLine kind="owner" c={sumCell(g.rows.map(cellOf))}
-                  label={g.nick === null ? NOBODY : <>คุณ{g.nick || "…"} <span className="font-normal text-gray-500 dark:text-gray-400">{g.rows.length} ฟลีท</span></>} />
-                {g.rows.map((r) => <PivotLine key={`${r.groupId}|${r.fleet}`} label={r.fleet} c={cellOf(r)} kind="group" />)}
+                  label={<button type="button" onClick={() => setPick({ nick: g.nick })} className={`min-h-[32px] text-left hover:underline ${sel?.key === g.key && !sel.fleet ? "text-emerald-800 dark:text-emerald-300" : ""}`}>
+                    {g.nick === null ? NOBODY : <>คุณ{g.nick || "…"} <span className="font-normal text-gray-500 dark:text-gray-400">{g.rows.length} ฟลีท</span></>}
+                  </button>} />
+                {g.rows.map((r) => (
+                  <PivotLine key={`${r.groupId}|${r.fleet}`} c={cellOf(r)} kind="group"
+                    label={<button type="button" onClick={() => setPick({ nick: g.nick, fleet: `${r.groupId}|${r.fleet}` })} className={`min-h-[32px] text-left hover:underline ${sel?.fleet === `${r.groupId}|${r.fleet}` ? "text-emerald-800 dark:text-emerald-300" : ""}`}>{r.fleet}</button>} />
+                ))}
               </FragmentRows>
             ))}
             <PivotLine label="รวมรถบริษัท ML+MS" c={sumCell(rows.map(cellOf))} kind="total" />
           </tbody>
         </table>
       </div>
+
+      {sel && <VsDocs title={sel.title} fleets={sel.fleets} lines={lines} closed={closed} />}
     </div>
   )
 }
