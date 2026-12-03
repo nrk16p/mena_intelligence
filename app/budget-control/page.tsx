@@ -98,6 +98,11 @@ export default function BudgetControlPage() {
   const bi = isBiUser(session?.user?.email) // BI preview: new views only for the BI team until opened to everyone
   const [srcOpen, setSrcOpen] = useState(false)
   const [reload, setReload] = useState(0)
+  // the morning LINE post links to ?view=vs (user 3/12/69): open straight on ตาม VS
+  useEffect(() => {
+    const v = new URLSearchParams(window.location.search).get("view")
+    if (v === "vs" || v === "fleet" || v === "group") setView(v)
+  }, [])
 
   useEffect(() => {
     let alive = true
