@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { allowlist, canSee, fmtCell, isStale, pctTone, tableRows, type RoundDoc } from "@/lib/lkb-delivery"
+import { allowlist, canSee, fmtCell, plantsOf, isStale, pctTone, tableRows, type RoundDoc } from "@/lib/lkb-delivery"
 
 const base = {
   month: "2026-11", round: "r4", start: "2026-11-01", end: "2026-11-30", data_until: "2026-11-30", complete: true, cal_days: 30,
@@ -44,6 +44,19 @@ describe("tableRows (Excel layout)", () => {
   it("owner filter and search drop the other rows; search hides subtotals", () => {
     expect(tableRows(ROWS, "partner").filter((x) => x.kind === "truck").map((x) => x.cells[2])).toEqual(["2"])
     expect(tableRows(ROWS, "all", "a1").map((x) => x.kind)).toEqual(["truck"])
+  })
+})
+
+describe("plant filter", () => {
+  it("lists plants and keeps only the picked one, no fleet subtotal, totals from that plant", () => {
+    expect(plantsOf(ROWS)).toEqual(["บางนา", "ลาดกระบัง"])
+    const r = tableRows(ROWS, "all", "", "ลาดกระบัง")
+    expect(r.map((x) => [x.kind, x.cells[0], x.cells[1]])).toEqual([
+      ["truck", "ASIA", "ลาดกระบัง"], ["truck", "ASIA", "ลาดกระบัง"], ["plant", "ASIA", "ลาดกระบัง รวม"], ["team", "รวมโม่ใหญ่", ""],
+    ])
+    const t = r.at(-1)!
+    expect([t.cells[5], t.cells[6], t.pct]).toEqual([200, 160, 0.8])
+    expect(t.cells[18]).toBe("ซ่อม")
   })
 })
 

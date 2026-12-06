@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react"
 import { Download, Search } from "lucide-react"
-import { HEADS, ROUNDS, ROUND_LABEL, ddmm, fmtCell, isStale, monthLabel, pctTone, tableRows, type OwnerScope, type Round, type Scorecard, type TableRow } from "@/lib/lkb-delivery"
+import { HEADS, ROUNDS, ROUND_LABEL, ddmm, fmtCell, isStale, monthLabel, pctTone, plantsOf, tableRows, type OwnerScope, type Round, type Scorecard, type TableRow } from "@/lib/lkb-delivery"
 import { downloadXlsx } from "@/app/loss-making-truck/excel"
 
 /**
@@ -30,6 +30,7 @@ export default function Page() {
   const [round, setRound] = useState<Round>("r4")
   const [owner, setOwner] = useState<OwnerScope>("all")
   const [q, setQ] = useState("")
+  const [plant, setPlant] = useState("")
   const [res, setRes] = useState<Api | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [doneKey, setDoneKey] = useState("")
@@ -49,7 +50,9 @@ export default function Page() {
   const loading = doneKey !== key
 
   const card = res?.data ?? null
-  const rows = useMemo(() => (card ? tableRows(card.rows, owner, q) : []), [card, owner, q])
+  const plants = useMemo(() => (card ? plantsOf(card.rows) : []), [card])
+  const pl = plants.includes(plant) ? plant : "" // a plant missing from this month counts as "all"
+  const rows = useMemo(() => (card ? tableRows(card.rows, owner, q, pl) : []), [card, owner, q, pl])
   const stale = card ? isStale(card.meta?.built_at, loadedAt) : false
   const first = card?.rows[0]
   const roundText = first ? `${ddmm(first.start)}–${ddmm(first.end)}` : ""
@@ -57,7 +60,7 @@ export default function Page() {
 
   const exportXlsx = () => {
     if (!card) return
-    downloadXlsx(`ผลงานจัดส่งลาดกระบัง_${card.month}_${card.round}.xlsx`, [{
+    downloadXlsx(`ผลงานจัดส่งลาดกระบัง_${card.month}_${card.round}${pl ? `_${pl}` : ""}.xlsx`, [{
       name: `${monthLabel(card.month)} ${ROUND_LABEL[card.round]}`,
       rows: [[...HEADS], ...rows.map((r) => r.cells.map((v) => (v == null ? null : v)))],
     }])
@@ -80,6 +83,10 @@ export default function Page() {
           <option value="all">บริษัท + ร่วม</option>
           <option value="company">รถบริษัท</option>
           <option value="partner">รถร่วม</option>
+        </select>
+        <select aria-label="แพล้นท์" className={sel} value={pl} onChange={(e) => setPlant(e.target.value)}>
+          <option value="">ทุกแพล้นท์</option>
+          {plants.map((p) => <option key={p} value={p}>{p}</option>)}
         </select>
         <label className="relative">
           <Search className="pointer-events-none absolute left-2 top-1/2 size-3.5 -translate-y-1/2 text-gray-400" />

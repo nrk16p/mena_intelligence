@@ -86,10 +86,38 @@ function cells(d: RoundDoc, fleet: string, plant: string, no: string, plate: str
 
 const fleetOrder = (f: string) => (f === NO_TARGET ? "3" : f.startsWith("(Mixer S)") ? "2" : "1") + f
 
-/** Fleet › แพล้นท์ › คัน (worst % first) with plant / fleet subtotals, then รวมโม่ใหญ่ / รวมโม่เล็ก. */
-export function tableRows(rows: RoundDoc[], owner: OwnerScope, q = ""): TableRow[] {
+const CAUSE: [keyof Days, string][] = [["repair", "ซ่อม"], ["leave", "ลา"], ["idle", "ว่าง OP"], ["recruit", "รอสรรหา"], ["no_status", "ไม่ลงสถานะ"]]
+
+/** Sum of group docs (every field is additive; % = sum ÷ sum). Used for the totals of one plant. */
+export function sumDocs(docs: RoundDoc[], key: string): RoundDoc | null {
+  if (!docs.length) return null
+  const add = <T extends Record<string, number>>(f: (d: RoundDoc) => T) =>
+    docs.map(f).reduce((a, b) => Object.fromEntries(Object.keys(a).map((k) => [k, a[k] + b[k]])) as T)
+  const actual = add((d) => d.actual)
+  const target = add((d) => d.target)
+  const days = add((d) => d.days)
+  const top = CAUSE.reduce((a, b) => (days[b[0]] > days[a[0]] ? b : a))
+  return {
+    ...docs[0], _id: key, key, level: "team", trucks: docs.reduce((a, d) => a + d.trucks, 0), cal_days: docs.reduce((a, d) => a + d.cal_days, 0),
+    actual, target, days,
+    pct: { rev_cum: target.rev_round ? actual.rev / target.rev_round : null, q_cum: target.q_round ? actual.q / target.q_round : null,
+      rev_day: target.rev_work ? actual.rev / target.rev_work : null, q_day: target.q_work ? actual.q / target.q_work : null },
+    main_cause: days.lost >= 0.5 && days[top[0]] > 0 ? top[1] : null,
+  }
+}
+
+/** Plants that have at least one truck row, Thai order. */
+export const plantsOf = (rows: RoundDoc[]) =>
+  [...new Set(rows.filter((d) => d.level === "truck" && d.plant).map((d) => d.plant!))].sort((a, b) => a.localeCompare(b, "th"))
+
+/**
+ * Fleet › แพล้นท์ › คัน (worst % first) with plant / fleet subtotals, then รวมโม่ใหญ่ / รวมโม่เล็ก.
+ * With a plant picked: only that plant; the fleet subtotal equals the plant one so it is left out, and the
+ * โม่ใหญ่ / โม่เล็ก totals are summed from that plant's subtotals.
+ */
+export function tableRows(rows: RoundDoc[], owner: OwnerScope, q = "", plant = ""): TableRow[] {
   const needle = q.trim().toLowerCase()
-  const trucks = rows.filter((d) => d.level === "truck" && (owner === "all" || d.owner === owner))
+  const trucks = rows.filter((d) => d.level === "truck" && (owner === "all" || d.owner === owner) && (!plant || d.plant === plant))
   const hit = (d: RoundDoc) => !needle || `${d.truck_no ?? ""} ${d.plate ?? ""}`.toLowerCase().includes(needle)
   const groups = rows.filter((d) => d.level !== "truck" && d.owner_scope === owner)
   const find = (level: Kind, key: string) => groups.find((d) => d.level === level && d.key === key)
@@ -110,11 +138,13 @@ export function tableRows(rows: RoundDoc[], owner: OwnerScope, q = ""): TableRow
       if (g && !needle) out.push({ kind: "plant", pct: g.pct.rev_cum, unpriced: g.actual.unpriced_trips, cells: cells(g, fl, `${pl} รวม`, "", "", "") })
     }
     const g = find("fleet", fl)
-    if (g && shown && !needle) out.push({ kind: "fleet", pct: g.pct.rev_cum, unpriced: g.actual.unpriced_trips, cells: cells(g, `${fl} รวม`, "", "", "", "") })
+    if (g && shown && !needle && !plant) out.push({ kind: "fleet", pct: g.pct.rev_cum, unpriced: g.actual.unpriced_trips, cells: cells(g, `${fl} รวม`, "", "", "", "") })
   }
   if (!needle) {
     for (const [ty, label] of [["MIXB", "รวมโม่ใหญ่"], ["MIXS", "รวมโม่เล็ก"]] as const) {
-      const g = find("team", ty)
+      const g = plant
+        ? sumDocs(groups.filter((d) => d.level === "plant" && d.plant === plant && d.fleet !== NO_TARGET && isSmall(d) === (ty === "MIXS")), `${plant}|${ty}`)
+        : find("team", ty)
       if (g) out.push({ kind: "team", pct: g.pct.rev_cum, unpriced: g.actual.unpriced_trips, cells: cells({ ...g, truck_type: ty }, label, "", "", "", "") })
     }
   }
