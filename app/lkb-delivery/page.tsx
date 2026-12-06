@@ -6,21 +6,24 @@ import { HEADS, ROUNDS, ROUND_LABEL, ddmm, fmtCell, isStale, monthLabel, pctTone
 import { downloadXlsx } from "@/app/loss-making-truck/excel"
 
 /**
- * ผลงานจัดส่งลาดกระบัง — Excel-style table first (user 6/12/69): Fleet › แพล้นท์ › คัน with subtotals, columns as
- * docs/projects/lkb-delivery-scorecard/table.html. Deliberately plain (grid lines, letters row, row numbers): the
- * team reads it like their spreadsheet. Pivot, day grid, gap view and charts come after this page is accepted.
+ * ผลงานจัดส่งลาดกระบัง — one plain table (user 6/12/69: "แค่เป็น table พอ", not a spreadsheet look): Fleet › แพล้นท์ ›
+ * คัน with subtotals, columns as docs/projects/lkb-delivery-scorecard/table.html. Pivot, day grid, gap view and charts
+ * come after this page is accepted.
  */
 type Api = { success: boolean; months: string[]; data: Scorecard | null; error?: string }
 
 const ROW_BG: Record<TableRow["kind"], string> = {
-  truck: "",
-  plant: "bg-[#f2f2f2] dark:bg-white/5",
-  fleet: "bg-[#e7e6e6] font-bold dark:bg-white/10",
-  team: "bg-[#ddebf7] font-bold dark:bg-sky-900/40",
+  truck: "hover:bg-gray-50 dark:hover:bg-white/5",
+  plant: "bg-gray-50 font-medium dark:bg-white/[0.03]",
+  fleet: "bg-gray-100 font-semibold dark:bg-white/[0.07]",
+  team: "bg-blue-50 font-semibold dark:bg-blue-950/40",
 }
-const PCT_TXT = { good: "", warn: "text-amber-700 dark:text-amber-400", bad: "text-[#c00000] dark:text-red-400", none: "" }
-const sel = "rounded border border-gray-300 bg-white px-2 py-1 text-[13px] dark:border-white/15 dark:bg-[#14161f]"
-const LETTERS = HEADS.map((_, i) => String.fromCharCode(65 + i))
+const PCT_TXT = { good: "text-emerald-700 dark:text-emerald-400", warn: "text-amber-700 dark:text-amber-400", bad: "text-red-600 dark:text-red-400", none: "" }
+const sel = "rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-[13px] dark:border-white/10 dark:bg-[#14161f]"
+const OWNER_TAG: Record<string, string> = {
+  บริษัท: "border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300",
+  ร่วม: "border-purple-200 bg-purple-50 text-purple-700 dark:border-purple-900 dark:bg-purple-950/40 dark:text-purple-300",
+}
 
 export default function Page() {
   const [month, setMonth] = useState<string | null>(null)
@@ -61,16 +64,16 @@ export default function Page() {
   }
 
   return (
-    <div className="min-h-screen bg-white p-4 text-black dark:bg-[#0f1117] dark:text-gray-100" style={{ fontFamily: "Calibri,'Segoe UI','IBM Plex Sans Thai',Tahoma,sans-serif" }}>
-      <div className="mb-2 flex flex-wrap items-center gap-2 text-[13px]">
-        <h1 className="mr-2 text-[16px] font-semibold">ผลงานจัดส่งลาดกระบัง</h1>
+    <div className="min-h-screen p-4 text-gray-900 dark:text-gray-100">
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-[13px]">
+        <h1 className="mr-2 text-[18px] font-semibold">ผลงานจัดส่งลาดกระบัง</h1>
         <select aria-label="เดือน" className={sel} value={card?.month ?? month ?? ""} onChange={(e) => setMonth(e.target.value)}>
           {(res?.months ?? []).map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
         </select>
-        <div role="tablist" aria-label="รอบ" className="inline-flex overflow-hidden rounded border border-gray-300 dark:border-white/15">
+        <div role="tablist" aria-label="รอบ" className="inline-flex overflow-hidden rounded-lg border border-gray-200 dark:border-white/10">
           {ROUNDS.map((r) => (
             <button key={r} role="tab" aria-selected={round === r} onClick={() => setRound(r)}
-              className={`px-2.5 py-1 ${round === r ? "bg-[#217346] text-white" : "bg-white hover:bg-gray-50 dark:bg-[#14161f] dark:hover:bg-white/5"}`}>{ROUND_LABEL[r]}</button>
+              className={`px-2.5 py-1 ${round === r ? "bg-blue-600 text-white" : "bg-white hover:bg-gray-50 dark:bg-[#14161f] dark:hover:bg-white/5"}`}>{ROUND_LABEL[r]}</button>
           ))}
         </div>
         <select aria-label="บริษัท/ร่วม" className={sel} value={owner} onChange={(e) => setOwner(e.target.value as OwnerScope)}>
@@ -83,7 +86,7 @@ export default function Page() {
           <input aria-label="ค้นเลขรถ/ทะเบียน" placeholder="ค้นเลขรถ / ทะเบียน" value={q} onChange={(e) => setQ(e.target.value)}
             className={`${sel} w-48 pl-7`} />
         </label>
-        <button onClick={exportXlsx} disabled={!card} className="inline-flex items-center gap-1 rounded border border-[#217346] px-2.5 py-1 text-[#217346] hover:bg-[#217346]/10 disabled:opacity-40 dark:text-emerald-400">
+        <button onClick={exportXlsx} disabled={!card} className="inline-flex items-center gap-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1.5 hover:bg-gray-50 disabled:opacity-40 dark:border-white/10 dark:bg-[#14161f] dark:hover:bg-white/5">
           <Download className="size-3.5" /> Excel
         </button>
         <span className="flex-1" />
@@ -109,36 +112,35 @@ export default function Page() {
       {!err && !loading && !card && <div className="p-6 text-[13px] text-gray-500">ยังไม่มีข้อมูลเดือนนี้</div>}
 
       {card && (
-        <div className={`overflow-auto ${loading ? "opacity-60" : ""}`} style={{ maxHeight: "calc(100vh - 110px)" }}>
-          <table className="border-collapse text-[13px]" style={{ fontVariantNumeric: "tabular-nums" }}>
-            <thead className="sticky top-0 z-10">
+        <div className={`overflow-auto rounded-2xl border border-gray-200 bg-white dark:border-white/8 dark:bg-[#0d0f18] ${loading ? "opacity-60" : ""}`} style={{ maxHeight: "calc(100vh - 150px)" }}>
+          <table className="w-full border-collapse text-[13px]" style={{ fontVariantNumeric: "tabular-nums" }}>
+            <thead className="sticky top-0 z-10 bg-gray-50 text-[12px] text-gray-500 dark:bg-[#14161f] dark:text-gray-400">
               <tr>
-                <th className="w-9 border border-[#d4d4d4] bg-[#f3f3f3] font-normal dark:border-white/10 dark:bg-[#1b1e29]" />
-                {LETTERS.map((c) => <th key={c} className="border border-[#d4d4d4] bg-[#f3f3f3] px-1.5 font-normal text-gray-500 dark:border-white/10 dark:bg-[#1b1e29]">{c}</th>)}
-              </tr>
-              <tr>
-                <th className="border border-[#d4d4d4] bg-[#f3f3f3] font-normal text-gray-500 dark:border-white/10 dark:bg-[#1b1e29]">1</th>
-                {HEADS.map((h) => <th key={h} className="whitespace-nowrap border border-[#d4d4d4] bg-[#f3f3f3] px-1.5 py-0.5 font-semibold dark:border-white/10 dark:bg-[#1b1e29]">{h}</th>)}
+                {HEADS.map((h, c) => <th key={h} scope="col" className={`whitespace-nowrap border-b border-gray-200 px-2.5 py-2 font-medium dark:border-white/10 ${c >= 5 && c <= 17 ? "text-right" : "text-left"}`}>{h}</th>)}
               </tr>
             </thead>
             <tbody>
               {rows.map((r, i) => (
-                <tr key={i} className={ROW_BG[r.kind]}>
-                  <td className="border border-[#d4d4d4] bg-[#f3f3f3] text-center text-gray-500 dark:border-white/10 dark:bg-[#1b1e29]">{i + 2}</td>
+                <tr key={i} className={`border-b border-gray-100 dark:border-white/6 ${ROW_BG[r.kind]}`}>
                   {r.cells.map((v, c) => (
                     <td key={c} title={c === 6 && r.unpriced ? `รอคิดราคา ${r.unpriced} เที่ยว` : undefined}
-                      className={`h-5 whitespace-nowrap border border-[#d4d4d4] px-1.5 dark:border-white/10 ${c >= 5 && c <= 17 ? "text-right" : ""} ${c === 7 ? PCT_TXT[pctTone(r.pct)] : ""} ${c === 4 && v === "ร่วม" ? "text-purple-700 dark:text-purple-300" : ""}`}>
-                      {fmtCell(c, v)}{c === 6 && r.unpriced > 0 && r.kind === "truck" ? <span className="ml-1 text-[11px] text-amber-700">*</span> : null}
+                      className={`whitespace-nowrap px-2.5 py-1.5 ${c >= 5 && c <= 17 ? "text-right" : ""} ${c === 7 ? PCT_TXT[pctTone(r.pct)] : ""} ${r.kind === "truck" && (c === 0 || c === 1) ? "text-gray-400 dark:text-gray-500" : ""}`}>
+                      {c === 4 && typeof v === "string" && OWNER_TAG[v]
+                        ? <span className={`rounded border px-1.5 py-px text-[11px] ${OWNER_TAG[v]}`}>{v}</span>
+                        : fmtCell(c, v)}
+                      {c === 6 && r.unpriced > 0 && r.kind === "truck" ? <span className="ml-1 text-[11px] text-amber-700">*</span> : null}
                     </td>
                   ))}
                 </tr>
               ))}
             </tbody>
           </table>
-          <div className="mt-1.5 text-[12px] text-gray-500">
-            % Target = Actual ÷ Target (รายได้สะสมในรอบ) · Lost Days = วันในรอบ − Working Days · * มีเที่ยวรอคิดราคา · สีแดงต่ำกว่า 80%
-          </div>
         </div>
+      )}
+      {card && (
+          <div className="mt-2 text-[12px] text-gray-500">
+            % Target = Actual ÷ Target (รายได้สะสมในรอบ) · Lost Days = วันในรอบ − Working Days · * มีเที่ยวรอคิดราคา · เขียว ≥95% · เหลือง 80–94% · แดงต่ำกว่า 80%
+          </div>
       )}
     </div>
   )
