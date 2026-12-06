@@ -84,7 +84,7 @@ export const NAV_SECTIONS: NavSection[] = [
   {
     key: "delivery", label: "จัดส่ง", icon: Truck, pages: [
       { href: "/truck_utilize_analysis", label: "ภาพรวมการใช้งานรถ", type: "ติดตาม", perm: "vehicle", icon: TrendingUp, aka: "Utilization" },
-      { href: "/lkb-delivery", label: "KPI ผลงานจัดส่งลาดกระบัง", type: "KPI", perm: "lkb_delivery", icon: Trophy, aka: "LKB Delivery Scorecard ลาดกระบัง Target Actual % เป้า รายได้ Q วันทำงาน" },
+      { href: "/mixer-utilize", label: "KPI ผลงานจัดส่งลาดกระบัง", type: "KPI", perm: "lkb_delivery", icon: Trophy, aka: "LKB Delivery Scorecard ลาดกระบัง Target Actual % เป้า รายได้ Q วันทำงาน" },
       { href: "/truck-distance", label: "วิเคราะห์ระยะทางวิ่ง (ตั๋ว)", type: "สาเหตุ", perm: "vehicle", icon: Truck, aka: "Truck Distance ticket" },
       { href: "/gps/distance", label: "วิเคราะห์ระยะทางวิ่ง (GPS)", type: "สาเหตุ", perm: "gps", icon: MapPin, aka: "GPS Distance" },
       { href: "/asia-plant-analysis", label: "วิเคราะห์ผลงานรายแพลนท์", type: "สาเหตุ", perm: "mixer", icon: BarChart3, aka: "Plant Analysis Asia SCCO" },

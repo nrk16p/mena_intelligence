@@ -11,6 +11,10 @@ import type { NextConfig } from "next";
 const backend = process.env.BACKEND_API_URL?.trim().replace(/\/+$/, "");
 
 const nextConfig: NextConfig = {
+  // ผลงานจัดส่งลาดกระบัง moved to /mixer-utilize (user 6/12/69); old links and bookmarks still land on it
+  async redirects() {
+    return [{ source: "/lkb-delivery", destination: "/mixer-utilize", permanent: true }];
+  },
   async rewrites() {
     if (!backend) return [];
     return {
