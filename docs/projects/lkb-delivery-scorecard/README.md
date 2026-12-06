@@ -7,8 +7,8 @@
 | ขั้น | ไฟล์ | สถานะ | ผู้อนุมัติ / วันที่ |
 |---|---|---|---|
 | 1 Requirement | [01-requirement.md](01-requirement.md) | ✅ อนุมัติ | ผู้ใช้ 6/12/2026 |
-| 2 Design | [02-design.md](02-design.md) · [mockup](mockup.html) | 🔵 รอตรวจ | – |
-| 3 Task list | [03-tasks.md](03-tasks.md) | ⚪ ยังไม่เริ่ม | – |
+| 2 Design | [02-design.md](02-design.md) · [mockup](mockup.html) · [ตาราง Excel](table.html) | ✅ ไปขั้นถัดไป | ผู้ใช้สั่งทำ 03 ต่อ 6/12/2026 |
+| 3 Task list | [03-tasks.md](03-tasks.md) | 🔵 รอตรวจ | – |
 
 กติกา
 - ขั้นถัดไปเริ่มได้เมื่อขั้นก่อนหน้าได้ ✅ จากผู้ใช้แล้วเท่านั้น
