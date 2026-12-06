@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { allowlist, canSee, fmtCell, plantsOf, isStale, pctTone, tableRows, type RoundDoc } from "@/lib/lkb-delivery"
+import { allowlist, canSee, fmtCell, matrixRows, plantsOf, isStale, pctTone, roundTabs, suggestions, tableRows, type RoundDoc } from "@/lib/lkb-delivery"
 
 const base = {
   month: "2026-11", round: "r4", start: "2026-11-01", end: "2026-11-30", data_until: "2026-11-30", complete: true, cal_days: 30,
@@ -76,5 +76,38 @@ describe("guards", () => {
     expect(fmtCell(6, 1234567)).toBe("1,234,567")
     expect([pctTone(0.95), pctTone(0.8), pctTone(0.79), pctTone(null)]).toEqual(["good", "warn", "bad", "none"])
     expect(isStale(new Date(Date.now() - 27 * 3600_000).toISOString(), Date.now())).toBe(true)
+  })
+})
+
+describe("roundTabs", () => {
+  const rounds = [["r1", "2026-12-07"], ["r2", "2026-12-15"], ["r3", "2026-12-22"], ["r4", "2026-12-31"]].map(([round, end]) => ({ round, end, ready: end })) as never
+  it("current month: month tab reads ถึงล่าสุด and rounds not reached are off", () => {
+    const t = roundTabs({ _id: "2026-12", built_at: "", ticket_until: "2026-12-03", data_until: "2026-12-03", status_until: null, trucks: 1, rounds })
+    expect(t.map((x) => x.disabled)).toEqual([true, true, true, false])
+    expect(t[3].label).toBe("ถึงล่าสุด (1–3/12)")
+  })
+  it("round already over stays on", () => {
+    const t = roundTabs({ _id: "2026-12", built_at: "", ticket_until: "2026-12-10", data_until: "2026-12-09", status_until: null, trucks: 1, rounds })
+    expect(t.map((x) => x.disabled)).toEqual([false, true, true, false])
+    expect(t[3].label).toBe("ถึงล่าสุด (1–9/12)")
+  })
+  it("past month: plain labels", () => {
+    const t = roundTabs({ _id: "2026-12", built_at: "", ticket_until: "2026-12-31", status_until: null, trucks: 1, rounds })
+    expect(t.every((x) => !x.disabled)).toBe(true)
+    expect(t[3].label).toBe("ทั้งเดือน")
+  })
+})
+
+describe("search", () => {
+  it("suggests fleet, plant and trucks", () => {
+    expect(suggestions(ROWS, "asia").map((s) => s.kind)).toEqual(["fleet"])
+    expect(suggestions(ROWS, "บางนา")[0]).toMatchObject({ kind: "plant", value: "บางนา" })
+    expect(suggestions(ROWS, "A2")[0]).toMatchObject({ kind: "truck", value: "A2" })
+    expect(suggestions(ROWS, " ")).toEqual([])
+  })
+  it("fleet filter keeps only that fleet and drops the โม่ใหญ่/โม่เล็ก totals", () => {
+    const r = matrixRows(ROWS, "all", "", "", new Set(["ASIA"]), false, "ASIA")
+    expect(r.every((x) => x.kind !== "team")).toBe(true)
+    expect(r.filter((x) => x.kind === "truck").every((x) => x.doc.fleet === "ASIA")).toBe(true)
   })
 })
