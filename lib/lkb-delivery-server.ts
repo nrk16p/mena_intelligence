@@ -4,7 +4,7 @@ import { authOptions } from "@/lib/auth"
 import { getUserPermissions } from "@/lib/permissions"
 import type { Filter } from "mongodb"
 import clientPromise from "@/lib/mongo"
-import { COL_DAILY, COL_META, COL_ROUND, DAILY_FIELDS, DB, allowlist, canSee, monthsBetween, rangeTrucks, type DailyDoc, type Meta, type OwnerScope, type Round, type RoundDoc, type Scorecard } from "@/lib/lkb-delivery"
+import { COL_BUDGET, COL_DAILY, COL_META, COL_ROUND, DAILY_FIELDS, DB, type BudgetRow, allowlist, canSee, fillSeq, monthsBetween, rangeTrucks, type DailyDoc, type Meta, type OwnerScope, type Round, type RoundDoc, type Scorecard } from "@/lib/lkb-delivery"
 
 /** Local preview without Google sign-in: only when NOT production and LKB_DEV_NOAUTH=1. */
 export const devNoAuth = () => process.env.NODE_ENV !== "production" && process.env.LKB_DEV_NOAUTH === "1"
@@ -26,6 +26,23 @@ function devFile(): { meta: Meta[]; rounds: RoundDoc[]; daily?: DailyDoc[] } | n
   const f = process.env.LKB_DEV_FILE
   if (process.env.NODE_ENV === "production" || !f || !fs.existsSync(f)) return null
   return JSON.parse(fs.readFileSync(f, "utf8"))
+}
+
+/**
+ * The budget sheet's row totals for these months (analytics.lkb_delivery_budget, load_target.py). Local preview only:
+ * LKB_DEV_BUDGET_FILE (a JSON array of the same rows) wins, so the page can be checked before the collection is loaded.
+ */
+async function readBudget(months: string[]): Promise<BudgetRow[]> {
+  const f = process.env.LKB_DEV_BUDGET_FILE
+  if (process.env.NODE_ENV !== "production" && f && fs.existsSync(f)) {
+    return (JSON.parse(fs.readFileSync(f, "utf8")) as BudgetRow[]).filter((b) => months.includes(b.month))
+  }
+  if (devFile()) return []
+  const db = (await clientPromise).db(DB)
+  const docs = await db.collection<BudgetRow>(COL_BUDGET)
+    .find({ month: { $in: months } } as Filter<BudgetRow>, { projection: { _id: 0, month: 1, row: 1, fleet: 1, truck_type: 1, rev_total: 1, trucks: 1, q_per_truck: 1 }, maxTimeMS: 10000 })
+    .limit(500).toArray()
+  return docs as BudgetRow[]
 }
 
 /** Truck rows (owner filter applied) + the group rows built for that owner scope. Read-only, capped. */
@@ -52,10 +69,17 @@ export async function readScorecard(month: string | null, round: Round, owner: O
     const truck = owner === "all" ? { level: "truck" } : { level: "truck", owner }
     rows = await db.collection<RoundDoc>(COL_ROUND)
       .find({ month: m, round, $or: [truck, { level: { $ne: "truck" }, owner_scope: owner }] } as Filter<RoundDoc>, { maxTimeMS: 10000 }).toArray()
+    // rounds built before the build wrote `seq`: rebuild it from the daily docs (index month+plate, 3 fields, capped)
+    if (rows.some((d) => d.level === "truck" && d.seq == null)) {
+      const daily = await db.collection<DailyDoc>(COL_DAILY)
+        .find({ month: m } as Filter<DailyDoc>, { projection: { _id: 0, plate: 1, date: 1, day_type: 1 }, maxTimeMS: 15000 })
+        .limit(40000).toArray() as DailyDoc[]
+      rows = fillSeq(rows, daily)
+    }
   }
   const m = pickMonth(month, months)
   if (!m || !meta) return { months, card: null }
-  return { months, card: { month: m, round, owner, meta, rows: rows.map(allowlist) } }
+  return { months, card: { month: m, round, owner, meta, rows: rows.map(allowlist), budget: await readBudget([m]) } }
 }
 
 /**
@@ -86,5 +110,5 @@ export async function readRange(from: string, to: string, owner: OwnerScope): Pr
   const meta = metas.sort((a, b) => b._id.localeCompare(a._id))[0] ?? null
   if (!meta) return { months, card: null }
   const rows = rangeTrucks(daily, from, to).filter((d) => owner === "all" || d.owner === owner)
-  return { months, card: { month: to.slice(0, 7), round: "r4", owner, meta, rows: rows.map(allowlist), range: { from, to } } }
+  return { months, card: { month: to.slice(0, 7), round: "r4", owner, meta, rows: rows.map(allowlist), range: { from, to }, budget: await readBudget(touched) } }
 }

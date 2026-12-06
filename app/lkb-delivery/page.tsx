@@ -1,12 +1,18 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState } from "react"
-import { ArrowDown, ArrowUp, CalendarDays, Download, Search, X } from "lucide-react"
+import { ArrowDown, ArrowUp, CalendarDays, ChevronLeft, ChevronRight, Download, Search, X } from "lucide-react"
 import {
-  RANGE_MAX_DAYS, ROUND_LABEL, ddmm, rangeDays, fleetsOf, flatRows, fmtDelta, fmtMoney, fmtNum, isStale, monthLabel, pctTone, plantsOf, roundTabs, suggestions,
-  type Filters, type FlatRow, type Level, type OwnerScope, type Round, type RoundDoc, type Scorecard, type Suggest,
+  RANGE_MAX_DAYS, ROUND_LABEL, ddmm, filteredTrucks, rangeDays, statusSeries, statusStrip, gaugeTotals, budgetGauge, noQTruck, tripTarget, tripPct, TRIPS_PER_DAY, targetMix, fleetsOf, flatRows, fmtDelta, fmtMoney, fmtNum, isStale, monthLabel, pctTone, plantsOf, roundTabs, suggestions,
+  type Filters, type FlatRow, type TruckSize, type Level, type OwnerScope, type Round, type RoundDoc, type Scorecard, type Suggest,
 } from "@/lib/lkb-delivery"
 import { downloadXlsx } from "@/app/loss-making-truck/excel"
+import { StatusChart } from "./status-chart"
+import { TargetChart } from "./target-chart"
+import { StatusStrip } from "./status-strip"
+import { FilterCombo } from "./filter-combo"
+import { GaugeCard } from "./gauge-card"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 
 /**
  * ผลงานจัดส่งลาดกระบัง — one flat table driven by filters (user 6/12/69: "ไม่ต้องหุบ เน้นกรอง filter แทน").
@@ -36,14 +42,14 @@ const DAYS: { k: DayKey; h: string; cause?: string }[] = [
 // container-query classes: a column turns on once the table area is wide enough
 const SHOW = { money: "@2xl:inline", delta: "@5xl:table-cell", q: "@4xl:table-cell", days: "@xl:table-cell" }
 
-type SortKey = "name" | "fleet" | "pct" | "delta" | "q" | DayKey
+type SortKey = "name" | "fleet" | "pct" | "delta" | "q" | "trips" | DayKey
 const gap = (d: RoundDoc) => (d.target.rev_round ? d.actual.rev - d.target.rev_round : Infinity)
 const SORTERS: Record<SortKey, (r: FlatRow) => number | string> = {
-  name: (r) => r.label, fleet: (r) => r.fleet, pct: (r) => r.doc.pct.rev_cum ?? 9, delta: (r) => gap(r.doc), q: (r) => r.doc.pct.q_cum ?? 9,
+  name: (r) => r.label, fleet: (r) => r.fleet, pct: (r) => r.doc.pct.rev_cum ?? 9, delta: (r) => gap(r.doc), q: (r) => r.doc.pct.q_cum ?? 9, trips: (r) => tripPct(r.doc) ?? 9,
   work: (r) => r.doc.days.work, repair: (r) => r.doc.days.repair, leave: (r) => r.doc.days.leave, idle: (r) => r.doc.days.idle,
   recruit: (r) => r.doc.days.recruit, no_status: (r) => r.doc.days.no_status, lost: (r) => r.doc.days.lost,
 }
-const noQ = (d: RoundDoc) => d.truck_type === "MIXS" || !!d.fleet?.startsWith("(Mixer S)") || d.fleet === "UMO" // UMO paid per trip
+const noQ = noQTruck // โม่เล็ก and UMO (paid per trip) have no Q
 const pctTxt = (p: number | null) => (p == null ? "—" : `${(p * 100).toFixed(1)}%`)
 
 function Row({ r, late }: { r: FlatRow; late?: string }) {
@@ -82,6 +88,9 @@ function Row({ r, late }: { r: FlatRow; late?: string }) {
       <td className={`hidden ${SHOW.q} ${td}`}>
         {noQ(d) ? "" : <><span className="text-gray-500">{d.target.q_round ? fmtNum(d.target.q_round) : "—"} / </span>{fmtNum(d.actual.q)} <span className={TONE_TXT[pctTone(d.pct.q_cum)]}>({pctTxt(d.pct.q_cum)})</span></>}
       </td>
+      <td className={`hidden ${SHOW.days} ${td}`} title={`เป้า ${TRIPS_PER_DAY} เที่ยวต่อวันทำงาน · นับตั๋วปกติที่เป็นงานวิ่ง`}>
+        {tripTarget(d) || d.actual.trips ? <><span className="text-gray-500">{fmtNum(tripTarget(d))} / </span>{fmtNum(d.actual.trips)} <span className={TONE_TXT[pctTone(tripPct(d))]}>({pctTxt(tripPct(d))})</span></> : ""}
+      </td>
       {DAYS.map((c, i) => {
         const v = d.days[c.k]
         const main = !!c.cause && c.cause === d.main_cause // biggest reason a truck didn't run → orange
@@ -109,7 +118,7 @@ function SearchBox({ rows, q, setQ, onPick }: { rows: RoundDoc[]; q: string; set
   const pick = (s: Suggest) => { onPick(s); setHi(0); setClosed(true) }
   const ref = useRef<HTMLInputElement>(null)
   return (
-    <div className="relative min-w-[200px] flex-1 @3xl:max-w-[320px]">
+    <div className="relative min-w-[160px] flex-1 @3xl:max-w-[300px]">
       <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-gray-400" />
       <input ref={ref} role="combobox" aria-expanded={show} aria-controls="lkb-suggest" aria-autocomplete="list" aria-label="ค้น Fleet แพล้นท์ เลขรถ ทะเบียน"
         placeholder="ค้น Fleet · แพล้นท์ · เลขรถ · ทะเบียน" value={q}
@@ -150,16 +159,6 @@ function Seg<T extends string>({ label, value, set, items, disabled }: { label: 
   )
 }
 
-function Select({ label, value, set, all, items }: { label: string; value: string; set: (v: string) => void; all: string; items: string[] }) {
-  return (
-    <select aria-label={label} value={value} onChange={(e) => set(e.target.value)}
-      className={`${BOX} h-8 max-w-[180px] px-2 text-[13px] ${value ? "border-blue-300 bg-blue-50 text-blue-800 dark:bg-blue-950/40 dark:text-blue-200" : ""}`}>
-      <option value="">{all}</option>
-      {items.map((p) => <option key={p} value={p}>{p}</option>)}
-    </select>
-  )
-}
-
 export default function Page() {
   const [month, setMonth] = useState<string | null>(null)
   const [round, setRound] = useState<Round>("r4")
@@ -170,6 +169,7 @@ export default function Page() {
   const level: Level = "truck"
   const [fleet, setFleet] = useState("")
   const [plant, setPlant] = useState("")
+  const [size, setSize] = useState<TruckSize>("all")
   const [tones, setTones] = useState<string[]>([])
   const [q, setQ] = useState("")
   const [sort, setSort] = useState<{ k: SortKey; dir: 1 | -1 }>({ k: "delta", dir: 1 })
@@ -198,7 +198,7 @@ export default function Page() {
   const fl = fleets.includes(fleet) ? fleet : "" // missing from this month → all
   const plants = useMemo(() => plantsOf(all.filter((d) => !fl || (d.fleet ?? "ไม่มีเป้า") === fl)), [all, fl])
   const pl = plants.includes(plant) ? plant : ""
-  const f: Filters = { level, owner: card?.owner ?? owner, fleet: fl, plant: pl, tones, q }
+  const f: Filters = { level, owner: card?.owner ?? owner, fleet: fl, plant: pl, tones, q, size }
   const rows = useMemo(() => {
     const list = card ? flatRows(card.rows, f) : []
     const by = SORTERS[sort.k]
@@ -207,15 +207,57 @@ export default function Page() {
       return (typeof x === "string" ? x.localeCompare(String(y), "th") : x - (y as number)) * sort.dir
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [card, level, f.owner, fl, pl, tones, q, sort])
-  const filtered = !!(fl || pl || tones.length || q.trim() || owner !== "all")
+  }, [card, level, f.owner, fl, pl, tones, q, size, sort])
+  const filtered = !!(fl || pl || tones.length || q.trim() || owner !== "all" || size !== "all")
+  // status chart: the trucks the filters leave, counted per day from each truck's status letters
+  const onScreen = useMemo(() => (card ? filteredTrucks(card.rows, f) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [card, f.owner, fl, pl, tones, q, size])
+  const series = useMemo(() => (all[0] ? statusSeries(onScreen, all[0].start) : null), [onScreen, all])
+  const mix = useMemo(() => targetMix(onScreen), [onScreen])
+  const strip = useMemo(() => statusStrip(onScreen), [onScreen])
+  // overall target = the budget sheet's totals for this period (user 6/12/69); per-truck targets only when a filter
+  // the sheet can't split is on (บริษัท/ร่วม, แพล้นท์, ▼◆●, search)
+  const period = card?.range ?? (all[0] ? { from: all[0].start, to: all[0].data_until < all[0].end ? all[0].data_until : all[0].end } : null)
+  const fromBudget = card && period ? budgetGauge(card.budget ?? [], onScreen, period, f) : null
+  const gauge = fromBudget ?? gaugeTotals(onScreen)
+
+  // pages sized to the screen (user 6/12/69: "pagination = ขนาดจอแบบไม่ต้องเลื่อน"): as many rows as fit below the table's top
+  const tableBox = useRef<HTMLDivElement>(null)
+  const [perPage, setPerPage] = useState(15)
+  useEffect(() => {
+    const el = tableBox.current
+    if (!el) return
+    // the app scrolls inside <main>, not the window: fit the table into main's visible height
+    let box: HTMLElement | null = el.parentElement
+    while (box && !/(auto|scroll)/.test(getComputedStyle(box).overflowY)) box = box.parentElement
+    const view = box ?? document.documentElement
+    // one page = one screen: scroll down to the table once and the whole page (header row, rows, pager) is in view
+    const fit = () => {
+      const cs = getComputedStyle(view)
+      const pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0)
+      const head = el.querySelector("thead")?.getBoundingClientRect().height ?? 60
+      const row = el.querySelector("tbody tr")?.getBoundingClientRect().height || 41
+      const pager = 36 + 8 // pager line + gap
+      setPerPage(Math.max(5, Math.floor((view.clientHeight - pad - head - pager) / row)))
+    }
+    const ro = new ResizeObserver(fit)
+    ro.observe(view)
+    return () => ro.disconnect()
+  }, [card])
+  const pageKey = JSON.stringify([card?.month, card?.round, card?.range, f.owner, fl, pl, tones, q, size, sort, perPage])
+  const [pg, setPg] = useState({ k: "", n: 0 })
+  const pages = Math.max(1, Math.ceil(rows.length / perPage))
+  const page = pg.k === pageKey ? Math.min(pg.n, pages - 1) : 0
+  const go = (n: number) => setPg({ k: pageKey, n: Math.max(0, Math.min(pages - 1, n)) })
+  const shownRows = rows.slice(page * perPage, (page + 1) * perPage)
 
   const onPick = (s: Suggest) => {
     if (s.kind === "plant") { setPlant(s.value); setQ("") }
     else if (s.kind === "fleet") { setFleet(s.value); setQ("") }
     else setQ(s.value)
   }
-  const clearAll = () => { setFleet(""); setPlant(""); setTones([]); setQ(""); setOwner("all") }
+  const clearAll = () => { setFleet(""); setPlant(""); setTones([]); setQ(""); setOwner("all"); setSize("all") }
   const head = (k: SortKey) => () => setSort((s) => ({ k, dir: s.k === k ? (s.dir === 1 ? -1 : 1) : k === "name" ? 1 : 1 }))
   const arrow = (k: SortKey) => sort.k === k ? (sort.dir === 1 ? <ArrowUp className="inline size-3" /> : <ArrowDown className="inline size-3" />) : null
   const ariaSort = (k: SortKey) => (sort.k === k ? (sort.dir === 1 ? "ascending" : "descending") : undefined)
@@ -243,16 +285,16 @@ export default function Page() {
   const exportXlsx = () => {
     if (!card) return
     const head = ["Fleet", "แพล้นท์", "เลขรถ", "ทะเบียน", "บริษัท/ร่วม", "รายได้ เป้า (฿)", "รายได้ จริง (฿)", "% รายได้", "ขาด/เกิน (฿)",
-      "Q เป้า", "Q จริง", "% Q", ...DAYS.map((c) => c.h), "เที่ยว"]
+      "Q เป้า", "Q จริง", "% Q", ...DAYS.map((c) => c.h), "เที่ยวงาน เป้า", "เที่ยวงาน จริง", "% เที่ยว"]
     const body = rows.map((r) => {
       const d = r.doc
       const t = r.level === "truck"
       return [d.fleet ?? "", r.level === "fleet" ? "" : (t ? d.plant : r.label) ?? "", t ? d.truck_no ?? "" : "", t ? d.plate ?? "" : "", r.owner ?? "",
         d.target.rev_round || null, d.actual.rev, d.pct.rev_cum, d.target.rev_round ? d.actual.rev - d.target.rev_round : null,
-        noQ(d) ? null : d.target.q_round || null, noQ(d) ? null : d.actual.q, noQ(d) ? null : d.pct.q_cum, ...DAYS.map((c) => d.days[c.k]), d.actual.trips]
+        noQ(d) ? null : d.target.q_round || null, noQ(d) ? null : d.actual.q, noQ(d) ? null : d.pct.q_cum, ...DAYS.map((c) => d.days[c.k]), tripTarget(d) || null, d.actual.trips, tripPct(d)]
     })
     const period = card.range ? `${card.range.from}_${card.range.to}` : `${card.month}_${card.round}`
-    const tag = [period, f.owner, fl, pl].filter(Boolean).join("_")
+    const tag = [period, f.owner, size === "all" ? "" : size, fl, pl].filter(Boolean).join("_")
     const sheet = card.range ? `${ddmm(card.range.from)}-${ddmm(card.range.to)}`.replaceAll("/", ".") : `${monthLabel(card.month)} ${tab?.label ?? ROUND_LABEL[card.round]}`
     downloadXlsx(`ผลงานจัดส่งลาดกระบัง_${tag}.xlsx`, [{ name: sheet, rows: [head, ...body] }])
   }
@@ -291,9 +333,12 @@ export default function Page() {
 
       {/* period */}
       <div className="mb-2 flex flex-wrap items-center gap-2 text-[13px]">
-        <select aria-label="เดือน" className={`${BOX} h-8 px-2`} value={month ?? card?.month ?? ""} onChange={(e) => { setMonth(e.target.value); setRound("r4"); setRange(null) }}>
-          {(res?.months ?? []).map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
-        </select>
+        <Select value={month ?? card?.month ?? ""} onValueChange={(v) => { setMonth(v); setRound("r4"); setRange(null) }}>
+          <SelectTrigger size="sm" aria-label="เดือน" className={`${BOX} h-8 gap-1.5 px-2.5 text-[13px] shadow-none`}><SelectValue placeholder="เดือน">{(month ?? card?.month) ? monthLabel((month ?? card?.month)!) : null}</SelectValue></SelectTrigger>
+          <SelectContent position="popper" align="start">
+            {(res?.months ?? []).map((m) => <SelectItem key={m} value={m} className="text-[13px]">{monthLabel(m)}</SelectItem>)}
+          </SelectContent>
+        </Select>
         <Seg label="รอบ" value={range ? ("" as Round) : round} set={(v) => { setRange(null); setRound(v) }} disabled={loading} items={tabs.map((t) => [t.round, t.label, t.disabled])} />
         <div role="group" aria-label="ช่วงวันที่" className={`${BOX} inline-flex h-8 items-center gap-1 px-2 ${range ? "border-blue-300 bg-blue-50 dark:bg-blue-950/40" : ""}`}>
           <CalendarDays className="size-3.5 text-gray-400" />
@@ -309,8 +354,9 @@ export default function Page() {
       {/* filters */}
       <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-gray-200 bg-gray-50/70 p-2 text-[13px] dark:border-white/10 dark:bg-white/[0.03]">
         <Seg label="บริษัท/ร่วม" value={owner} set={setOwner} items={[["all", "ทั้งหมด"], ["company", "บริษัท"], ["partner", "ร่วม"]]} />
-        <Select label="Fleet" value={fl} set={(v) => { setFleet(v); setPlant("") }} all="ทุก Fleet" items={fleets} />
-        <Select label="แพล้นท์" value={pl} set={setPlant} all="ทุกแพล้นท์" items={plants} />
+        <Seg label="ขนาดรถ" value={size} set={setSize} items={[["all", "ML+MS"], ["ML", "ML"], ["MS", "MS"]]} />
+        <FilterCombo label="Fleet" value={fl} set={(v) => { setFleet(v); setPlant("") }} all="ทุก Fleet" items={fleets} />
+        <FilterCombo label="แพล้นท์" value={pl} set={setPlant} all="ทุกแพล้นท์" items={plants} />
         <div role="group" aria-label="สถานะ" className={`${BOX} inline-flex h-8 overflow-hidden p-0.5`}>
           {(["bad", "warn", "good"] as const).map((t) => {
             const on = tones.includes(t)
@@ -330,8 +376,20 @@ export default function Page() {
       {!err && loading && !card && <div className="p-6 text-[13px] text-gray-500">กำลังโหลด…</div>}
       {!err && !loading && !card && <div className="p-6 text-[13px] text-gray-500">ยังไม่มีข้อมูลเดือนนี้</div>}
 
+      {card && !err && strip && (
+        <StatusStrip cells={strip.cells} total={strip.total} />
+      )}
+
+      {card && !err && series && (
+        <div className="mb-3 grid gap-3 @4xl:grid-cols-[minmax(190px,0.5fr)_minmax(0,1fr)_minmax(0,1fr)]">
+          <div className="@4xl:col-span-1"><GaugeCard rev={gauge.rev} q={gauge.q} budget={!!fromBudget} /></div>
+          <StatusChart points={series.points} avg={series.avg} />
+          <TargetChart counts={mix.counts} byCause={mix.byCause} noTarget={mix.noTarget} />
+        </div>
+      )}
+
       {card && !err && (
-        <div className={`overflow-auto rounded-2xl border border-gray-200 bg-white dark:border-white/8 dark:bg-[#0d0f18] ${loading ? "opacity-60" : ""}`} style={{ maxHeight: "calc(100vh - 120px)" }}>
+        <div ref={tableBox} className={`overflow-x-auto rounded-2xl border border-gray-200 bg-white dark:border-white/8 dark:bg-[#0d0f18] ${loading ? "opacity-60" : ""}`}>
           <table className="w-full border-collapse text-[13px]" style={{ fontVariantNumeric: "tabular-nums" }}>
             <thead className="sticky top-0 z-10 bg-gray-50 text-[12px] text-gray-500 dark:bg-[#14161f] dark:text-gray-400">
               <tr>
@@ -340,6 +398,7 @@ export default function Page() {
                 <th rowSpan={2} scope="col" aria-sort={ariaSort("pct")} className={`text-right ${th}`} title="รายได้สะสมในรอบ · % = จริง ÷ เป้า">{sortBtn("pct", "รายได้ เป้า / จริง (%)")}</th>
                 <th rowSpan={2} scope="col" aria-sort={ariaSort("delta")} className={`hidden ${SHOW.delta} text-right ${th}`} title="ยอดจริง − เป้า">{sortBtn("delta", "ขาด/เกิน ฿")}</th>
                 <th rowSpan={2} scope="col" aria-sort={ariaSort("q")} className={`hidden ${SHOW.q} text-right ${th}`} title="คิว โม่ใหญ่ (โม่เล็กกับ UMO ไม่นับ Q)">{sortBtn("q", "Q เป้า / จริง (%)")}</th>
+                <th rowSpan={2} scope="col" aria-sort={ariaSort("trips")} className={`hidden ${SHOW.days} text-right ${th}`} title={`เป้า ${TRIPS_PER_DAY} เที่ยวต่อวันทำงาน · นับตั๋วสถานะปกติที่เป็นงานวิ่ง (ไม่นับค่าโอนย้าย ชดเชยเชื้อเพลิง บรรทัดเหมา)`}>{sortBtn("trips", "เที่ยว เป้า / จริง (%)")}</th>
                 <th colSpan={DAYS.length} scope="colgroup" className={`hidden ${SHOW.days} border-b border-l border-gray-200 px-2 pt-1.5 pb-1 text-center font-medium dark:border-white/10`}>สถานะวันทำงาน</th>
               </tr>
               <tr>
@@ -351,12 +410,12 @@ export default function Page() {
               </tr>
             </thead>
             <tbody>
-              {rows.map((r) => {
+              {shownRows.map((r) => {
                 const lt = card.meta?.fleet_ticket_until?.[r.fleet]
                 return <Row key={r.id} r={r} late={lt && card.meta && lt < card.meta.ticket_until ? lt : undefined} />
               })}
               {!rows.length && (
-                <tr><td colSpan={11} className="p-6 text-center text-gray-500">
+                <tr><td colSpan={12} className="p-6 text-center text-gray-500">
                   ไม่มีแถวที่ตรงกับตัวกรอง <button type="button" onClick={clearAll} className="ml-1 text-blue-600 underline">ล้างตัวกรอง</button>
                 </td></tr>
               )}
@@ -364,9 +423,19 @@ export default function Page() {
           </table>
         </div>
       )}
+      {card && !err && rows.length > 0 && (
+        <div className="mt-2 flex items-center justify-end gap-2 text-[12px] text-gray-500" style={{ fontVariantNumeric: "tabular-nums" }}>
+          <span>{fmtNum(page * perPage + 1)}–{fmtNum(page * perPage + shownRows.length)} จาก {fmtNum(rows.length)} คัน</span>
+          <button type="button" aria-label="หน้าก่อน" disabled={page === 0} onClick={() => go(page - 1)}
+            className={`${BOX} inline-flex size-7 items-center justify-center disabled:opacity-40`}><ChevronLeft className="size-3.5" /></button>
+          <span>หน้า {page + 1} / {pages}</span>
+          <button type="button" aria-label="หน้าถัดไป" disabled={page >= pages - 1} onClick={() => go(page + 1)}
+            className={`${BOX} inline-flex size-7 items-center justify-center disabled:opacity-40`}><ChevronRight className="size-3.5" /></button>
+        </div>
+      )}
       {card && !err && (
         <div className="mt-2 text-[12px] text-gray-500">
-          รายได้ เป้า / จริง (%) = รายได้สะสมในรอบ, % = จริง ÷ เป้า · ● 95% ขึ้นไป · ◆ 80–95% · ▼ ต่ำกว่า 80% · สถานะวันทำงาน นับเป็นคัน·วัน ช่องสีส้ม = สาเหตุหลักที่รถไม่ได้วิ่ง · กดชื่อ Fleet หรือแพล้นท์เพื่อกรองลงไป · กดหัวคอลัมน์เพื่อเรียง · * มีเที่ยวรอคิดราคา
+          รายได้ เป้า / จริง (%) = รายได้สะสมในรอบ, % = จริง ÷ เป้า · ● 95% ขึ้นไป · ◆ 80–95% · ▼ ต่ำกว่า 80% · สถานะวันทำงาน นับเป็นคัน·วัน ช่องสีส้ม = สาเหตุหลักที่รถไม่ได้วิ่ง · กดหัวคอลัมน์เพื่อเรียง · * มีเที่ยวรอคิดราคา
         </div>
       )}
     </div>

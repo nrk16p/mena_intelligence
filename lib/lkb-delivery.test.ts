@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { allowlist, canSee, fmtCell, flatRows, matrixRows, totalsFor, plantsOf, isStale, pctTone, roundTabs, suggestions, tableRows, rangeTrucks, monthsBetween, rangeDays, type DailyDoc, type RoundDoc } from "@/lib/lkb-delivery"
+import { allowlist, canSee, fmtCell, flatRows, matrixRows, totalsFor, plantsOf, isStale, pctTone, roundTabs, suggestions, tableRows, rangeTrucks, statusSeries, targetMix, statusStrip, gaugeTotals, budgetGauge, monthShares, tripTarget, tripPct, fillSeq, filteredTrucks, monthsBetween, rangeDays, type DailyDoc, type RoundDoc } from "@/lib/lkb-delivery"
 
 const base = {
   month: "2026-11", round: "r4", start: "2026-11-01", end: "2026-11-30", data_until: "2026-11-30", complete: true, cal_days: 30,
@@ -156,5 +156,119 @@ describe("date range", () => {
   it("months a range touches and its length", () => {
     expect(monthsBetween("2026-11-30", "2027-01-02")).toEqual(["2026-11", "2026-12", "2027-01"])
     expect(rangeDays("2026-11-30", "2026-12-02")).toBe(3)
+  })
+})
+
+describe("status chart", () => {
+  const t = (seq: string) => ({ seq } as RoundDoc)
+  it("counts trucks per status per day and the daily average", () => {
+    const { points, avg } = statusSeries([t("WWR"), t("WRR"), t("L-")], "2026-12-01")
+    expect(points.map((p) => p.date)).toEqual(["2026-12-01", "2026-12-02", "2026-12-03"])
+    expect(points.map((p) => p.W)).toEqual([2, 1, 0])
+    expect(points.map((p) => p.R)).toEqual([0, 1, 2])
+    expect(points[0].L).toBe(1)
+    expect(avg.W).toBe(1)
+  })
+  it("range rows carry the same letters", () => {
+    const d = (date: string, day_type: DailyDoc["day_type"]) => ({ plate: "P", date, month: "2026-12", day_type, work_frac: day_type === "work" ? 1 : 0,
+      fleet: "F", plant: "A", trips: 0, tickets: 0, q: 0, rev: 0, unpriced_trips: 0, tgt_rev_cal: 0, tgt_rev_work: 0, tgt_q_cal: 0, tgt_q_work: 0 }) as DailyDoc
+    expect(rangeTrucks([d("2026-12-01", "work"), d("2026-12-03", "repair")], "2026-12-01", "2026-12-05")[0].seq).toBe("W-R")
+  })
+})
+
+describe("target mix", () => {
+  const t = (pct: number | null, tgt = 100) => ({ pct: { rev_cum: pct }, target: { rev_round: tgt } } as RoundDoc)
+  it("splits trucks into above / at / below target, no-target apart", () => {
+    const m = targetMix([t(1.2), t(1.05), t(0.95), t(0.9496), t(0.9449), t(0.5), t(null, 0)])
+    expect(m.counts).toEqual({ over: 1, at: 3, under: 2 }) // 94.96% shows as 95.0% → ถึงเป้า
+    expect(m.noTarget).toBe(1)
+    expect(m.byCause.under["วิ่งครบ"]).toBe(2)
+  })
+})
+
+describe("status strip", () => {
+  const t = (seq: string) => ({ seq } as RoundDoc)
+  it("averages trucks a day per status and shares of the total", () => {
+    const s = statusStrip([t("WWWW"), t("WWRR"), t("LI-N")])!
+    const by = Object.fromEntries(s.cells.map((c) => [c.k, c]))
+    expect(by.run.trucks).toBe(1.5) // 6 W over 4 days
+    expect(by.repair.trucks).toBe(0.5)
+    expect(by.other.trucks).toBe(0.5) // I + N
+    expect(s.total).toBe(2.75) // 11 letters with a status over 4 days ("-" not counted)
+    expect(by.run.share).toBeCloseTo(6 / 11)
+  })
+  it("no letters → nothing to show", () => {
+    expect(statusStrip([t("")])).toBeNull()
+  })
+})
+
+describe("gaugeTotals", () => {
+  const g = (fleet: string, truck_type: string, rt: number, ra: number, qt: number, qa: number) =>
+    ({ fleet, truck_type, target: { rev_round: rt, q_round: qt, rev_work: 0, q_work: 0 }, actual: { rev: ra, q: qa, trips: 0, tickets: 0, unpriced_trips: 0 } }) as unknown as RoundDoc
+  it("sums trucks with a target; Q skips โม่เล็ก and UMO", () => {
+    const r = gaugeTotals([g("ASIA", "MIXB", 100, 90, 10, 8), g("UMO", "MIXB", 50, 60, 5, 5), g("(Mixer S) ASIA", "MIXS", 40, 20, 4, 1), g("ไม่มีเป้า", "MIXB", 0, 30, 0, 3)])
+    expect(r.rev).toEqual({ target: 190, actual: 170, trucks: 3 })
+    expect(r.q).toEqual({ target: 10, actual: 8, trucks: 1 })
+  })
+})
+
+describe("size filter", () => {
+  const d = (truck_type: string, fleet: string) => ({ level: "truck", owner: "บริษัท", truck_type, fleet, plant: "P", target: { rev_round: 1 }, actual: { rev: 1 }, pct: { rev_cum: 1 } }) as unknown as RoundDoc
+  const rows = [d("MIXB", "ASIA"), d("MIXS", "(Mixer S) ASIA"), d("MIXB", "(Mixer S) KPAC")]
+  const base = { level: "truck" as const, owner: "all" as const, fleet: "", plant: "", tones: [], q: "" }
+  it("ML = โม่ใหญ่, MS = โม่เล็ก (by type or (Mixer S) fleet)", () => {
+    expect(filteredTrucks(rows, { ...base, size: "ML" })).toHaveLength(1)
+    expect(filteredTrucks(rows, { ...base, size: "MS" })).toHaveLength(2)
+    expect(filteredTrucks(rows, base)).toHaveLength(3)
+  })
+})
+
+describe("fillSeq", () => {
+  const t = (plate: string, seq?: string) => ({ level: "truck", plate, start: "2026-12-01", end: "2026-12-07", data_until: "2026-12-03", seq }) as unknown as RoundDoc
+  it("builds letters start → data_until from daily docs, keeps an existing seq, '-' for a missing day", () => {
+    const daily = [{ plate: "A", date: "2026-12-01", day_type: "work" }, { plate: "A", date: "2026-12-03", day_type: "repair" }] as DailyDoc[]
+    const [a, b] = fillSeq([t("A"), t("B", "WWW")], daily)
+    expect(a.seq).toBe("W-R")
+    expect(b.seq).toBe("WWW")
+  })
+})
+
+describe("trip target", () => {
+  it("4 trips per working day", () => {
+    const d = { days: { work: 2.5 }, actual: { trips: 8 } } as unknown as RoundDoc
+    expect(tripTarget(d)).toBe(10)
+    expect(tripPct(d)).toBeCloseTo(0.8)
+    expect(tripPct({ days: { work: 0 }, actual: { trips: 3 } } as unknown as RoundDoc)).toBeNull()
+  })
+})
+
+describe("budgetGauge", () => {
+  const B = (month: string, row: string, fleet: string, truck_type: "MIXB" | "MIXS", rev_total: number, trucks: number, q_per_truck: number) =>
+    ({ month, row, fleet, truck_type, rev_total, trucks, q_per_truck })
+  const budget = [B("2026-10", "ASIA", "ASIA", "MIXB", 310, 10, 40), B("2026-10", "ASIA รถใหม่", "ASIA", "MIXB", 62, 2, 50),
+    B("2026-10", "UMO", "UMO", "MIXB", 31, 1, 30), B("2026-10", "(Mixer S) SCCO", "(Mixer S) SCCO", "MIXS", 93, 3, 0)]
+  const tr = (fleet: string, truck_type: string, rev: number, q: number) => ({ fleet, truck_type, actual: { rev, q } }) as unknown as RoundDoc
+  const trucks = [tr("ASIA", "MIXB", 300, 400), tr("ไม่มีเป้า", "MIXB", 10, 0), tr("UMO", "MIXB", 40, 0), tr("(Mixer S) SCCO", "MIXS", 90, 0)]
+  const f = { level: "truck" as const, owner: "all" as const, fleet: "", plant: "", tones: [], q: "" }
+  it("whole month = the sheet's totals; รถใหม่ rows roll into their fleet; Q skips UMO and MS", () => {
+    const g = budgetGauge(budget, trucks, { from: "2026-10-01", to: "2026-10-31" }, f)!
+    expect(g.rev.target).toBeCloseTo(496)
+    expect(g.rev.actual).toBe(440) // trucks without a target count too
+    expect(g.q.target).toBeCloseTo(10 * 40 + 2 * 50)
+    expect(g.rev.budgetTrucks).toBe(16)
+  })
+  it("a round takes its share of days; Fleet and MS filter the rows", () => {
+    expect(budgetGauge(budget, trucks, { from: "2026-10-01", to: "2026-10-07" }, f)!.rev.target).toBeCloseTo(496 * 7 / 31)
+    expect(budgetGauge(budget, trucks, { from: "2026-10-01", to: "2026-10-31" }, { ...f, fleet: "ASIA" })!.rev.target).toBeCloseTo(372)
+    expect(budgetGauge(budget, trucks, { from: "2026-10-01", to: "2026-10-31" }, { ...f, size: "MS" })!.rev).toMatchObject({ target: 93, actual: 90 })
+  })
+  it("filters the sheet can't split → null (page falls back to per-truck targets)", () => {
+    expect(budgetGauge(budget, trucks, { from: "2026-10-01", to: "2026-10-31" }, { ...f, owner: "company" })).toBeNull()
+    expect(budgetGauge(budget, trucks, { from: "2026-10-01", to: "2026-10-31" }, { ...f, plant: "P" })).toBeNull()
+  })
+  it("monthShares spans months", () => {
+    const s = monthShares("2026-10-30", "2026-11-02")
+    expect(s["2026-10"]).toBeCloseTo(2 / 31)
+    expect(s["2026-11"]).toBeCloseTo(2 / 30)
   })
 })

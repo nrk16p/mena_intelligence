@@ -8,6 +8,8 @@ export const DB = "analytics"
 export const COL_ROUND = "lkb_delivery_round"
 export const COL_META = "lkb_delivery_meta"
 export const COL_DAILY = "lkb_delivery_daily"
+/** the budget sheet's monthly row totals (load_target.py) — the page's overall target follows these, user 6/12/69 */
+export const COL_BUDGET = "lkb_delivery_budget"
 /** staff see the scorecard; `budget` (managers) too */
 export const LKB_PERMS = ["lkb_delivery", "budget"]
 export const canSee = (groups: string[]) => LKB_PERMS.some((g) => groups.includes(g))
@@ -47,6 +49,8 @@ export type RoundDoc = {
   revised_after_close?: boolean
   /** daily revenue and calendar-day target from day 1 of the round (row sparkline) */
   spark?: { rev: number[]; tgt: number[] }
+  /** truck rows: one status letter per day from start to data_until (W R L I S N, "-" = no row) — the status chart counts these */
+  seq?: string
 }
 export type Meta = {
   _id: string
@@ -63,12 +67,14 @@ export type Meta = {
   dev_fixture?: string
   trucks: number
 }
-export type Scorecard = { month: string; round: Round; owner: OwnerScope; meta: Meta | null; rows: RoundDoc[]; range?: { from: string; to: string } }
+/** one budget-sheet row for one month: "ASIA รถใหม่" has its own row but shows under fleet "ASIA" */
+export type BudgetRow = { month: string; row: string; fleet: string; truck_type: "MIXB" | "MIXS"; rev_total: number; trucks: number; q_per_truck: number }
+export type Scorecard = { month: string; round: Round; owner: OwnerScope; meta: Meta | null; rows: RoundDoc[]; range?: { from: string; to: string }; budget?: BudgetRow[] }
 
 /** Only these keys leave the API (no GPM / EBIT / profit ever reaches a staff page or the Excel file). */
 const ALLOWED = new Set(["_id", "month", "round", "level", "owner_scope", "key", "start", "end", "data_until", "complete", "plate", "truck_no",
   "owner", "fleet", "plant", "truck_type", "trucks", "cal_days", "days", "actual", "target", "pct", "main_cause", "closed_at", "closed_by",
-  "revised_after_close", "spark"])
+  "revised_after_close", "spark", "seq"])
 export function allowlist<T extends object>(d: T): T {
   return Object.fromEntries(Object.entries(d).filter(([k]) => ALLOWED.has(k))) as T
 }
@@ -304,7 +310,9 @@ export function roundTabs(meta: Meta | null | undefined): RoundTab[] {
 
 // ── flat table (user 6/12/69: "ไม่ต้องหุบ เน้นกรอง filter แทน") ──
 export type Level = "fleet" | "plant" | "truck"
-export type Filters = { level: Level; owner: OwnerScope; fleet: string; plant: string; tones: string[]; q: string }
+/** size: ML = โม่ใหญ่, MS = โม่เล็ก (user 6/12/69: "เพิ่ม Filter MS ML") */
+export type TruckSize = "all" | "ML" | "MS"
+export type Filters = { level: Level; owner: OwnerScope; fleet: string; plant: string; tones: string[]; q: string; size?: TruckSize }
 export type FlatRow = { id: string; level: Level; label: string; sub: string; fleet: string; plate?: string; owner?: string; doc: RoundDoc }
 
 const fleetOf = (d: RoundDoc) => d.fleet ?? NO_TARGET
@@ -313,7 +321,9 @@ const toneOf = (d: RoundDoc) => pctTone(d.pct.rev_cum)
 /** Trucks that pass every filter (owner, fleet, plant, status, search). */
 export function filteredTrucks(rows: RoundDoc[], f: Filters): RoundDoc[] {
   const n = f.q.trim().toLowerCase()
+  const sz = f.size ?? "all"
   return rows.filter((d) => d.level === "truck" && (f.owner === "all" || d.owner === f.owner) && (!f.fleet || fleetOf(d) === f.fleet)
+    && (sz === "all" || isSmall(d) === (sz === "MS"))
     && (!f.plant || d.plant === f.plant) && (!f.tones.length || f.tones.includes(toneOf(d)))
     && (!n || `${d.truck_no ?? ""} ${d.plate ?? ""} ${d.plant ?? ""} ${fleetOf(d)}`.toLowerCase().includes(n)))
 }
@@ -347,7 +357,7 @@ export function flatRows(rows: RoundDoc[], f: Filters): FlatRow[] {
 
 /** รวมโม่ใหญ่ / รวมโม่เล็ก for what is on screen: the build's team rows when nothing is filtered, else the sum of the trucks shown. */
 export function totalsFor(rows: RoundDoc[], f: Filters): { label: string; ty: "MIXB" | "MIXS"; doc: RoundDoc }[] {
-  const filtered = !!(f.fleet || f.plant || f.tones.length || f.q.trim())
+  const filtered = !!(f.fleet || f.plant || f.tones.length || f.q.trim() || (f.size && f.size !== "all"))
   const trucks = filteredTrucks(rows, f).filter((t) => fleetOf(t) !== NO_TARGET)
   return (([["MIXB", "รวมโม่ใหญ่"], ["MIXS", "รวมโม่เล็ก"]] as const).map(([ty, label]) => {
     const doc = filtered
@@ -431,7 +441,168 @@ export function rangeTrucks(daily: DailyDoc[], from: string, to: string): RoundD
       target: { rev_round: r2(tr), q_round: r2(tq), rev_work: r2(trw), q_work: r2(tqw) },
       pct: { rev_cum: ratio(rev, tr), q_cum: ratio(q, tq), rev_day: ratio(rev, trw), q_day: ratio(q, tqw) },
       main_cause: lost >= 0.5 && days[cause[0]] > 0 ? cause[1] : null,
+      seq: Array.from({ length: Math.max(rangeDays(from, until), 0) }, (_, i) => {
+        const d = new Date(Date.parse(from) + i * 86400_000).toISOString().slice(0, 10)
+        return SEQ_CODE[g.find((x) => x.date === d)?.day_type ?? ""] ?? "-"
+      }).join(""),
     })
   }
   return out
+}
+
+// ── trucks by status per day (user 6/12/69: "LineChart จำนวนรถวิ่งงาน แยกเป็นสถานะ รายวัน และเฉลี่ย") ──
+const SEQ_CODE: Record<string, string> = { work: "W", repair: "R", leave: "L", idle: "I", recruit: "S", none: "N" }
+export const STATUS_LINES = [
+  { k: "W", label: "วิ่งงาน", color: "#3e63dd" }, { k: "R", label: "ซ่อม", color: "#e5484d" }, { k: "L", label: "ลา", color: "#f76b15" },
+  { k: "I", label: "ว่าง OP", color: "#8e4ec6" }, { k: "S", label: "รอสรรหา", color: "#12a594" }, { k: "N", label: "ไม่ลงสถานะ", color: "#8b8d98" },
+] as const
+export type StatusPoint = { date: string } & Record<string, number>
+
+/** trucks per status per day for the trucks on screen, plus each status's average per day */
+export function statusSeries(trucks: RoundDoc[], start: string): { points: StatusPoint[]; avg: Record<string, number> } {
+  const n = Math.max(0, ...trucks.map((t) => t.seq?.length ?? 0))
+  const points: StatusPoint[] = Array.from({ length: n }, (_, i) => {
+    const p = { date: new Date(Date.parse(start) + i * 86400_000).toISOString().slice(0, 10) } as StatusPoint
+    for (const s of STATUS_LINES) p[s.k] = 0
+    return p
+  })
+  for (const t of trucks) [...(t.seq ?? "")].forEach((c, i) => { if (c in points[i]) points[i][c] += 1 })
+  const avg = Object.fromEntries(STATUS_LINES.map((s) => [s.k, n ? points.reduce((a, p) => a + p[s.k], 0) / n : 0]))
+  return { points, avg }
+}
+
+// ── trucks above / at / below target (user 6/12/69) — "at" = 95–105%, so "below" (< 95%) matches the table's ▼ + ◆ ──
+export const TARGET_MIX = [
+  { k: "over", label: "เกินเป้า", hint: "มากกว่า 105%", color: "#30a46c" },
+  { k: "at", label: "ถึงเป้า", hint: "95–105%", color: "#3e63dd" },
+  { k: "under", label: "ต่ำกว่าเป้า", hint: "ต่ำกว่า 95%", color: "#e5484d" },
+] as const
+export type MixKey = (typeof TARGET_MIX)[number]["k"]
+/** each group split by the truck's main day status ("แยกสถานะ"): วิ่งครบ = lost under half a day, else its main cause */
+export const MIX_CAUSES = ["วิ่งครบ", "ซ่อม", "ลา", "ว่าง OP", "รอสรรหา", "ไม่ลงสถานะ"] as const
+export function targetMix(trucks: RoundDoc[]): { counts: Record<MixKey, number>; noTarget: number; byCause: Record<MixKey, Record<string, number>> } {
+  const counts: Record<MixKey, number> = { over: 0, at: 0, under: 0 }
+  const byCause = Object.fromEntries(TARGET_MIX.map((m) => [m.k, Object.fromEntries(MIX_CAUSES.map((c) => [c, 0]))])) as Record<MixKey, Record<string, number>>
+  let noTarget = 0
+  for (const t of trucks) {
+    const p = t.pct.rev_cum
+    if (!t.target.rev_round || p == null) { noTarget++; continue }
+    const v = Math.round(p * 1000) / 1000 // same rounding as the % shown (one decimal)
+    const k: MixKey = v > 1.05 ? "over" : v >= 0.95 ? "at" : "under"
+    counts[k]++
+    const c = t.main_cause ?? "วิ่งครบ"
+    byCause[k][c] = (byCause[k][c] ?? 0) + 1
+  }
+  return { counts, noTarget, byCause }
+}
+
+// ── status strip (user 6/12/69: การ์ดสถานะ 5 ช่อง; เทียบเดือนก่อนตัดออกตามที่สั่ง) ──
+export const MIX_STRIP = [
+  { k: "run", label: "วิ่งงาน", codes: ["W"] },
+  { k: "repair", label: "ซ่อม", codes: ["R"] },
+  { k: "recruit", label: "รอสรรหา", codes: ["S"] },
+  { k: "leave", label: "ลา", codes: ["L"] },
+  { k: "other", label: "อื่นๆ", codes: ["I", "N"], hint: "ว่าง OP + ไม่ลงสถานะ" },
+] as const
+export type StripCell = { k: string; label: string; trucks: number; share: number }
+/** average trucks a day in each status and its share of all trucks with a status that day (from the truck rows' letters) */
+export function statusStrip(trucks: RoundDoc[]): { cells: StripCell[]; total: number } | null {
+  const days = Math.max(0, ...trucks.map((t) => t.seq?.length ?? 0))
+  if (!days) return null
+  const n: Record<string, number> = {}
+  for (const t of trucks) for (const c of t.seq ?? "") n[c] = (n[c] ?? 0) + 1
+  const sum = MIX_STRIP.reduce((s, m) => s + m.codes.reduce((a, c) => a + (n[c] ?? 0), 0), 0)
+  const cells = MIX_STRIP.map((m) => {
+    const v = m.codes.reduce((a, c) => a + (n[c] ?? 0), 0)
+    return { k: m.k, label: m.label, trucks: v / days, share: sum ? v / sum : 0 }
+  })
+  return { cells, total: sum / days }
+}
+
+// ── target / actual gauges (user 6/12/69: "เพิ่มภาพรวม Target/Actual ใช้เป็น chart เกจวัด") ──
+/** Q isn't counted for โม่เล็ก and UMO (UMO is paid per trip) — same rule as the table */
+export const noQTruck = (d: Pick<RoundDoc, "truck_type" | "fleet">) => isSmall(d) || d.fleet === "UMO"
+export type GaugeSum = { target: number; actual: number; trucks: number }
+/** revenue and Q totals over the trucks on screen; only trucks with a target count, so % = actual ÷ target is fair */
+export function gaugeTotals(trucks: RoundDoc[]): { rev: GaugeSum; q: GaugeSum } {
+  const rev = { target: 0, actual: 0, trucks: 0 }, q = { target: 0, actual: 0, trucks: 0 }
+  for (const t of trucks) {
+    if (t.target.rev_round > 0) { rev.target += t.target.rev_round; rev.actual += t.actual.rev; rev.trucks++ }
+    if (!noQTruck(t) && t.target.q_round > 0) { q.target += t.target.q_round; q.actual += t.actual.q; q.trucks++ }
+  }
+  return { rev, q }
+}
+
+/**
+ * Round docs built before the build wrote `seq` (user 6/12/69: "ต้องเพิ่มข้อมูล Truck Avail ด้วย"): rebuild each truck's
+ * letters from the daily docs, start → min(end, data_until), the same rule as the build's day_seq. Trucks that have one keep it.
+ */
+export function fillSeq(rows: RoundDoc[], daily: Pick<DailyDoc, "plate" | "date" | "day_type">[]): RoundDoc[] {
+  if (!rows.some((d) => d.level === "truck" && d.seq == null)) return rows
+  const by = new Map<string, Map<string, string>>()
+  for (const d of daily) (by.get(d.plate) ?? by.set(d.plate, new Map()).get(d.plate)!).set(d.date, d.day_type)
+  return rows.map((t) => {
+    if (t.level !== "truck" || t.seq != null || !t.plate) return t
+    const until = t.data_until && t.data_until < t.end ? t.data_until : t.end
+    const days = by.get(t.plate)
+    const n = Math.max(rangeDays(t.start, until), 0)
+    const seq = Array.from({ length: n }, (_, i) => {
+      const d = new Date(Date.parse(t.start) + i * 86400_000).toISOString().slice(0, 10)
+      return SEQ_CODE[days?.get(d) ?? ""] ?? "-"
+    }).join("")
+    return { ...t, seq }
+  })
+}
+
+// ── trip target (user 6/12/69: "เพิ่มเป้า เที่ยวงาน วันละ 4 เที่ยว") — per working day, so repair / leave days don't count ──
+export const TRIPS_PER_DAY = 4
+export const tripTarget = (d: Pick<RoundDoc, "days">) => (d.days.work ?? 0) * TRIPS_PER_DAY
+export const tripPct = (d: Pick<RoundDoc, "days" | "actual">) => { const t = tripTarget(d); return t > 0 ? d.actual.trips / t : null }
+
+
+// ── overall target from the budget sheet (user 6/12/69: "ตัวเลขต้องโชว์ อิงจาก target ตรงนี้เป็นหลักเสมอ") ──
+const daysInMonth = (ym: string) => { const [y, m] = ym.split("-").map(Number); return new Date(Date.UTC(y, m, 0)).getUTCDate() }
+/** share of each month a period covers: 1–31 Oct → {2026-10: 1}; 1–3 Dec → {2026-12: 3/31} */
+export function monthShares(from: string, to: string): Record<string, number> {
+  const out: Record<string, number> = {}
+  if (to < from) return out
+  for (let t = Date.parse(from); t <= Date.parse(to); t += 86400_000) {
+    const ym = new Date(t).toISOString().slice(0, 7)
+    out[ym] = (out[ym] ?? 0) + 1
+  }
+  for (const ym in out) out[ym] = out[ym] === daysInMonth(ym) ? 1 : out[ym] / daysInMonth(ym)
+  return out
+}
+export type BudgetGauge = GaugeSum & { budgetTrucks: number }
+/**
+ * Revenue and Q target for a period, from the sheet's row totals pro-rated by days, for the Fleet / ML·MS chosen.
+ * Q: Mixer L rows except UMO (paid per trip), Q per truck × trucks. Actual = every truck in the same scope, with or
+ * without its own target, so it matches the monthly deck (ม.ค.–ส.ค. checked to within 0.1 point).
+ * null when a filter the sheet can't split is on (บริษัท/ร่วม, แพล้นท์, ▼◆●, search) — the page then falls back to per-truck targets.
+ */
+export function budgetGauge(budget: BudgetRow[], trucks: RoundDoc[], period: { from: string; to: string }, f: Filters): { rev: BudgetGauge; q: BudgetGauge } | null {
+  if (!budget.length || f.owner !== "all" || f.plant || f.tones.length || f.q.trim()) return null
+  const sz = f.size ?? "all"
+  const inScope = (fleet: string, type: string) => (!f.fleet || fleet === f.fleet) && (sz === "all" || (type === "MIXS") === (sz === "MS"))
+  const share = monthShares(period.from, period.to)
+  const rows = budget.filter((b) => share[b.month] && inScope(b.fleet, b.truck_type))
+  if (!rows.length) return null
+  const rev = { target: 0, actual: 0, trucks: 0, budgetTrucks: 0 }, q = { target: 0, actual: 0, trucks: 0, budgetTrucks: 0 }
+  const months = Object.keys(share).filter((m) => rows.some((b) => b.month === m))
+  const last = months.sort().at(-1)
+  for (const b of rows) {
+    rev.target += b.rev_total * share[b.month]
+    if (b.month === last) rev.budgetTrucks += b.trucks
+    if (b.truck_type === "MIXB" && b.fleet !== "UMO" && b.q_per_truck) {
+      q.target += b.q_per_truck * b.trucks * share[b.month]
+      if (b.month === last) q.budgetTrucks += b.trucks
+    }
+  }
+  for (const t of trucks) {
+    const type = isSmall(t) ? "MIXS" : "MIXB"
+    if (!inScope(t.fleet ?? "", type)) continue
+    rev.actual += t.actual.rev; rev.trucks++
+    if (!noQTruck(t)) { q.actual += t.actual.q; q.trucks++ }
+  }
+  return { rev, q }
 }
