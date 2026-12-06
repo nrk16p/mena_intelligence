@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { allowlist, canSee, fmtCell, matrixRows, plantsOf, isStale, pctTone, roundTabs, suggestions, tableRows, type RoundDoc } from "@/lib/lkb-delivery"
+import { allowlist, canSee, fmtCell, flatRows, matrixRows, totalsFor, plantsOf, isStale, pctTone, roundTabs, suggestions, tableRows, rangeTrucks, monthsBetween, rangeDays, type DailyDoc, type RoundDoc } from "@/lib/lkb-delivery"
 
 const base = {
   month: "2026-11", round: "r4", start: "2026-11-01", end: "2026-11-30", data_until: "2026-11-30", complete: true, cal_days: 30,
@@ -109,5 +109,52 @@ describe("search", () => {
     const r = matrixRows(ROWS, "all", "", "", new Set(["ASIA"]), false, "ASIA")
     expect(r.every((x) => x.kind !== "team")).toBe(true)
     expect(r.filter((x) => x.kind === "truck").every((x) => x.doc.fleet === "ASIA")).toBe(true)
+  })
+})
+
+describe("flat table", () => {
+  const f = { level: "truck" as const, owner: "all" as const, fleet: "", plant: "", tones: [] as string[], q: "" }
+  it("truck level lists every truck, filters narrow it", () => {
+    expect(flatRows(ROWS, f)).toHaveLength(3)
+    expect(flatRows(ROWS, { ...f, fleet: "ASIA" }).map((r) => r.plate)).toEqual(["A1", "A2"])
+    expect(flatRows(ROWS, { ...f, tones: ["bad"] }).map((r) => r.plate)).toEqual(["A2", "S1"])
+  })
+  it("fleet level adds up only the trucks that pass a status filter", () => {
+    const r = flatRows(ROWS, { ...f, level: "fleet", tones: ["bad"] })
+    expect(r.find((x) => x.label === "ASIA")!.doc.actual.rev).toBe(70)
+  })
+  it("totals follow the filters", () => {
+    const t = totalsFor(ROWS, { ...f, fleet: "ASIA" })
+    expect(t.map((x) => x.ty)).toEqual(["MIXB"])
+    expect(t[0].doc.actual.rev).toBe(160)
+  })
+})
+
+describe("date range", () => {
+  const day = (date: string, o: Partial<DailyDoc> = {}): DailyDoc => ({ plate: "P1", date, month: date.slice(0, 7), day_type: "work", work_frac: 1,
+    fleet: "SCCO", truck_type: "MIXB", plant: "A", owner: "company", truck_no: "T1", trips: 2, tickets: 2, q: 10, rev: 1000, unpriced_trips: 0,
+    tgt_rev_cal: 900, tgt_rev_work: 900, tgt_q_cal: 9, tgt_q_work: 9, ...o })
+  const daily = [day("2026-11-29"), day("2026-11-30", { day_type: "repair", work_frac: 0, trips: 0, tickets: 0, q: 0, rev: 0, plant: "B", tgt_rev_work: 0, tgt_q_work: 0 }),
+    day("2026-12-01", { plant: "B" }), day("2026-12-02", { plant: "B" }), day("2026-12-05", { plate: "P2", owner: "partner" })]
+
+  it("adds up only the days inside the range, across months", () => {
+    const [t] = rangeTrucks(daily, "2026-11-30", "2026-12-02")
+    expect(rangeTrucks(daily, "2026-11-30", "2026-12-02")).toHaveLength(1)
+    expect(t.actual.rev).toBe(2000)
+    expect(t.target.rev_round).toBe(2700)
+    expect(t.pct.rev_cum).toBeCloseTo(2000 / 2700)
+    expect(t.days).toMatchObject({ work: 2, repair: 1, lost: 1 })
+    expect(t.main_cause).toBe("ซ่อม")
+    expect(t.plant).toBe("B") // worked most there
+    expect(t.data_until).toBe("2026-12-02")
+  })
+  it("marks a range that runs past the data as not complete", () => {
+    const [t] = rangeTrucks(daily.filter((d) => d.plate === "P1"), "2026-12-01", "2026-12-04")
+    expect(t.data_until).toBe("2026-12-02")
+    expect(t.complete).toBe(false)
+  })
+  it("months a range touches and its length", () => {
+    expect(monthsBetween("2026-11-30", "2027-01-02")).toEqual(["2026-11", "2026-12", "2027-01"])
+    expect(rangeDays("2026-11-30", "2026-12-02")).toBe(3)
   })
 })

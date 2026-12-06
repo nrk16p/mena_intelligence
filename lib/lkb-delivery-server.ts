@@ -4,7 +4,7 @@ import { authOptions } from "@/lib/auth"
 import { getUserPermissions } from "@/lib/permissions"
 import type { Filter } from "mongodb"
 import clientPromise from "@/lib/mongo"
-import { COL_META, COL_ROUND, DB, allowlist, canSee, type Meta, type OwnerScope, type Round, type RoundDoc, type Scorecard } from "@/lib/lkb-delivery"
+import { COL_DAILY, COL_META, COL_ROUND, DAILY_FIELDS, DB, allowlist, canSee, monthsBetween, rangeTrucks, type DailyDoc, type Meta, type OwnerScope, type Round, type RoundDoc, type Scorecard } from "@/lib/lkb-delivery"
 
 /** Local preview without Google sign-in: only when NOT production and LKB_DEV_NOAUTH=1. */
 export const devNoAuth = () => process.env.NODE_ENV !== "production" && process.env.LKB_DEV_NOAUTH === "1"
@@ -22,7 +22,7 @@ export async function lkbUser(): Promise<{ email: string } | null> {
 export const MONTH_RE = /^\d{4}-\d{2}$/
 
 /** Local preview only: LKB_DEV_FILE = the build's --out JSON ({meta: Meta[], rounds: RoundDoc[]}). Never in production. */
-function devFile(): { meta: Meta[]; rounds: RoundDoc[] } | null {
+function devFile(): { meta: Meta[]; rounds: RoundDoc[]; daily?: DailyDoc[] } | null {
   const f = process.env.LKB_DEV_FILE
   if (process.env.NODE_ENV === "production" || !f || !fs.existsSync(f)) return null
   return JSON.parse(fs.readFileSync(f, "utf8"))
@@ -56,4 +56,35 @@ export async function readScorecard(month: string | null, round: Round, owner: O
   const m = pickMonth(month, months)
   if (!m || !meta) return { months, card: null }
   return { months, card: { month: m, round, owner, meta, rows: rows.map(allowlist) } }
+}
+
+/**
+ * Any date range (≤ RANGE_MAX_DAYS, checked by the route): truck rows added up from analytics.lkb_delivery_daily.
+ * Read-only and bounded: index (month, plate) narrows to the months touched, projection keeps only the fields summed,
+ * maxTimeMS caps it. About 16k docs a month, so two months stay well under the limit.
+ */
+export async function readRange(from: string, to: string, owner: OwnerScope): Promise<{ months: string[]; card: Scorecard | null }> {
+  const dev = devFile()
+  const touched = monthsBetween(from, to)
+  let months: string[]
+  let metas: Meta[]
+  let daily: DailyDoc[]
+  if (dev) {
+    months = dev.meta.map((m) => m._id).sort().reverse()
+    metas = dev.meta.filter((m) => touched.includes(m._id))
+    daily = (dev.daily ?? []).filter((d) => d.date >= from && d.date <= to)
+  } else {
+    const db = (await clientPromise).db(DB)
+    months = (await db.collection<Meta>(COL_META).find({}, { projection: { _id: 1 }, maxTimeMS: 10000 }).sort({ _id: -1 }).limit(24).toArray()).map((d) => d._id)
+    metas = await db.collection<Meta>(COL_META).find({ _id: { $in: touched } }, { maxTimeMS: 10000 }).toArray()
+    const projection = Object.fromEntries([...DAILY_FIELDS.map((k) => [k, 1]), ["_id", 0]])
+    daily = await db.collection<DailyDoc>(COL_DAILY)
+      .find({ month: { $in: touched }, date: { $gte: from, $lte: to } } as Filter<DailyDoc>, { projection, maxTimeMS: 15000 })
+      .limit(40000).toArray() as DailyDoc[]
+  }
+  // the newest month touched speaks for freshness (ticket_until, late fleets)
+  const meta = metas.sort((a, b) => b._id.localeCompare(a._id))[0] ?? null
+  if (!meta) return { months, card: null }
+  const rows = rangeTrucks(daily, from, to).filter((d) => owner === "all" || d.owner === owner)
+  return { months, card: { month: to.slice(0, 7), round: "r4", owner, meta, rows: rows.map(allowlist), range: { from, to } } }
 }

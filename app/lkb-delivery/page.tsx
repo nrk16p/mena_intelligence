@@ -1,29 +1,27 @@
 "use client"
 
 import { useEffect, useMemo, useRef, useState } from "react"
-import { ChevronDown, ChevronRight, Download, Search, X } from "lucide-react"
-import { HEADS, ROUND_LABEL, ddmm, fmtDelta, fmtMoney, fmtNum, isStale, matrixRows, monthLabel, pctTone, roundTabs, suggestions, tableRows, type MRow, type OwnerScope, type Round, type RoundDoc, type Scorecard, type Suggest } from "@/lib/lkb-delivery"
+import { ArrowDown, ArrowUp, CalendarDays, Download, Search, X } from "lucide-react"
+import {
+  RANGE_MAX_DAYS, ROUND_LABEL, ddmm, rangeDays, fleetsOf, flatRows, fmtDelta, fmtMoney, fmtNum, isStale, monthLabel, pctTone, plantsOf, roundTabs, suggestions,
+  type Filters, type FlatRow, type Level, type OwnerScope, type Round, type RoundDoc, type Scorecard, type Suggest,
+} from "@/lib/lkb-delivery"
 import { downloadXlsx } from "@/app/loss-making-truck/excel"
 
 /**
- * ผลงานจัดส่งลาดกระบัง — one table (user 6/12/69: "แค่เป็น table พอ"), shaped like a Power BI matrix: totals on top,
- * one stepped column Fleet ▸ แพล้นท์ ▸ คัน that folds, % เป้า with a status icon, signed Δ and a sparkline per row.
- * Fits a laptop or tablet without sideways scrolling (user 6/12/69): columns drop by the table's own width (container
- * queries), and the lost-day breakdown sits behind "รายละเอียด". The Excel button still writes the flat list.
+ * ผลงานจัดส่งลาดกระบัง — one flat table driven by filters (user 6/12/69: "ไม่ต้องหุบ เน้นกรอง filter แทน").
+ * One row per truck with Fleet as its own column; no level switch ("ดูราย" removed, user 6/12/69). Narrow it with Fleet,
+ * แพล้นท์, บริษัท/ร่วม, สถานะ and search (total cards taken off for now, user 6/12/69). Period = a round tab or any
+ * date range (ตั้งแต่–ถึง, ≤ 62 days); it opens on this month up to the last day with data (user 6/12/69). Revenue and Q read
+ * "เป้า / จริง (%)"; days sit under "สถานะวันทำงาน". Fits a laptop or tablet without sideways scrolling (container queries).
  */
 type Api = { success: boolean; months: string[]; data: Scorecard | null; error?: string }
 type Tone = ReturnType<typeof pctTone>
+type DayKey = keyof RoundDoc["days"]
 
-const ROW_BG: Record<MRow["kind"], string> = {
-  team: "bg-blue-50 font-semibold dark:bg-[#132036]",
-  fleet: "bg-gray-50 font-semibold dark:bg-[#1a1c25]",
-  plant: "bg-white font-medium dark:bg-[#0d0f18]",
-  truck: "bg-white dark:bg-[#0d0f18]",
-}
-const TONE_TXT: Record<Tone, string> = { good: "text-emerald-700 dark:text-emerald-400", warn: "text-amber-700 dark:text-amber-400", bad: "text-red-600 dark:text-red-400", none: "text-gray-400" }
-const TONE_HEX: Record<Tone, string> = { good: "#18794e", warn: "#ad5700", bad: "#dc2626", none: "#9ca3af" }
+const TONE_TXT: Record<Tone, string> = { good: "text-emerald-700 dark:text-emerald-400", warn: "text-amber-700 dark:text-amber-400", bad: "text-red-600 dark:text-red-400", none: "text-gray-500" }
 const ICON: Record<Tone, string> = { good: "●", warn: "◆", bad: "▼", none: "" }
-const ICON_TITLE: Record<Tone, string> = { good: "ถึงเป้า (95% ขึ้นไป)", warn: "เฝ้าดู (80–95%)", bad: "ต่ำกว่าเป้า (ต่ำกว่า 80%)", none: "ไม่มีเป้า" }
+const TONE_LABEL: Record<Tone, string> = { good: "ถึงเป้า 95%+", warn: "80–95%", bad: "ต่ำกว่า 80%", none: "ไม่มีเป้า" }
 const OWNER_TAG: Record<string, string> = {
   บริษัท: "border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-300",
   ร่วม: "border-purple-200 bg-purple-50 text-purple-700 dark:border-purple-900 dark:bg-purple-950/40 dark:text-purple-300",
@@ -31,143 +29,87 @@ const OWNER_TAG: Record<string, string> = {
 const BOX = "rounded-lg border border-gray-200 bg-white dark:border-white/10 dark:bg-[#14161f]"
 const SEG_ON = "bg-blue-600 text-white"
 const SEG_OFF = "text-gray-700 hover:bg-gray-50 dark:text-gray-300 dark:hover:bg-white/5"
-
-/** Columns. `show` = container-query class that turns the column on once the table is wide enough; `detail` = only with รายละเอียด. */
-type Col = { h: string; title?: string; show?: string; detail?: boolean; left?: boolean }
-const COLS: Col[] = [
-  { h: "% เป้า", title: "ยอดจริง ÷ เป้า (รายได้สะสมในรอบ)" },
-  { h: "ขาด/เกิน ฿", title: "ยอดจริง − เป้า" },
-  { h: "Trend", title: "รายได้สะสมรายวัน เทียบเป้าสะสม (เส้นประ)", show: "@xl:table-cell", left: true },
-  { h: "ยอดจริง / เป้า ฿", show: "@3xl:table-cell" },
-  { h: "Q", title: "คิวที่ส่ง (โม่ใหญ่)", show: "@4xl:table-cell" },
-  { h: "วันทำงาน", show: "@4xl:table-cell" },
-  { h: "วันเสีย", title: "วันในรอบ − วันทำงาน", show: "@lg:table-cell" },
-  { h: "สาเหตุหลัก", show: "@xl:table-cell", left: true },
-  { h: "เที่ยว", detail: true },
-  { h: "Q เป้า", detail: true },
-  { h: "ซ่อม", detail: true },
-  { h: "ลา", detail: true },
-  { h: "ว่าง OP", detail: true },
-  { h: "รอสรรหา", detail: true },
-  { h: "ไม่ลงสถานะ", detail: true },
+const DAYS: { k: DayKey; h: string; cause?: string }[] = [
+  { k: "work", h: "วันทำงาน" }, { k: "repair", h: "วันซ่อม", cause: "ซ่อม" }, { k: "leave", h: "วันลา", cause: "ลา" },
+  { k: "idle", h: "วันว่าง OP", cause: "ว่าง OP" }, { k: "recruit", h: "วันรอสรรหา", cause: "รอสรรหา" }, { k: "no_status", h: "ไม่ลงสถานะ", cause: "ไม่ลงสถานะ" },
 ]
-const colCls = (c: Col) => (c.detail ? "" : c.show ? `hidden ${c.show}` : "")
-const num = (v: number, d = 0) => (v ? fmtNum(v, v % 1 && d ? d : 0) : "")
-const CAUSES: [keyof RoundDoc["days"], string][] = [["repair", "ซ่อม"], ["leave", "ลา"], ["idle", "ว่าง OP"], ["recruit", "รอสรรหา"], ["no_status", "ไม่ลงสถานะ"]]
+// container-query classes: a column turns on once the table area is wide enough
+const SHOW = { money: "@2xl:inline", delta: "@5xl:table-cell", q: "@4xl:table-cell", days: "@xl:table-cell" }
 
-/** cumulative actual (solid) against cumulative target (dashed) — falling behind shows as a widening gap */
-function Spark({ s, tone, w = 76, h = 18 }: { s?: RoundDoc["spark"]; tone: Tone; w?: number; h?: number }) {
-  if (!s || s.rev.length < 2) return null
-  const cum = (a: number[]) => a.reduce<number[]>((o, v) => [...o, (o.at(-1) ?? 0) + v], [])
-  const a = cum(s.rev), t = cum(s.tgt)
-  const max = Math.max(...a, ...t, 1), n = a.length - 1
-  const path = (v: number[]) => v.map((y, i) => `${i ? "L" : "M"}${((i / n) * w).toFixed(1)},${(h - 1 - (y / max) * (h - 2)).toFixed(1)}`).join("")
-  return (
-    <svg width={w} height={h} className="inline-block align-middle" role="img" aria-label="รายได้สะสมเทียบเป้าสะสม">
-      {t.at(-1)! > 0 && <path d={path(t)} fill="none" stroke="#9ca3af" strokeWidth={1} strokeDasharray="2 2" />}
-      <path d={path(a)} fill="none" stroke={TONE_HEX[tone]} strokeWidth={1.5} />
-    </svg>
-  )
+type SortKey = "name" | "fleet" | "pct" | "delta" | "q" | DayKey
+const gap = (d: RoundDoc) => (d.target.rev_round ? d.actual.rev - d.target.rev_round : Infinity)
+const SORTERS: Record<SortKey, (r: FlatRow) => number | string> = {
+  name: (r) => r.label, fleet: (r) => r.fleet, pct: (r) => r.doc.pct.rev_cum ?? 9, delta: (r) => gap(r.doc), q: (r) => r.doc.pct.q_cum ?? 9,
+  work: (r) => r.doc.days.work, repair: (r) => r.doc.days.repair, leave: (r) => r.doc.days.leave, idle: (r) => r.doc.days.idle,
+  recruit: (r) => r.doc.days.recruit, no_status: (r) => r.doc.days.no_status, lost: (r) => r.doc.days.lost,
 }
+const noQ = (d: RoundDoc) => d.truck_type === "MIXS" || !!d.fleet?.startsWith("(Mixer S)") || d.fleet === "UMO" // UMO paid per trip
+const pctTxt = (p: number | null) => (p == null ? "—" : `${(p * 100).toFixed(1)}%`)
 
-function Row({ r, onToggle, detail, late, divide }: { r: MRow; onToggle: (id: string) => void; detail: boolean; late?: string; divide?: boolean }) {
+function Row({ r, late }: { r: FlatRow; late?: string }) {
   const d = r.doc
-  const noQ = d.truck_type === "MIXS" || !!d.fleet?.startsWith("(Mixer S)") || d.fleet === "UMO" // UMO is paid per trip, no Q
   const tone = pctTone(d.pct.rev_cum)
   const hasT = d.target.rev_round > 0
-  const delta = d.actual.rev - d.target.rev_round
-  const exact = r.kind === "truck" || r.kind === "plant"
-  const td = "whitespace-nowrap px-2 py-1.5 text-right"
-  const causeTip = CAUSES.filter(([k]) => d.days[k]).map(([k, l]) => `${l} ${fmtNum(d.days[k])}`).join(" · ")
+  const exact = r.level !== "fleet"
   const money = exact ? fmtNum : fmtMoney
+  const td = "whitespace-nowrap px-2 py-1.5 text-right"
   const name = (
-    <span className="flex min-w-0 items-center gap-1">
-      {r.kids ? (r.open ? <ChevronDown className="size-3.5 shrink-0 text-gray-500" /> : <ChevronRight className="size-3.5 shrink-0 text-gray-500" />) : <span className="inline-block w-3.5 shrink-0" />}
-      <span className="truncate">{r.label}</span>
-      {r.kind === "truck" && r.plate !== r.label && <span className="hidden shrink-0 text-[12px] font-normal text-gray-500 @lg:inline">{r.plate}</span>}
-      {r.owner && <span className={`shrink-0 rounded border px-1 py-px text-[11px] font-normal ${OWNER_TAG[r.owner]}`}>{r.owner}</span>}
-      {r.kind !== "truck" && r.kind !== "team" && <span className="shrink-0 text-[12px] font-normal text-gray-500">{d.trucks} คัน</span>}
-      {late && <span className="shrink-0 rounded bg-amber-50 px-1 py-px text-[11px] font-normal text-amber-800 dark:bg-amber-950/40 dark:text-amber-300" title="ตั๋ว Fleet นี้ยังมาไม่ครบ % อาจต่ำกว่าจริง">ตั๋วถึง {ddmm(late)}</span>}
-    </span>
+    <>
+      <span className="flex min-w-0 items-center gap-1">
+        <span className={`font-medium shrink-0`}>{r.label}</span>
+        {r.plate && r.plate !== r.label && <span className="hidden min-w-0 truncate text-[12px] text-gray-500 @6xl:inline">{r.plate}</span>}
+        {r.owner && <span className={`shrink-0 rounded border px-1 py-px text-[11px] ${OWNER_TAG[r.owner]}`}>{r.owner}</span>}
+      </span>
+      <span className="block truncate text-[11px] text-gray-500">{r.sub}</span>
+    </>
   )
   return (
-    <tr className={`border-b border-gray-100 dark:border-white/6 ${divide ? "border-t-2 border-t-gray-300 dark:border-t-white/20" : ""} ${ROW_BG[r.kind]} hover:bg-blue-50/40 dark:hover:bg-white/5`}>
-      <th scope="row" className="sticky left-0 z-[1] max-w-[46vw] bg-inherit px-2 py-1.5 text-left font-[inherit] @lg:max-w-[300px]" style={{ paddingLeft: 6 + r.depth * 16 }}>
-        {r.kids
-          ? <button type="button" aria-expanded={r.open} onClick={() => onToggle(r.id)} className="flex w-full min-w-0 rounded text-left focus-visible:outline-2 focus-visible:outline-blue-500">{name}</button>
-          : name}
+    <tr className="group border-b border-gray-100 bg-white hover:bg-blue-50/40 dark:border-white/6 dark:bg-[#0d0f18] dark:hover:bg-white/5">
+      <td className="whitespace-nowrap py-1.5 pr-1 pl-2.5 text-left text-gray-700 dark:text-gray-300"><span className="block max-w-[88px] truncate @3xl:max-w-[150px]" title={r.fleet}>{r.fleet}</span>
+        {late && <span className="mt-0.5 inline-block rounded bg-amber-50 px-1 py-px text-[11px] text-amber-800 dark:bg-amber-950/40 dark:text-amber-300" title="ตั๋ว Fleet นี้ยังมาไม่ครบ % อาจต่ำกว่าจริง">ตั๋วถึง {ddmm(late)}</span>}</td>
+      <th scope="row" className="min-w-[104px] max-w-[46vw] bg-inherit px-2.5 py-1.5 text-left font-normal @lg:max-w-[280px]">
+        {name}
       </th>
-      <td className={`${td} font-medium ${TONE_TXT[tone]}`} title={ICON_TITLE[tone]}>
-        {d.pct.rev_cum == null ? "—" : <><span className="mr-1 text-[10px]" aria-hidden>{ICON[tone]}</span>{(d.pct.rev_cum * 100).toFixed(1)}%</>}
-      </td>
-      <td className={`${td} ${hasT ? TONE_TXT[tone] : "text-gray-500"}`}>{hasT ? fmtDelta(delta, !exact) : "—"}</td>
-      <td className={`${colCls(COLS[2])} px-2 py-1`}><Spark s={d.spark} tone={tone} /></td>
-      <td className={`${colCls(COLS[3])} ${td}`} title={d.actual.unpriced_trips ? `รอคิดราคา ${d.actual.unpriced_trips} เที่ยว` : undefined}>
-        {money(d.actual.rev)}{d.actual.unpriced_trips > 0 ? <span className="text-[11px] text-amber-700 dark:text-amber-400" aria-label={`รอคิดราคา ${d.actual.unpriced_trips} เที่ยว`}>*</span> : null}
-        <span className="text-gray-500"> / {hasT ? money(d.target.rev_round) : "—"}</span>
-      </td>
-      <td className={`${colCls(COLS[4])} ${td}`}>{noQ ? "" : num(Math.round(d.actual.q))}</td>
-      <td className={`${colCls(COLS[5])} ${td}`}>{fmtNum(d.days.work, d.days.work % 1 ? 1 : 0)}</td>
-      <td className={`${colCls(COLS[6])} ${td} font-medium`}>{num(d.days.lost, 1)}</td>
-      <td className={`${colCls(COLS[7])} whitespace-nowrap px-2 py-1.5`} title={causeTip || undefined}>
-        {d.main_cause && <span className="rounded border border-orange-200 bg-orange-50 px-1.5 py-px text-[11px] text-orange-800 dark:border-orange-900 dark:bg-orange-950/40 dark:text-orange-300">{d.main_cause}</span>}
-      </td>
-      {detail && <>
-        <td className={td}>{fmtNum(d.actual.trips)}</td>
-        <td className={`${td} text-gray-500`}>{noQ || !d.target.q_round ? "" : fmtNum(d.target.q_round)}</td>
-        {CAUSES.map(([k]) => <td key={k} className={`${td} text-gray-500`}>{num(d.days[k])}</td>)}
-      </>}
-    </tr>
-  )
-}
-
-/** รวมโม่ใหญ่ / รวมโม่เล็ก as cards above the table (user 6/12/69: "ทำออกมาเป็น card") */
-function TotalCard({ r }: { r: MRow }) {
-  const d = r.doc
-  const tone = pctTone(d.pct.rev_cum)
-  const hasT = d.target.rev_round > 0
-  const delta = d.actual.rev - d.target.rev_round
-  const causeTip = CAUSES.filter(([k]) => d.days[k]).map(([k, l]) => `${l} ${fmtNum(d.days[k])}`).join(" · ")
-  return (
-    <div className={`${BOX} rounded-2xl px-4 py-3`}>
-      <div className="flex items-center gap-2 text-[13px] text-gray-500">
-        <span className="font-medium text-gray-700 dark:text-gray-300">{r.label}</span>
-        <span>{fmtNum(d.trucks)} คัน</span>
-        <span className="flex-1" />
-        <Spark s={d.spark} tone={tone} w={110} h={26} />
-      </div>
-      <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-1" style={{ fontVariantNumeric: "tabular-nums" }}>
-        <span className={`text-[28px] font-semibold leading-none ${TONE_TXT[tone]}`} title={ICON_TITLE[tone]}>
-          {d.pct.rev_cum == null ? "—" : <><span className="mr-1 align-middle text-[14px]" aria-hidden>{ICON[tone]}</span>{(d.pct.rev_cum * 100).toFixed(1)}%</>}
+      <td className={td} title={d.actual.unpriced_trips ? `รอคิดราคา ${d.actual.unpriced_trips} เที่ยว` : TONE_LABEL[tone]}>
+        <span className={`hidden text-gray-500 ${SHOW.money}`}>{hasT ? money(d.target.rev_round) : "—"} / </span>
+        <span className={`hidden ${SHOW.money}`}>{money(d.actual.rev)}</span>
+        {d.actual.unpriced_trips > 0 && <span className="text-[11px] text-amber-700 dark:text-amber-400" aria-label={`รอคิดราคา ${d.actual.unpriced_trips} เที่ยว`}>*</span>}
+        <span className={`ml-1 font-medium ${TONE_TXT[tone]}`}>
+          <span className={`hidden ${SHOW.money}`}>(</span><span className="text-[10px]" aria-hidden>{ICON[tone]}</span>{pctTxt(d.pct.rev_cum)}<span className={`hidden ${SHOW.money}`}>)</span>
         </span>
-        {hasT && <span className={`text-[15px] font-medium ${TONE_TXT[tone]}`}>{fmtDelta(delta)}</span>}
-        <span className="text-[13px] text-gray-500">ยอดจริง <b className="font-medium text-gray-800 dark:text-gray-200">{fmtMoney(d.actual.rev)}</b> / เป้า {hasT ? fmtMoney(d.target.rev_round) : "—"}</span>
-      </div>
-      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-gray-500" title={causeTip || undefined}>
-        {d.truck_type !== "MIXS" && <span>Q {fmtNum(d.actual.q, 0)}</span>}
-        {d.actual.unpriced_trips > 0 && <span className="text-amber-700 dark:text-amber-400">รอคิดราคา {fmtNum(d.actual.unpriced_trips)} เที่ยว</span>}
-        <span>วันทำงาน {fmtNum(d.days.work, d.days.work % 1 ? 1 : 0)}</span>
-        <span>วันเสีย <b className="font-medium text-gray-700 dark:text-gray-300">{fmtNum(d.days.lost, d.days.lost % 1 ? 1 : 0)}</b></span>
-        {d.main_cause && <span className="rounded border border-orange-200 bg-orange-50 px-1.5 py-px text-[11px] text-orange-800 dark:border-orange-900 dark:bg-orange-950/40 dark:text-orange-300">{d.main_cause}</span>}
-      </div>
-    </div>
+      </td>
+      <td className={`hidden ${SHOW.delta} ${td} ${hasT ? TONE_TXT[tone] : "text-gray-500"}`}>{hasT ? fmtDelta(gap(d), !exact) : "—"}</td>
+      <td className={`hidden ${SHOW.q} ${td}`}>
+        {noQ(d) ? "" : <><span className="text-gray-500">{d.target.q_round ? fmtNum(d.target.q_round) : "—"} / </span>{fmtNum(d.actual.q)} <span className={TONE_TXT[pctTone(d.pct.q_cum)]}>({pctTxt(d.pct.q_cum)})</span></>}
+      </td>
+      {DAYS.map((c, i) => {
+        const v = d.days[c.k]
+        const main = !!c.cause && c.cause === d.main_cause // biggest reason a truck didn't run → orange
+        return (
+          <td key={c.k} className={`hidden ${SHOW.days} ${td} ${i === 0 ? "border-l border-gray-100 font-medium dark:border-white/6" : main ? "bg-orange-50 font-semibold text-orange-800 dark:bg-orange-950/40 dark:text-orange-300" : "text-gray-600 dark:text-gray-400"}`}
+            title={i === 0 ? `วันเสีย ${fmtNum(d.days.lost, 1)} (วันในรอบ − วันทำงาน)` : main ? "สาเหตุหลัก" : undefined}>
+            {i === 0 ? fmtNum(v, r.level === "truck" && v % 1 ? 1 : 0) : v ? fmtNum(v) : ""}
+          </td>
+        )
+      })}
+    </tr>
   )
 }
 
 const KIND_LABEL: Record<Suggest["kind"], string> = { fleet: "Fleet", plant: "แพล้นท์", truck: "รถ" }
 
-/** One search box: type a fleet, a plant, เลขรถ or ทะเบียน and pick from the list. Picks show as chips. */
+/** One search box with suggestions: a picked Fleet / แพล้นท์ sets that filter, a picked truck searches for it. */
 function SearchBox({ rows, q, setQ, onPick }: { rows: RoundDoc[]; q: string; setQ: (v: string) => void; onPick: (s: Suggest) => void }) {
   const [focus, setFocus] = useState(false)
   const [hi, setHi] = useState(0)
   const [closed, setClosed] = useState(false)
   const list = useMemo(() => suggestions(rows, q), [rows, q])
   const show = focus && !closed && list.length > 0
-  const at = Math.min(Math.max(hi, 0), list.length - 1) // the list can shrink under the cursor (owner change)
+  const at = Math.min(Math.max(hi, 0), list.length - 1)
   const pick = (s: Suggest) => { onPick(s); setHi(0); setClosed(true) }
   const ref = useRef<HTMLInputElement>(null)
   return (
-    <div className="relative min-w-[220px] flex-1 @3xl:max-w-[360px]">
+    <div className="relative min-w-[200px] flex-1 @3xl:max-w-[320px]">
       <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-gray-400" />
       <input ref={ref} role="combobox" aria-expanded={show} aria-controls="lkb-suggest" aria-autocomplete="list" aria-label="ค้น Fleet แพล้นท์ เลขรถ ทะเบียน"
         placeholder="ค้น Fleet · แพล้นท์ · เลขรถ · ทะเบียน" value={q}
@@ -182,105 +124,155 @@ function SearchBox({ rows, q, setQ, onPick }: { rows: RoundDoc[]; q: string; set
         }}
         className={`${BOX} h-8 w-full pl-8 pr-7 text-[13px] outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100 dark:focus:ring-blue-900/40`} />
       {q && <button type="button" aria-label="ล้างคำค้น" onClick={() => setQ("")} className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"><X className="size-3.5" /></button>}
-      {(
-        <ul id="lkb-suggest" role="listbox" hidden={!show} className={`${BOX} absolute left-0 right-0 top-9 z-30 max-h-80 overflow-auto py-1 shadow-lg`}>
-          {list.map((s, i) => (
-            <li key={`${s.kind}|${s.value}`} id={`lkb-opt-${i}`} role="option" aria-selected={i === at}
-              onMouseDown={(e) => { e.preventDefault(); pick(s) }} onMouseEnter={() => setHi(i)}
-              className={`flex cursor-pointer items-center gap-2 px-2.5 py-1.5 text-[13px] ${i === at ? "bg-blue-50 dark:bg-white/10" : ""}`}>
-              <span className="w-12 shrink-0 text-[11px] text-gray-500">{KIND_LABEL[s.kind]}</span>
-              <span className="truncate font-medium">{s.label}</span>
-              <span className="ml-auto truncate pl-2 text-[12px] text-gray-500">{s.sub}</span>
-            </li>
-          ))}
-        </ul>
-      )}
+      <ul id="lkb-suggest" role="listbox" hidden={!show} className={`${BOX} absolute left-0 right-0 top-9 z-30 max-h-80 overflow-auto py-1 shadow-lg`}>
+        {list.map((s, i) => (
+          <li key={`${s.kind}|${s.value}`} id={`lkb-opt-${i}`} role="option" aria-selected={i === at}
+            onMouseDown={(e) => { e.preventDefault(); pick(s) }} onMouseEnter={() => setHi(i)}
+            className={`flex cursor-pointer items-center gap-2 px-2.5 py-1.5 text-[13px] ${i === at ? "bg-blue-50 dark:bg-white/10" : ""}`}>
+            <span className="w-12 shrink-0 text-[11px] text-gray-500">{KIND_LABEL[s.kind]}</span>
+            <span className="truncate font-medium">{s.label}</span>
+            <span className="ml-auto truncate pl-2 text-[12px] text-gray-500">{s.sub}</span>
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }
 
-function Chip({ label, onClear }: { label: string; onClear: () => void }) {
+function Seg<T extends string>({ label, value, set, items, disabled }: { label: string; value: T; set: (v: T) => void; items: [T, string, boolean?][]; disabled?: boolean }) {
   return (
-    <span className="inline-flex h-8 items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 pl-2.5 pr-1.5 text-[13px] text-blue-800 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-200">
-      {label}
-      <button type="button" aria-label={`เอา ${label} ออก`} onClick={onClear} className="rounded p-0.5 hover:bg-blue-100 dark:hover:bg-white/10"><X className="size-3.5" /></button>
-    </span>
+    <div role="radiogroup" aria-label={label} className={`${BOX} inline-flex h-8 overflow-hidden p-0.5`}>
+      {items.map(([v, l, off]) => (
+        <button key={v} type="button" role="radio" aria-checked={value === v} disabled={off || disabled} onClick={() => set(v)} title={off ? "ยังไม่ถึงรอบนี้" : undefined}
+          className={`whitespace-nowrap rounded-md px-2.5 ${value === v ? SEG_ON : SEG_OFF} disabled:cursor-not-allowed disabled:text-gray-300 disabled:hover:bg-transparent dark:disabled:text-gray-600`}>{l}</button>
+      ))}
+    </div>
+  )
+}
+
+function Select({ label, value, set, all, items }: { label: string; value: string; set: (v: string) => void; all: string; items: string[] }) {
+  return (
+    <select aria-label={label} value={value} onChange={(e) => set(e.target.value)}
+      className={`${BOX} h-8 max-w-[180px] px-2 text-[13px] ${value ? "border-blue-300 bg-blue-50 text-blue-800 dark:bg-blue-950/40 dark:text-blue-200" : ""}`}>
+      <option value="">{all}</option>
+      {items.map((p) => <option key={p} value={p}>{p}</option>)}
+    </select>
   )
 }
 
 export default function Page() {
   const [month, setMonth] = useState<string | null>(null)
   const [round, setRound] = useState<Round>("r4")
+  const [range, setRange] = useState<{ from: string; to: string } | null>(null)
+  // yesterday in Bangkok: the last day a range can end on (the build never covers today)
+  const [maxDay] = useState(() => new Date(Date.now() + 7 * 3600_000 - 86400_000).toISOString().slice(0, 10))
   const [owner, setOwner] = useState<OwnerScope>("all")
-  const [q, setQ] = useState("")
-  const [plant, setPlant] = useState("")
+  const level: Level = "truck"
   const [fleet, setFleet] = useState("")
-  const [open, setOpen] = useState<Set<string>>(new Set())
-  const [expandAll, setExpandAll] = useState(false)
-  const [detail, setDetail] = useState(false)
+  const [plant, setPlant] = useState("")
+  const [tones, setTones] = useState<string[]>([])
+  const [q, setQ] = useState("")
+  const [sort, setSort] = useState<{ k: SortKey; dir: 1 | -1 }>({ k: "delta", dir: 1 })
   const [res, setRes] = useState<Api | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [doneKey, setDoneKey] = useState("")
   const [loadedAt, setLoadedAt] = useState(0)
 
-  const key = `${month}|${round}|${owner}`
+  const key = `${month}|${round}|${owner}|${range?.from}|${range?.to}`
   useEffect(() => {
     const ac = new AbortController()
-    const p = new URLSearchParams({ round, owner, ...(month ? { month } : {}) })
+    const p = new URLSearchParams(range ? { from: range.from, to: range.to, owner } : { round, owner, ...(month ? { month } : {}) })
     fetch(`/api/lkb-delivery?${p}`, { signal: ac.signal })
       .then((r) => { if (!r.ok || !r.headers.get("content-type")?.includes("json")) throw new Error(`เซิร์ฟเวอร์ตอบ ${r.status}`); return r.json() })
       .then((j: Api) => { if (!j.success) throw new Error(j.error ?? "โหลดไม่ได้"); setRes(j); setErr(null); setLoadedAt(Date.now()) })
       .catch((e) => { if (!ac.signal.aborted) setErr(e.message) })
       .finally(() => { if (!ac.signal.aborted) setDoneKey(key) })
     return () => ac.abort()
-  }, [key, month, round, owner])
+  }, [key, month, round, owner, range])
   const loading = doneKey !== key
 
   const card = res?.data ?? null
+  const all = useMemo(() => card?.rows ?? [], [card])
   const tabs = useMemo(() => roundTabs(card?.meta), [card])
-  const truckRows = useMemo(() => card?.rows.filter((d) => d.level === "truck") ?? [], [card])
-  const pl = !plant || truckRows.some((d) => d.plant === plant) ? plant : "" // missing from this month → all
-  const fl = !fleet || truckRows.some((d) => d.fleet === fleet) ? fleet : ""
-  const own = card?.owner ?? owner // the rows on screen belong to the loaded owner, not the one still loading
-  const rows = useMemo(() => (card ? matrixRows(card.rows, own, q, pl, open, expandAll, fl) : []), [card, own, q, pl, open, expandAll, fl])
-  const teams = rows.filter((r) => r.kind === "team")
-  const body = rows.filter((r) => r.kind !== "team")
-  const toggle = (id: string) => {
-    // after "กางทั้งหมด" every row counts as open, so a click closes only the row clicked
-    const base = expandAll ? new Set(body.filter((r) => r.kids).map((r) => r.id)) : open
-    const n = new Set(base); if (n.has(id)) n.delete(id); else n.add(id)
-    setExpandAll(false); setOpen(n)
-  }
+  const fleets = useMemo(() => fleetsOf(all), [all])
+  const fl = fleets.includes(fleet) ? fleet : "" // missing from this month → all
+  const plants = useMemo(() => plantsOf(all.filter((d) => !fl || (d.fleet ?? "ไม่มีเป้า") === fl)), [all, fl])
+  const pl = plants.includes(plant) ? plant : ""
+  const f: Filters = { level, owner: card?.owner ?? owner, fleet: fl, plant: pl, tones, q }
+  const rows = useMemo(() => {
+    const list = card ? flatRows(card.rows, f) : []
+    const by = SORTERS[sort.k]
+    return list.sort((a, b) => {
+      const x = by(a), y = by(b)
+      return (typeof x === "string" ? x.localeCompare(String(y), "th") : x - (y as number)) * sort.dir
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [card, level, f.owner, fl, pl, tones, q, sort])
+  const filtered = !!(fl || pl || tones.length || q.trim() || owner !== "all")
+
   const onPick = (s: Suggest) => {
     if (s.kind === "plant") { setPlant(s.value); setQ("") }
-    else if (s.kind === "fleet") { setFleet(s.value); setQ(""); setOpen((o) => new Set(o).add(s.value)) }
+    else if (s.kind === "fleet") { setFleet(s.value); setQ("") }
     else setQ(s.value)
   }
+  const clearAll = () => { setFleet(""); setPlant(""); setTones([]); setQ(""); setOwner("all") }
+  const head = (k: SortKey) => () => setSort((s) => ({ k, dir: s.k === k ? (s.dir === 1 ? -1 : 1) : k === "name" ? 1 : 1 }))
+  const arrow = (k: SortKey) => sort.k === k ? (sort.dir === 1 ? <ArrowUp className="inline size-3" /> : <ArrowDown className="inline size-3" />) : null
+  const ariaSort = (k: SortKey) => (sort.k === k ? (sort.dir === 1 ? "ascending" : "descending") : undefined)
+
   const stale = card ? isStale(card.meta?.built_at, loadedAt) : false
-  const first = card?.rows[0]
-  const tab = tabs.find((t) => t.round === (card?.round ?? round))
+  const first = all[0]
+  const tab = card?.range ? undefined : tabs.find((t) => t.round === (card?.round ?? round))
   const live = tab?.label.startsWith("ถึงล่าสุด")
-  const shown = detail ? COLS.length : COLS.filter((c) => !c.detail).length
+  const shown = range ?? (first ? { from: first.start, to: first.data_until < first.end ? first.data_until : first.end } : null)
+  const minDay = res?.months?.length ? `${res.months[res.months.length - 1]}-01` : undefined
+  const addDays = (d: string, n: number) => new Date(Date.parse(d) + n * 86400_000).toISOString().slice(0, 10)
+  const pickFrom = (v: string) => {
+    if (!v || !shown) return
+    let to = shown.to < v ? v : shown.to
+    if (rangeDays(v, to) > RANGE_MAX_DAYS) to = addDays(v, RANGE_MAX_DAYS - 1)
+    setRange({ from: v, to })
+  }
+  const pickTo = (v: string) => {
+    if (!v || !shown) return
+    let from = shown.from > v ? v : shown.from
+    if (rangeDays(from, v) > RANGE_MAX_DAYS) from = addDays(v, -(RANGE_MAX_DAYS - 1))
+    setRange({ from, to: v })
+  }
 
   const exportXlsx = () => {
     if (!card) return
-    downloadXlsx(`ผลงานจัดส่งลาดกระบัง_${card.month}_${card.round}_${own}${fl ? `_${fl}` : ""}${pl ? `_${pl}` : ""}.xlsx`, [{
-      name: `${monthLabel(card.month)} ${ROUND_LABEL[card.round]}`,
-      rows: [[...HEADS], ...tableRows(card.rows, own, q, pl).filter((r) => !fl || (r.kind !== "team" && (r.cells[0] === fl || r.cells[0] === `${fl} รวม`))).map((r) => r.cells.map((v) => (v == null ? null : v)))],
-    }])
+    const head = ["Fleet", "แพล้นท์", "เลขรถ", "ทะเบียน", "บริษัท/ร่วม", "รายได้ เป้า (฿)", "รายได้ จริง (฿)", "% รายได้", "ขาด/เกิน (฿)",
+      "Q เป้า", "Q จริง", "% Q", ...DAYS.map((c) => c.h), "เที่ยว"]
+    const body = rows.map((r) => {
+      const d = r.doc
+      const t = r.level === "truck"
+      return [d.fleet ?? "", r.level === "fleet" ? "" : (t ? d.plant : r.label) ?? "", t ? d.truck_no ?? "" : "", t ? d.plate ?? "" : "", r.owner ?? "",
+        d.target.rev_round || null, d.actual.rev, d.pct.rev_cum, d.target.rev_round ? d.actual.rev - d.target.rev_round : null,
+        noQ(d) ? null : d.target.q_round || null, noQ(d) ? null : d.actual.q, noQ(d) ? null : d.pct.q_cum, ...DAYS.map((c) => d.days[c.k]), d.actual.trips]
+    })
+    const period = card.range ? `${card.range.from}_${card.range.to}` : `${card.month}_${card.round}`
+    const tag = [period, f.owner, fl, pl].filter(Boolean).join("_")
+    const sheet = card.range ? `${ddmm(card.range.from)}-${ddmm(card.range.to)}`.replaceAll("/", ".") : `${monthLabel(card.month)} ${tab?.label ?? ROUND_LABEL[card.round]}`
+    downloadXlsx(`ผลงานจัดส่งลาดกระบัง_${tag}.xlsx`, [{ name: sheet, rows: [head, ...body] }])
   }
+
+  const th = "whitespace-nowrap border-b border-gray-200 px-2 py-2 font-medium dark:border-white/10"
+  const sortBtn = (k: SortKey, label: string, cls = "") => (
+    <button type="button" onClick={head(k)} className={`inline-flex items-center gap-0.5 hover:text-gray-900 dark:hover:text-white ${cls}`}>{label}{arrow(k)}</button>
+  )
 
   return (
     <div className="@container min-h-screen p-4 text-gray-900 dark:text-gray-100">
-      {/* row 1: title + what the numbers cover · freshness + export */}
+      {/* title · what the numbers cover · freshness · export */}
       <div className="mb-3 flex flex-wrap items-end gap-x-4 gap-y-2">
         <div className="min-w-0">
           <h1 className="text-[18px] font-semibold leading-tight">ผลงานจัดส่งลาดกระบัง</h1>
           {card && (
             <div className="mt-0.5 text-[13px] text-gray-500">
-              {monthLabel(card.month)} · {tab?.label ?? ROUND_LABEL[card.round]}{first && !live ? ` · ${ddmm(first.start)}–${ddmm(first.end)}` : ""}
+              {card.range ? `ช่วงวันที่ ${ddmm(card.range.from)}–${ddmm(card.range.to)}` : <>{monthLabel(card.month)} · {tab?.label ?? ROUND_LABEL[card.round]}{first && !live ? ` · ${ddmm(first.start)}–${ddmm(first.end)}` : ""}</>}
               {first && !first.complete && !live && <span className="ml-2 rounded bg-amber-50 px-1.5 py-0.5 text-[12px] text-amber-800 dark:bg-amber-950/40 dark:text-amber-300" title="เป้านับถึงวันที่มีข้อมูลเท่านั้น">ข้อมูลถึง {ddmm(first.data_until)}</span>}
-              {card.meta?.dev_fixture && <span className="ml-2 rounded bg-yellow-100 px-1.5 py-0.5 text-[12px] text-yellow-900">ข้อมูลทดสอบ</span>}
+              {card.meta?.dev_fixture && <span className="ml-2 rounded bg-yellow-100 px-1.5 py-0.5 text-[12px] text-yellow-900 dark:bg-yellow-900/40 dark:text-yellow-200">ข้อมูลทดสอบ</span>}
             </div>
           )}
         </div>
@@ -297,78 +289,84 @@ export default function Page() {
         </button>
       </div>
 
-      {/* row 2: filters */}
-      <div className="mb-3 flex flex-wrap items-center gap-2 text-[13px]">
-        <select aria-label="เดือน" className={`${BOX} h-8 px-2`} value={month ?? card?.month ?? ""} onChange={(e) => { setMonth(e.target.value); setRound("r4") }}>
+      {/* period */}
+      <div className="mb-2 flex flex-wrap items-center gap-2 text-[13px]">
+        <select aria-label="เดือน" className={`${BOX} h-8 px-2`} value={month ?? card?.month ?? ""} onChange={(e) => { setMonth(e.target.value); setRound("r4"); setRange(null) }}>
           {(res?.months ?? []).map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
         </select>
-        <div role="tablist" aria-label="รอบ" className={`${BOX} inline-flex h-8 overflow-hidden p-0.5`}>
-          {tabs.map((t) => (
-            <button key={t.round} role="tab" aria-selected={round === t.round} disabled={t.disabled || loading} onClick={() => setRound(t.round)}
-              title={t.disabled ? "ยังไม่ถึงรอบนี้" : undefined}
-              className={`whitespace-nowrap rounded-md px-2.5 ${round === t.round ? SEG_ON : SEG_OFF} disabled:cursor-not-allowed disabled:text-gray-300 disabled:hover:bg-transparent dark:disabled:text-gray-600`}>{t.label}</button>
-          ))}
+        <Seg label="รอบ" value={range ? ("" as Round) : round} set={(v) => { setRange(null); setRound(v) }} disabled={loading} items={tabs.map((t) => [t.round, t.label, t.disabled])} />
+        <div role="group" aria-label="ช่วงวันที่" className={`${BOX} inline-flex h-8 items-center gap-1 px-2 ${range ? "border-blue-300 bg-blue-50 dark:bg-blue-950/40" : ""}`}>
+          <CalendarDays className="size-3.5 text-gray-400" />
+          <input type="date" aria-label="ตั้งแต่วันที่" value={shown?.from ?? ""} min={minDay} max={maxDay} disabled={loading || !shown}
+            onChange={(e) => pickFrom(e.target.value)} className="bg-transparent text-[13px] outline-none" />
+          <span className="text-gray-400">–</span>
+          <input type="date" aria-label="ถึงวันที่" value={shown?.to ?? ""} min={minDay} max={maxDay} disabled={loading || !shown}
+            onChange={(e) => pickTo(e.target.value)} className="bg-transparent text-[13px] outline-none" />
+          {range && <button type="button" aria-label="กลับไปดูตามรอบ" onClick={() => setRange(null)} className="text-gray-400 hover:text-gray-700"><X className="size-3.5" /></button>}
         </div>
-        <div role="radiogroup" aria-label="บริษัท/ร่วม" className={`${BOX} inline-flex h-8 overflow-hidden p-0.5`}>
-          {([["all", "ทั้งหมด"], ["company", "บริษัท"], ["partner", "ร่วม"]] as const).map(([v, l]) => (
-            <button key={v} role="radio" aria-checked={owner === v} onClick={() => setOwner(v)} className={`whitespace-nowrap rounded-md px-2.5 ${owner === v ? SEG_ON : SEG_OFF}`}>{l}</button>
-          ))}
-        </div>
-        <SearchBox rows={card?.rows ?? []} q={q} setQ={setQ} onPick={onPick} />
-        {fl && <Chip label={`Fleet ${fl}`} onClear={() => setFleet("")} />}
-        {pl && <Chip label={`แพล้นท์ ${pl}`} onClear={() => setPlant("")} />}
       </div>
 
-      {err && <div className="rounded border border-red-200 bg-red-50 p-3 text-[13px] text-red-800">โหลดไม่ได้ · {err}</div>}
+      {/* filters */}
+      <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-gray-200 bg-gray-50/70 p-2 text-[13px] dark:border-white/10 dark:bg-white/[0.03]">
+        <Seg label="บริษัท/ร่วม" value={owner} set={setOwner} items={[["all", "ทั้งหมด"], ["company", "บริษัท"], ["partner", "ร่วม"]]} />
+        <Select label="Fleet" value={fl} set={(v) => { setFleet(v); setPlant("") }} all="ทุก Fleet" items={fleets} />
+        <Select label="แพล้นท์" value={pl} set={setPlant} all="ทุกแพล้นท์" items={plants} />
+        <div role="group" aria-label="สถานะ" className={`${BOX} inline-flex h-8 overflow-hidden p-0.5`}>
+          {(["bad", "warn", "good"] as const).map((t) => {
+            const on = tones.includes(t)
+            return (
+              <button key={t} type="button" aria-pressed={on} onClick={() => setTones((x) => (on ? x.filter((y) => y !== t) : [...x, t]))}
+                className={`whitespace-nowrap rounded-md px-2 ${on ? "bg-gray-900 text-white dark:bg-white dark:text-gray-900" : SEG_OFF}`}>
+                <span className={on ? "" : TONE_TXT[t]}>{ICON[t]}</span> {TONE_LABEL[t]}
+              </button>
+            )
+          })}
+        </div>
+        <SearchBox rows={all} q={q} setQ={setQ} onPick={onPick} />
+        {filtered && <button type="button" onClick={clearAll} className="h-8 rounded-lg px-2 text-blue-700 hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-white/5">ล้างตัวกรอง</button>}
+      </div>
+
+      {err && <div className="rounded border border-red-200 bg-red-50 p-3 text-[13px] text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">โหลดไม่ได้ · {err}</div>}
       {!err && loading && !card && <div className="p-6 text-[13px] text-gray-500">กำลังโหลด…</div>}
       {!err && !loading && !card && <div className="p-6 text-[13px] text-gray-500">ยังไม่มีข้อมูลเดือนนี้</div>}
 
-      {card && !err && teams.length > 0 && (
-        <div className={`mb-3 grid gap-3 @xl:grid-cols-2 ${loading ? "opacity-60" : ""}`}>
-          {teams.map((r) => <TotalCard key={r.id} r={r} />)}
-        </div>
-      )}
       {card && !err && (
-        <div className="mb-1.5 flex items-center gap-1.5 text-[12px]">
-          <span className="text-gray-500">แยกตาม Fleet</span>
-          <span className="flex-1" />
-          <button type="button" onClick={() => { setExpandAll((x) => !x); setOpen(new Set()) }} className={`${BOX} h-7 px-2.5 hover:bg-gray-50 dark:hover:bg-white/5`}>
-            {expandAll ? "ยุบทั้งหมด" : "กางทั้งหมด"}
-          </button>
-          <button type="button" aria-pressed={detail} onClick={() => setDetail((x) => !x)} className={`${BOX} h-7 px-2.5 ${detail ? "border-blue-300 bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300" : "hover:bg-gray-50 dark:hover:bg-white/5"}`}>
-            รายละเอียด {detail ? "▴" : "▾"}
-          </button>
-        </div>
-      )}
-      {card && !err && (
-        <div className={`overflow-auto rounded-2xl border border-gray-200 bg-white dark:border-white/8 dark:bg-[#0d0f18] ${loading ? "opacity-60" : ""}`} style={{ maxHeight: "calc(100vh - 140px)" }}>
+        <div className={`overflow-auto rounded-2xl border border-gray-200 bg-white dark:border-white/8 dark:bg-[#0d0f18] ${loading ? "opacity-60" : ""}`} style={{ maxHeight: "calc(100vh - 120px)" }}>
           <table className="w-full border-collapse text-[13px]" style={{ fontVariantNumeric: "tabular-nums" }}>
             <thead className="sticky top-0 z-10 bg-gray-50 text-[12px] text-gray-500 dark:bg-[#14161f] dark:text-gray-400">
               <tr>
-                <th scope="col" className="sticky left-0 z-[2] whitespace-nowrap border-b border-gray-200 bg-gray-50 px-2 py-2 text-left font-medium dark:border-white/10 dark:bg-[#14161f]">
-                  Fleet ▸ แพล้นท์ ▸ คัน
-                </th>
-                {COLS.filter((c) => detail || !c.detail).map((c) => (
-                  <th key={c.h} scope="col" title={c.title} className={`${colCls(c)} whitespace-nowrap border-b border-gray-200 px-2 py-2 font-medium dark:border-white/10 ${c.left ? "text-left" : "text-right"}`}>{c.h}</th>
+                <th rowSpan={2} scope="col" aria-sort={ariaSort("fleet")} className={`text-left ${th}`}>{sortBtn("fleet", "Fleet")}</th>
+                <th rowSpan={2} scope="col" aria-sort={ariaSort("name")} className={`text-left ${th}`}>{sortBtn("name", "คัน")}</th>
+                <th rowSpan={2} scope="col" aria-sort={ariaSort("pct")} className={`text-right ${th}`} title="รายได้สะสมในรอบ · % = จริง ÷ เป้า">{sortBtn("pct", "รายได้ เป้า / จริง (%)")}</th>
+                <th rowSpan={2} scope="col" aria-sort={ariaSort("delta")} className={`hidden ${SHOW.delta} text-right ${th}`} title="ยอดจริง − เป้า">{sortBtn("delta", "ขาด/เกิน ฿")}</th>
+                <th rowSpan={2} scope="col" aria-sort={ariaSort("q")} className={`hidden ${SHOW.q} text-right ${th}`} title="คิว โม่ใหญ่ (โม่เล็กกับ UMO ไม่นับ Q)">{sortBtn("q", "Q เป้า / จริง (%)")}</th>
+                <th colSpan={DAYS.length} scope="colgroup" className={`hidden ${SHOW.days} border-b border-l border-gray-200 px-2 pt-1.5 pb-1 text-center font-medium dark:border-white/10`}>สถานะวันทำงาน</th>
+              </tr>
+              <tr>
+                {DAYS.map((c, i) => (
+                  <th key={c.k} scope="col" aria-sort={ariaSort(c.k)} className={`hidden ${SHOW.days} w-[60px] border-b border-gray-200 px-1.5 pb-1.5 text-right text-[11px] font-normal leading-tight dark:border-white/10 ${i === 0 ? "border-l" : ""}`}>
+                    {sortBtn(c.k, c.h, "text-right")}
+                  </th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {body.map((r, i) => {
-                const smallFleet = (x: MRow) => x.kind === "fleet" && (x.label.startsWith("(Mixer S)") || x.label === "ไม่มีเป้า")
-                const prevFleet = body.slice(0, i).findLast((x) => x.kind === "fleet")
-                const lt = r.kind === "fleet" ? card.meta?.fleet_ticket_until?.[r.label] : undefined
-                return <Row key={r.id} r={r} onToggle={toggle} detail={detail} late={lt && card.meta && lt < card.meta.ticket_until ? lt : undefined}
-                  divide={r.kind === "fleet" && !!prevFleet && r.label.startsWith("(Mixer S)") !== prevFleet.label.startsWith("(Mixer S)") && smallFleet(r)} />
+              {rows.map((r) => {
+                const lt = card.meta?.fleet_ticket_until?.[r.fleet]
+                return <Row key={r.id} r={r} late={lt && card.meta && lt < card.meta.ticket_until ? lt : undefined} />
               })}
-              {!body.length && <tr><td colSpan={shown + 1} className="p-6 text-center text-gray-500">ไม่เจอรถ “{q}” ในเดือนนี้ <button type="button" onClick={() => setQ("")} className="ml-1 text-blue-600 underline">ล้างคำค้น</button></td></tr>}
+              {!rows.length && (
+                <tr><td colSpan={11} className="p-6 text-center text-gray-500">
+                  ไม่มีแถวที่ตรงกับตัวกรอง <button type="button" onClick={clearAll} className="ml-1 text-blue-600 underline">ล้างตัวกรอง</button>
+                </td></tr>
+              )}
             </tbody>
           </table>
         </div>
       )}
       {card && !err && (
         <div className="mt-2 text-[12px] text-gray-500">
-          % เป้า = ยอดจริง ÷ เป้า (รายได้สะสมในรอบ) · ● 95% ขึ้นไป · ◆ 80–95% · ▼ ต่ำกว่า 80% · Trend เส้นทึบ = ยอดสะสม เส้นประ = เป้าสะสม · วันเสีย = วันในรอบ − วันทำงาน · * มีเที่ยวรอคิดราคา
+          รายได้ เป้า / จริง (%) = รายได้สะสมในรอบ, % = จริง ÷ เป้า · ● 95% ขึ้นไป · ◆ 80–95% · ▼ ต่ำกว่า 80% · สถานะวันทำงาน นับเป็นคัน·วัน ช่องสีส้ม = สาเหตุหลักที่รถไม่ได้วิ่ง · กดชื่อ Fleet หรือแพล้นท์เพื่อกรองลงไป · กดหัวคอลัมน์เพื่อเรียง · * มีเที่ยวรอคิดราคา
         </div>
       )}
     </div>

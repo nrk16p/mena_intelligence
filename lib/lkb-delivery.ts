@@ -7,6 +7,7 @@
 export const DB = "analytics"
 export const COL_ROUND = "lkb_delivery_round"
 export const COL_META = "lkb_delivery_meta"
+export const COL_DAILY = "lkb_delivery_daily"
 /** staff see the scorecard; `budget` (managers) too */
 export const LKB_PERMS = ["lkb_delivery", "budget"]
 export const canSee = (groups: string[]) => LKB_PERMS.some((g) => groups.includes(g))
@@ -62,7 +63,7 @@ export type Meta = {
   dev_fixture?: string
   trucks: number
 }
-export type Scorecard = { month: string; round: Round; owner: OwnerScope; meta: Meta | null; rows: RoundDoc[] }
+export type Scorecard = { month: string; round: Round; owner: OwnerScope; meta: Meta | null; rows: RoundDoc[]; range?: { from: string; to: string } }
 
 /** Only these keys leave the API (no GPM / EBIT / profit ever reaches a staff page or the Excel file). */
 const ALLOWED = new Set(["_id", "month", "round", "level", "owner_scope", "key", "start", "end", "data_until", "complete", "plate", "truck_no",
@@ -299,4 +300,138 @@ export function roundTabs(meta: Meta | null | undefined): RoundTab[] {
     if (r === "r4") return { round: r, label: live ? `ถึงล่าสุด (1–${ddmm(until)})` : ROUND_LABEL.r4, disabled: false }
     return { round: r, label: ROUND_LABEL[r], disabled: live && !!ends[r] && ends[r] > until! }
   })
+}
+
+// ── flat table (user 6/12/69: "ไม่ต้องหุบ เน้นกรอง filter แทน") ──
+export type Level = "fleet" | "plant" | "truck"
+export type Filters = { level: Level; owner: OwnerScope; fleet: string; plant: string; tones: string[]; q: string }
+export type FlatRow = { id: string; level: Level; label: string; sub: string; fleet: string; plate?: string; owner?: string; doc: RoundDoc }
+
+const fleetOf = (d: RoundDoc) => d.fleet ?? NO_TARGET
+const toneOf = (d: RoundDoc) => pctTone(d.pct.rev_cum)
+
+/** Trucks that pass every filter (owner, fleet, plant, status, search). */
+export function filteredTrucks(rows: RoundDoc[], f: Filters): RoundDoc[] {
+  const n = f.q.trim().toLowerCase()
+  return rows.filter((d) => d.level === "truck" && (f.owner === "all" || d.owner === f.owner) && (!f.fleet || fleetOf(d) === f.fleet)
+    && (!f.plant || d.plant === f.plant) && (!f.tones.length || f.tones.includes(toneOf(d)))
+    && (!n || `${d.truck_no ?? ""} ${d.plate ?? ""} ${d.plant ?? ""} ${fleetOf(d)}`.toLowerCase().includes(n)))
+}
+
+/**
+ * One flat list at the chosen level. Fleet / plant rows use the build's group docs when no truck-level filter
+ * (status, search) is on; otherwise they add up only the trucks that pass, so every number matches the trucks behind it.
+ */
+export function flatRows(rows: RoundDoc[], f: Filters): FlatRow[] {
+  const trucks = filteredTrucks(rows, f)
+  if (f.level === "truck") {
+    return trucks.map((t) => ({ id: t.plate ?? t._id, level: "truck", label: t.truck_no || t.plate || "", plate: t.plate,
+      owner: OWNER_LABEL[t.owner ?? ""], fleet: fleetOf(t), sub: t.plant ?? "", doc: t }))
+  }
+  const exact = !f.tones.length && !f.q.trim()
+  const groups = rows.filter((d) => d.level === "plant" && d.owner_scope === f.owner)
+  const out: FlatRow[] = []
+  const key = (t: RoundDoc) => (f.level === "fleet" ? fleetOf(t) : `${fleetOf(t)}|${t.plant ?? "—"}`)
+  for (const k of [...new Set(trucks.map(key))]) {
+    const mine = trucks.filter((t) => key(t) === k)
+    let doc: RoundDoc | null | undefined
+    if (exact && f.level === "plant") doc = groups.find((g) => g.key === k)
+    else if (exact && f.level === "fleet") doc = f.plant ? groups.find((g) => g.key === `${k}|${f.plant}`) : rows.find((g) => g.level === "fleet" && g.owner_scope === f.owner && g.key === k)
+    doc = doc ?? sumDocs(mine, k)
+    if (!doc) continue
+    const [fl, pl] = k.split("|")
+    out.push({ id: k, level: f.level, label: f.level === "fleet" ? fl : pl, fleet: fl, sub: `${doc.trucks} คัน`, doc: { ...doc, fleet: fl } })
+  }
+  return out
+}
+
+/** รวมโม่ใหญ่ / รวมโม่เล็ก for what is on screen: the build's team rows when nothing is filtered, else the sum of the trucks shown. */
+export function totalsFor(rows: RoundDoc[], f: Filters): { label: string; ty: "MIXB" | "MIXS"; doc: RoundDoc }[] {
+  const filtered = !!(f.fleet || f.plant || f.tones.length || f.q.trim())
+  const trucks = filteredTrucks(rows, f).filter((t) => fleetOf(t) !== NO_TARGET)
+  return (([["MIXB", "รวมโม่ใหญ่"], ["MIXS", "รวมโม่เล็ก"]] as const).map(([ty, label]) => {
+    const doc = filtered
+      ? sumDocs(trucks.filter((t) => isSmall(t) === (ty === "MIXS")), ty)
+      : rows.find((d) => d.level === "team" && d.owner_scope === f.owner && d.key === ty) ?? null
+    return doc && doc.trucks ? { label, ty, doc: { ...doc, truck_type: ty } } : null
+  }).filter(Boolean)) as { label: string; ty: "MIXB" | "MIXS"; doc: RoundDoc }[]
+}
+
+export const fleetsOf = (rows: RoundDoc[]) =>
+  [...new Set(rows.filter((d) => d.level === "truck").map(fleetOf))].sort((a, b) => fleetOrder(a).localeCompare(fleetOrder(b), "th"))
+
+// ── date range (user 6/12/69: "เพิ่มให้เลือก data range ได้") ──
+/** one truck-day from analytics.lkb_delivery_daily (the build writes it; the range view only adds these up) */
+export type DailyDoc = {
+  plate: string; date: string; month: string; day_type: "work" | "repair" | "leave" | "idle" | "recruit" | "none"; work_frac: number
+  fleet: string; truck_type?: string | null; plant: string; owner?: "company" | "partner"; truck_no?: string | null
+  trips: number; tickets: number; q: number; rev: number; unpriced_trips: number
+  tgt_rev_cal: number; tgt_rev_work: number; tgt_q_cal: number; tgt_q_work: number
+}
+export const DAILY_FIELDS = ["plate", "date", "month", "day_type", "work_frac", "fleet", "truck_type", "plant", "owner", "truck_no", "trips",
+  "tickets", "q", "rev", "unpriced_trips", "tgt_rev_cal", "tgt_rev_work", "tgt_q_cal", "tgt_q_work"] as const
+export const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+export const RANGE_MAX_DAYS = 62
+
+/** days in [from, to] inclusive; NaN when a date is bad */
+export const rangeDays = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 86400_000) + 1
+/** the months a range touches ("2026-11", "2026-12") */
+export function monthsBetween(from: string, to: string): string[] {
+  const out: string[] = []
+  let [y, m] = from.slice(0, 7).split("-").map(Number)
+  const end = to.slice(0, 7)
+  for (let i = 0; i < 24; i++) {
+    const k = `${y}-${String(m).padStart(2, "0")}`
+    out.push(k)
+    if (k >= end) break
+    m += 1; if (m > 12) { m = 1; y += 1 }
+  }
+  return out
+}
+
+const CAUSES: [keyof Days, string, DailyDoc["day_type"]][] = [["repair", "ซ่อม", "repair"], ["leave", "ลา", "leave"], ["idle", "ว่าง OP", "idle"],
+  ["recruit", "รอสรรหา", "recruit"], ["no_status", "ไม่ลงสถานะ", "none"]]
+const r2 = (v: number) => Math.round(v * 100) / 100
+const ratio = (a: number, t: number) => (t ? a / t : null)
+
+/** the fleet / plant a truck worked most in the range (ties → the latest day), same rule as the build's main_of */
+function mainOf(g: DailyDoc[], col: "fleet" | "plant"): string {
+  const w = new Map<string, number>()
+  for (const d of g) if (d.day_type === "work") w.set(d[col], (w.get(d[col]) ?? 0) + d.work_frac)
+  const byDate = [...g].sort((a, b) => b.date.localeCompare(a.date))
+  if (w.size) {
+    const top = Math.max(...w.values())
+    const hit = byDate.find((d) => w.get(d[col]) === top)
+    if (hit) return hit[col]
+  }
+  return byDate[0][col]
+}
+
+/** Truck rows for any date range, added up the same way the build sums a round (summarise in build_lkb_delivery.py). */
+export function rangeTrucks(daily: DailyDoc[], from: string, to: string): RoundDoc[] {
+  const by = new Map<string, DailyDoc[]>()
+  for (const d of daily) if (d.date >= from && d.date <= to) (by.get(d.plate) ?? by.set(d.plate, []).get(d.plate)!).push(d)
+  const until = daily.reduce((m, d) => (d.date <= to && d.date > m ? d.date : m), from)
+  const out: RoundDoc[] = []
+  for (const [plate, g] of by) {
+    const n = (k: DailyDoc["day_type"]) => g.filter((d) => d.day_type === k).length
+    const sum = (k: keyof DailyDoc) => g.reduce((s, d) => s + (Number(d[k]) || 0), 0)
+    const work = sum("work_frac"), lost = g.length - work
+    const days: Days = { work: r2(work), lost: r2(lost), repair: n("repair"), leave: n("leave"), idle: n("idle"), recruit: n("recruit"), no_status: n("none") }
+    const cause = CAUSES.reduce((a, c) => (days[c[0]] > days[a[0]] ? c : a))
+    const rev = sum("rev"), q = sum("q"), tr = sum("tgt_rev_cal"), tq = sum("tgt_q_cal"), trw = sum("tgt_rev_work"), tqw = sum("tgt_q_work")
+    const types = g.map((d) => d.truck_type).filter(Boolean) as string[]
+    out.push({
+      _id: `range|${from}|${to}|${plate}`, month: to.slice(0, 7), round: "r4", level: "truck", owner_scope: "all", key: plate,
+      start: from, end: to, data_until: until, complete: until >= to, plate, truck_no: g[0].truck_no ?? null, owner: g[0].owner ?? "company",
+      fleet: mainOf(g, "fleet"), plant: mainOf(g, "plant"),
+      truck_type: types.length ? types.sort((a, b) => types.filter((x) => x === b).length - types.filter((x) => x === a).length)[0] : null,
+      trucks: 1, cal_days: g.length, days,
+      actual: { rev: r2(rev), q: r2(q), trips: sum("trips"), tickets: sum("tickets"), unpriced_trips: sum("unpriced_trips") },
+      target: { rev_round: r2(tr), q_round: r2(tq), rev_work: r2(trw), q_work: r2(tqw) },
+      pct: { rev_cum: ratio(rev, tr), q_cum: ratio(q, tq), rev_day: ratio(rev, trw), q_day: ratio(q, tqw) },
+      main_cause: lost >= 0.5 && days[cause[0]] > 0 ? cause[1] : null,
+    })
+  }
+  return out
 }
