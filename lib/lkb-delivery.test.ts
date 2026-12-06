@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { allowlist, canSee, fmtCell, flatRows, matrixRows, totalsFor, plantsOf, isStale, pctTone, roundTabs, suggestions, tableRows, rangeTrucks, statusSeries, targetMix, statusStrip, gaugeTotals, budgetGauge, monthShares, tripTarget, tripPct, fillSeq, filteredTrucks, monthsBetween, rangeDays, cleanRows, isJunkPlate, targetBands, type DailyDoc, type RoundDoc } from "@/lib/lkb-delivery"
+import { allowlist, canSee, fmtCell, flatRows, matrixRows, totalsFor, plantsOf, isStale, pctTone, roundTabs, suggestions, tableRows, rangeTrucks, statusSeries, targetMix, statusStrip, gaugeTotals, budgetGauge, monthShares, tripTarget, tripPct, fillSeq, filteredTrucks, monthsBetween, rangeDays, cleanRows, isJunkPlate, targetBands, fleetOverview, type DailyDoc, type RoundDoc } from "@/lib/lkb-delivery"
 
 const base = {
   month: "2026-11", round: "r4", start: "2026-11-01", end: "2026-11-30", data_until: "2026-11-30", complete: true, cal_days: 30,
@@ -298,5 +298,19 @@ describe("targetBands (days)", () => {
   it("full month keeps real ranges", () => {
     const t = { ...doc({ level: "truck", key: "D2", plate: "D2", fleet: "ASIA", truck_type: "MIXB" }, 1, 1), month: "2026-11", cal_days: 30, days: { ...base.days, work: 25 } } as RoundDoc
     expect(targetBands([t], "days").bands.map((b) => b.label)).toEqual(["< 13.5", "13.5–21.6", "21.6–27", "27–28.4", "> 28.4"])
+  })
+})
+
+describe("fleetOverview plants (user 6/12/69: ดูรายแพล้นท์ได้)", () => {
+  const t = (key: string, fleet: string, plant: string | undefined, rev: number) =>
+    doc({ level: "truck", key, plate: key, fleet, plant, truck_type: "MIXB" } as Partial<RoundDoc> & Pick<RoundDoc, "level" | "key">, rev, 100)
+  const g = fleetOverview([t("P1", "ASIA", "ลาดกระบัง", 90), t("P2", "ASIA", "ลาดกระบัง", 100), t("P3", "ASIA", "บางนา", 50), t("P4", "ASIA", undefined, 10)])
+  const asia = g[0].rows[0]
+  it("splits a fleet by plant, most trucks first, missing plant labelled", () => {
+    expect(asia.plants?.map((p) => [p.fleet, p.trucks])).toEqual([["ลาดกระบัง", 2], ["บางนา", 1], ["ไม่ระบุแพล้นท์", 1]])
+  })
+  it("plant rows add up to the fleet row", () => {
+    const sum = (k: "rev" | "revT" | "trucks") => asia.plants!.reduce((a, p) => a + p[k], 0)
+    expect([sum("rev"), sum("revT"), sum("trucks")]).toEqual([asia.rev, asia.revT, asia.trucks])
   })
 })

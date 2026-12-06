@@ -599,6 +599,7 @@ export type FleetRow = {
   rev: number; revT: number; q: number; qT: number; qTrucks: number
   workDays: number; trips: number; unpriced: number // trips whose ticket has no price yet (revenue 0 until it does)
   pass: { rev: [number, number]; q: [number, number]; days: [number, number] } // [ผ่าน, คันที่มีเป้า]
+  plants?: FleetRow[] // the fleet split by plant, same columns (user 7/12/69: "สามารถดูรายแพล้นท์ได้")
 }
 export type FleetGroup = { size: "ML" | "MS"; label: string; rows: FleetRow[]; total: FleetRow }
 function fleetRow(fleet: string, ts: RoundDoc[]): FleetRow {
@@ -616,13 +617,18 @@ function fleetRow(fleet: string, ts: RoundDoc[]): FleetRow {
   }
   return r
 }
+function plantRows(ts: RoundDoc[]): FleetRow[] {
+  const by = new Map<string, RoundDoc[]>()
+  for (const t of ts) { const k = t.plant || "ไม่ระบุแพล้นท์"; by.set(k, [...(by.get(k) ?? []), t]) }
+  return [...by].map(([pl, g]) => fleetRow(pl, g)).sort((a, b) => b.trucks - a.trucks || a.fleet.localeCompare(b.fleet, "th"))
+}
 export function fleetOverview(trucks: RoundDoc[]): FleetGroup[] {
   return (([["ML", "โม่ใหญ่ (ML)"], ["MS", "โม่เล็ก (MS)"]] as const).map(([size, label]) => {
     const ts = trucks.filter((t) => isSmall(t) === (size === "MS"))
     if (!ts.length) return null
     const by = new Map<string, RoundDoc[]>()
     for (const t of ts) { const k = t.fleet ?? NO_TARGET; by.set(k, [...(by.get(k) ?? []), t]) }
-    const rows = [...by].map(([fl, g]) => fleetRow(fl, g))
+    const rows = [...by].map(([fl, g]) => ({ ...fleetRow(fl, g), plants: plantRows(g) }))
       .sort((a, b) => (a.fleet === NO_TARGET ? 1 : 0) - (b.fleet === NO_TARGET ? 1 : 0) || b.trucks - a.trucks)
     return { size, label, rows, total: fleetRow(`รวม ${size}`, ts) }
   }).filter(Boolean)) as FleetGroup[]
