@@ -4,7 +4,7 @@ import { authOptions } from "@/lib/auth"
 import { getUserPermissions } from "@/lib/permissions"
 import type { Filter } from "mongodb"
 import clientPromise from "@/lib/mongo"
-import { COL_BUDGET, COL_DAILY, COL_META, COL_ROUND, DAILY_FIELDS, DB, type BudgetRow, allowlist, canSee, fillSeq, monthsBetween, rangeTrucks, type DailyDoc, type Meta, type OwnerScope, type Round, type RoundDoc, type Scorecard } from "@/lib/lkb-delivery"
+import { COL_BUDGET, COL_DAILY, COL_META, COL_ROUND, DAILY_FIELDS, DB, type BudgetRow, allowlist, canSee, cleanRows, fillSeq, monthsBetween, rangeTrucks, type DailyDoc, type Meta, type OwnerScope, type Round, type RoundDoc, type Scorecard } from "@/lib/lkb-delivery"
 
 /** Local preview without Google sign-in: only when NOT production and LKB_DEV_NOAUTH=1. */
 export const devNoAuth = () => process.env.NODE_ENV !== "production" && process.env.LKB_DEV_NOAUTH === "1"
@@ -79,7 +79,7 @@ export async function readScorecard(month: string | null, round: Round, owner: O
   }
   const m = pickMonth(month, months)
   if (!m || !meta) return { months, card: null }
-  return { months, card: { month: m, round, owner, meta, rows: rows.map(allowlist), budget: await readBudget([m]) } }
+  return { months, card: { month: m, round, owner, meta, rows: cleanRows(rows).map(allowlist), budget: await readBudget([m]) } }
 }
 
 /**
@@ -110,5 +110,5 @@ export async function readRange(from: string, to: string, owner: OwnerScope): Pr
   const meta = metas.sort((a, b) => b._id.localeCompare(a._id))[0] ?? null
   if (!meta) return { months, card: null }
   const rows = rangeTrucks(daily, from, to).filter((d) => owner === "all" || d.owner === owner)
-  return { months, card: { month: to.slice(0, 7), round: "r4", owner, meta, rows: rows.map(allowlist), range: { from, to }, budget: await readBudget(touched) } }
+  return { months, card: { month: to.slice(0, 7), round: "r4", owner, meta, rows: cleanRows(rows).map(allowlist), range: { from, to }, budget: await readBudget(touched) } }
 }

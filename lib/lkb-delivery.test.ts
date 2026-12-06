@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { allowlist, canSee, fmtCell, flatRows, matrixRows, totalsFor, plantsOf, isStale, pctTone, roundTabs, suggestions, tableRows, rangeTrucks, statusSeries, targetMix, statusStrip, gaugeTotals, budgetGauge, monthShares, tripTarget, tripPct, fillSeq, filteredTrucks, monthsBetween, rangeDays, type DailyDoc, type RoundDoc } from "@/lib/lkb-delivery"
+import { allowlist, canSee, fmtCell, flatRows, matrixRows, totalsFor, plantsOf, isStale, pctTone, roundTabs, suggestions, tableRows, rangeTrucks, statusSeries, targetMix, statusStrip, gaugeTotals, budgetGauge, monthShares, tripTarget, tripPct, fillSeq, filteredTrucks, monthsBetween, rangeDays, cleanRows, isJunkPlate, type DailyDoc, type RoundDoc } from "@/lib/lkb-delivery"
 
 const base = {
   month: "2026-11", round: "r4", start: "2026-11-01", end: "2026-11-30", data_until: "2026-11-30", complete: true, cal_days: 30,
@@ -270,5 +270,20 @@ describe("budgetGauge", () => {
     const s = monthShares("2026-10-30", "2026-11-02")
     expect(s["2026-10"]).toBeCloseTo(2 / 31)
     expect(s["2026-11"]).toBeCloseTo(2 / 30)
+  })
+})
+
+describe("cleanRows (user 6/12/69: เอาทะเบียนหลอกออก, รถไม่มีฟลีท = รถจอดซ่อม)", () => {
+  it("spots สบ.00- placeholder plates only", () => {
+    expect(isJunkPlate("6441")).toBe(false)
+    expect(isJunkPlate("สบ.00-1000")).toBe(true)
+    expect(isJunkPlate("สบ.71-1953")).toBe(false)
+    expect(isJunkPlate(null)).toBe(false)
+  })
+  it("drops junk trucks and the build's no-fleet group docs, renames the rest", () => {
+    const t = (plate: string, fleet: string) => ({ level: "truck", plate, key: plate, fleet }) as unknown as RoundDoc
+    const g = { level: "fleet", key: "ไม่มีเป้า", fleet: "ไม่มีเป้า" } as unknown as RoundDoc
+    const out = cleanRows([t("สบ.00-1000", "ไม่มีเป้า"), t("สบ.00-1001", "ไม่มีเป้า"), t("สบ.71-1953", "ไม่มีเป้า"), t("สบ.70-6291", "ASIA"), g])
+    expect(out.map((d) => [d.plate, d.fleet])).toEqual([["สบ.71-1953", "รถจอดซ่อม"], ["สบ.70-6291", "ASIA"]])
   })
 })

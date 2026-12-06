@@ -3,13 +3,14 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { ArrowDown, ArrowUp, CalendarDays, ChevronLeft, ChevronRight, Download, Search, X } from "lucide-react"
 import {
-  RANGE_MAX_DAYS, ROUND_LABEL, ddmm, filteredTrucks, rangeDays, statusSeries, statusStrip, gaugeTotals, budgetGauge, noQTruck, tripTarget, tripPct, TRIPS_PER_DAY, targetBands, perTruckDay, fleetsOf, flatRows, fmtDelta, fmtMoney, fmtNum, isStale, monthLabel, pctTone, plantsOf, roundTabs, suggestions,
+  RANGE_MAX_DAYS, ROUND_LABEL, ddmm, filteredTrucks, rangeDays, statusSeries, statusStrip, gaugeTotals, budgetGauge, noQTruck, tripTarget, tripPct, TRIPS_PER_DAY, targetBands, perTruckDay, fleetOverview, fleetsOf, flatRows, fmtDelta, fmtMoney, fmtNum, isStale, monthLabel, pctTone, plantsOf, roundTabs, suggestions,
   type Filters, type FlatRow, type TruckSize, type Level, type OwnerScope, type Round, type RoundDoc, type Scorecard, type Suggest,
 } from "@/lib/lkb-delivery"
 import { downloadXlsx } from "@/app/loss-making-truck/excel"
 import { StatusChart } from "./status-chart"
 import { TargetBoard } from "./target-chart"
 import { PerDayCard } from "./per-day-card"
+import { FleetOverview } from "./fleet-overview"
 import { StatusStrip } from "./status-strip"
 import { FilterCombo } from "./filter-combo"
 import { GaugeCard } from "./gauge-card"
@@ -51,6 +52,8 @@ const SORTERS: Record<SortKey, (r: FlatRow) => number | string> = {
   recruit: (r) => r.doc.days.recruit, no_status: (r) => r.doc.days.no_status, lost: (r) => r.doc.days.lost,
 }
 const noQ = noQTruck // โม่เล็ก and UMO (paid per trip) have no Q
+/** Excel gets % as 96.8, not 0.968 (the shared helper writes plain numbers) */
+const pct100 = (p: number | null) => (p == null ? null : Math.round(p * 1000) / 10)
 const pctTxt = (p: number | null) => (p == null ? "—" : `${(p * 100).toFixed(1)}%`)
 
 function Row({ r, late }: { r: FlatRow; late?: string }) {
@@ -59,7 +62,7 @@ function Row({ r, late }: { r: FlatRow; late?: string }) {
   const hasT = d.target.rev_round > 0
   const exact = r.level !== "fleet"
   const money = exact ? fmtNum : fmtMoney
-  const td = "whitespace-nowrap px-2 py-1.5 text-right"
+  const td = "whitespace-nowrap border border-gray-200 px-2 py-1.5 text-right dark:border-white/10" // full grid (user 6/12/69: "ตีเส้นในตาราง")
   const name = (
     <>
       <span className="flex min-w-0 items-center gap-1">
@@ -71,10 +74,10 @@ function Row({ r, late }: { r: FlatRow; late?: string }) {
     </>
   )
   return (
-    <tr className="group border-b border-gray-100 bg-white hover:bg-blue-50/40 dark:border-white/6 dark:bg-[#0d0f18] dark:hover:bg-white/5">
-      <td className="whitespace-nowrap py-1.5 pr-1 pl-2.5 text-left text-gray-700 dark:text-gray-300"><span className="block max-w-[88px] truncate @3xl:max-w-[150px]" title={r.fleet}>{r.fleet}</span>
+    <tr className="group bg-white hover:bg-blue-50/40 dark:bg-[#0d0f18] dark:hover:bg-white/5">
+      <td className="whitespace-nowrap border border-gray-200 dark:border-white/10 px-2.5 py-1.5 text-left text-gray-700 dark:text-gray-300"><span className="block max-w-[88px] truncate @3xl:max-w-[150px]" title={r.fleet}>{r.fleet}</span>
         {late && <span className="mt-0.5 inline-block rounded bg-amber-50 px-1 py-px text-[11px] text-amber-800 dark:bg-amber-950/40 dark:text-amber-300" title="ตั๋ว Fleet นี้ยังมาไม่ครบ % อาจต่ำกว่าจริง">ตั๋วถึง {ddmm(late)}</span>}</td>
-      <th scope="row" className="min-w-[104px] max-w-[46vw] bg-inherit px-2.5 py-1.5 text-left font-normal @lg:max-w-[280px]">
+      <th scope="row" className="min-w-[104px] max-w-[46vw] border border-gray-200 dark:border-white/10 bg-inherit px-2.5 py-1.5 text-left font-normal @lg:max-w-[280px]">
         {name}
       </th>
       <td className={td} title={d.actual.unpriced_trips ? `รอคิดราคา ${d.actual.unpriced_trips} เที่ยว` : TONE_LABEL[tone]}>
@@ -96,7 +99,7 @@ function Row({ r, late }: { r: FlatRow; late?: string }) {
         const v = d.days[c.k]
         const main = !!c.cause && c.cause === d.main_cause // biggest reason a truck didn't run → orange
         return (
-          <td key={c.k} className={`hidden ${SHOW.days} ${td} ${i === 0 ? "border-l border-gray-100 font-medium dark:border-white/6" : main ? "bg-orange-50 font-semibold text-orange-800 dark:bg-orange-950/40 dark:text-orange-300" : "text-gray-600 dark:text-gray-400"}`}
+          <td key={c.k} className={`hidden ${SHOW.days} ${td} ${i === 0 ? "font-medium" : main ? "bg-orange-50 font-semibold text-orange-800 dark:bg-orange-950/40 dark:text-orange-300" : "text-gray-600 dark:text-gray-400"}`}
             title={i === 0 ? `วันเสีย ${fmtNum(d.days.lost, 1)} (วันในรอบ − วันทำงาน)` : main ? "สาเหตุหลัก" : undefined}>
             {i === 0 ? fmtNum(v, r.level === "truck" && v % 1 ? 1 : 0) : v ? fmtNum(v) : ""}
           </td>
@@ -197,7 +200,7 @@ export default function Page() {
   const tabs = useMemo(() => roundTabs(card?.meta), [card])
   const fleets = useMemo(() => fleetsOf(all), [all])
   const fl = fleets.includes(fleet) ? fleet : "" // missing from this month → all
-  const plants = useMemo(() => plantsOf(all.filter((d) => !fl || (d.fleet ?? "ไม่มีเป้า") === fl)), [all, fl])
+  const plants = useMemo(() => plantsOf(all.filter((d) => !fl || (d.fleet ?? "รถจอดซ่อม") === fl)), [all, fl])
   const pl = plants.includes(plant) ? plant : ""
   const f: Filters = { level, owner: card?.owner ?? owner, fleet: fl, plant: pl, tones, q, size }
   const rows = useMemo(() => {
@@ -215,6 +218,7 @@ export default function Page() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [card, f.owner, fl, pl, tones, q, size])
   const series = useMemo(() => (all[0] ? statusSeries(onScreen, all[0].start) : null), [onScreen, all])
+  const fleetGroups = useMemo(() => fleetOverview(onScreen), [onScreen])
   const perDay = useMemo(() => perTruckDay(onScreen), [onScreen])
   const bandsRev = useMemo(() => targetBands(onScreen, "rev"), [onScreen])
   const bandsQ = useMemo(() => targetBands(onScreen, "q"), [onScreen])
@@ -294,8 +298,8 @@ export default function Page() {
       const d = r.doc
       const t = r.level === "truck"
       return [d.fleet ?? "", r.level === "fleet" ? "" : (t ? d.plant : r.label) ?? "", t ? d.truck_no ?? "" : "", t ? d.plate ?? "" : "", r.owner ?? "",
-        d.target.rev_round || null, d.actual.rev, d.pct.rev_cum, d.target.rev_round ? d.actual.rev - d.target.rev_round : null,
-        noQ(d) ? null : d.target.q_round || null, noQ(d) ? null : d.actual.q, noQ(d) ? null : d.pct.q_cum, ...DAYS.map((c) => d.days[c.k]), tripTarget(d) || null, d.actual.trips, tripPct(d)]
+        d.target.rev_round || null, d.actual.rev, pct100(d.pct.rev_cum), d.target.rev_round ? d.actual.rev - d.target.rev_round : null,
+        noQ(d) ? null : d.target.q_round || null, noQ(d) ? null : d.actual.q, noQ(d) ? null : pct100(d.pct.q_cum), ...DAYS.map((c) => d.days[c.k]), tripTarget(d) || null, d.actual.trips, pct100(tripPct(d))]
     })
     const period = card.range ? `${card.range.from}_${card.range.to}` : `${card.month}_${card.round}`
     const tag = [period, f.owner, size === "all" ? "" : size, fl, pl].filter(Boolean).join("_")
@@ -303,9 +307,9 @@ export default function Page() {
     downloadXlsx(`ผลงานจัดส่งลาดกระบัง_${tag}.xlsx`, [{ name: sheet, rows: [head, ...body] }])
   }
 
-  const th = "whitespace-nowrap border-b border-gray-200 px-2 py-2 font-medium dark:border-white/10"
+  const th = "whitespace-nowrap border border-gray-200 dark:border-white/10 px-2 py-2 text-center align-middle font-medium"
   const sortBtn = (k: SortKey, label: string, cls = "") => (
-    <button type="button" onClick={head(k)} className={`inline-flex items-center gap-0.5 hover:text-gray-900 dark:hover:text-white ${cls}`}>{label}{arrow(k)}</button>
+    <button type="button" onClick={head(k)} className={`inline-flex items-center justify-center gap-0.5 hover:text-gray-900 dark:hover:text-white ${cls}`}>{label}{arrow(k)}</button>
   )
 
   return (
@@ -395,30 +399,41 @@ export default function Page() {
         <div className="mb-3 grid gap-3">
           <PerDayCard items={perDay} />
           <TargetBoard until={period ? ddmm(period.to) : undefined} blocks={[
-            { k: "rev", title: "รายได้", ...bandsRev },
+            { k: "rev", title: "รายได้", noTargetLabel: "รถจอดซ่อม (ไม่มีฟลีท)", ...bandsRev },
             { k: "q", title: "คิว", noTargetLabel: "ไม่มีเป้าคิว (โม่เล็ก · UMO)", ...bandsQ },
             { k: "days", title: "วันทำงาน", ...bandsDays },
           ]} />
+          <FleetOverview groups={fleetGroups} />
         </div>
       )}
 
+      {card && !err && (
+        <div className="mb-2 flex items-center gap-2">
+          <h2 className="text-[14px] font-medium">รายคัน</h2>
+          <span className="text-[12px] text-gray-500" style={{ fontVariantNumeric: "tabular-nums" }}>{fmtNum(rows.length)} แถว</span>
+          <button onClick={exportXlsx} disabled={loading || !rows.length} className={`${BOX} ml-auto inline-flex h-8 items-center gap-1.5 px-3 text-[13px] hover:bg-gray-50 disabled:opacity-40 dark:hover:bg-white/5`}
+            title="ดาวน์โหลดตารางตามตัวกรองที่เลือก">
+            <Download className="size-3.5" /> Excel
+          </button>
+        </div>
+      )}
       {card && !err && (
         <div ref={tableBox} className={`overflow-x-auto rounded-2xl border border-gray-200 bg-white dark:border-white/8 dark:bg-[#0d0f18] ${loading ? "opacity-60" : ""}`}>
           <table className="w-full border-collapse text-[13px]" style={{ fontVariantNumeric: "tabular-nums" }}>
             <thead className="sticky top-0 z-10 bg-gray-50 text-[12px] text-gray-500 dark:bg-[#14161f] dark:text-gray-400">
               <tr>
-                <th rowSpan={2} scope="col" aria-sort={ariaSort("fleet")} className={`text-left ${th}`}>{sortBtn("fleet", "Fleet")}</th>
-                <th rowSpan={2} scope="col" aria-sort={ariaSort("name")} className={`text-left ${th}`}>{sortBtn("name", "คัน")}</th>
-                <th rowSpan={2} scope="col" aria-sort={ariaSort("pct")} className={`text-right ${th}`} title="รายได้สะสมในรอบ · % = จริง ÷ เป้า">{sortBtn("pct", "รายได้ เป้า / จริง (%)")}</th>
-                <th rowSpan={2} scope="col" aria-sort={ariaSort("delta")} className={`hidden ${SHOW.delta} text-right ${th}`} title="ยอดจริง − เป้า">{sortBtn("delta", "ขาด/เกิน ฿")}</th>
-                <th rowSpan={2} scope="col" aria-sort={ariaSort("q")} className={`hidden ${SHOW.q} text-right ${th}`} title="คิว โม่ใหญ่ (โม่เล็กกับ UMO ไม่นับ Q)">{sortBtn("q", "Q เป้า / จริง (%)")}</th>
-                <th rowSpan={2} scope="col" aria-sort={ariaSort("trips")} className={`hidden ${SHOW.days} text-right ${th}`} title={`เป้า ${TRIPS_PER_DAY} เที่ยวต่อวันทำงาน · นับตั๋วสถานะปกติที่เป็นงานวิ่ง (ไม่นับค่าโอนย้าย ชดเชยเชื้อเพลิง บรรทัดเหมา)`}>{sortBtn("trips", "เที่ยว เป้า / จริง (%)")}</th>
-                <th colSpan={DAYS.length} scope="colgroup" className={`hidden ${SHOW.days} border-b border-l border-gray-200 px-2 pt-1.5 pb-1 text-center font-medium dark:border-white/10`}>สถานะวันทำงาน</th>
+                <th rowSpan={2} scope="col" aria-sort={ariaSort("fleet")} className={`w-[120px] ${th}`}>{sortBtn("fleet", "Fleet")}</th>
+                <th rowSpan={2} scope="col" aria-sort={ariaSort("name")} className={`${th}`}>{sortBtn("name", "คัน")}</th>
+                <th rowSpan={2} scope="col" aria-sort={ariaSort("pct")} className={`w-[190px] ${th}`} title="รายได้สะสมในรอบ · % = จริง ÷ เป้า">{sortBtn("pct", "รายได้ เป้า / จริง (%)")}</th>
+                <th rowSpan={2} scope="col" aria-sort={ariaSort("delta")} className={`hidden ${SHOW.delta} w-[110px] ${th}`} title="ยอดจริง − เป้า">{sortBtn("delta", "ขาด/เกิน ฿")}</th>
+                <th rowSpan={2} scope="col" aria-sort={ariaSort("q")} className={`hidden ${SHOW.q} w-[160px] ${th}`} title="คิว โม่ใหญ่ (โม่เล็กกับ UMO ไม่นับ Q)">{sortBtn("q", "Q เป้า / จริง (%)")}</th>
+                <th rowSpan={2} scope="col" aria-sort={ariaSort("trips")} className={`hidden ${SHOW.days} w-[150px] ${th}`} title={`เป้า ${TRIPS_PER_DAY} เที่ยวต่อวันทำงาน · นับตั๋วสถานะปกติที่เป็นงานวิ่ง (ไม่นับค่าโอนย้าย ชดเชยเชื้อเพลิง บรรทัดเหมา)`}>{sortBtn("trips", "เที่ยว เป้า / จริง (%)")}</th>
+                <th colSpan={DAYS.length} scope="colgroup" className={`hidden ${SHOW.days} border border-gray-200 dark:border-white/10 px-2 pt-1.5 pb-1 text-center font-medium`}>สถานะวันทำงาน</th>
               </tr>
               <tr>
-                {DAYS.map((c, i) => (
-                  <th key={c.k} scope="col" aria-sort={ariaSort(c.k)} className={`hidden ${SHOW.days} w-[60px] border-b border-gray-200 px-1.5 pb-1.5 text-right text-[11px] font-normal leading-tight dark:border-white/10 ${i === 0 ? "border-l" : ""}`}>
-                    {sortBtn(c.k, c.h, "text-right")}
+                {DAYS.map((c) => (
+                  <th key={c.k} scope="col" aria-sort={ariaSort(c.k)} className={`hidden ${SHOW.days} w-[60px] min-w-[60px] border border-gray-200 dark:border-white/10 px-1.5 py-1.5 text-center text-[11px] font-normal leading-tight`}>
+                    {sortBtn(c.k, c.h, "text-center")}
                   </th>
                 ))}
               </tr>
@@ -429,7 +444,7 @@ export default function Page() {
                 return <Row key={r.id} r={r} late={lt && card.meta && lt < card.meta.ticket_until ? lt : undefined} />
               })}
               {!rows.length && (
-                <tr><td colSpan={12} className="p-6 text-center text-gray-500">
+                <tr><td colSpan={12} className="border border-gray-200 p-6 text-center text-gray-500 dark:border-white/10">
                   ไม่มีแถวที่ตรงกับตัวกรอง <button type="button" onClick={clearAll} className="ml-1 text-blue-600 underline">ล้างตัวกรอง</button>
                 </td></tr>
               )}

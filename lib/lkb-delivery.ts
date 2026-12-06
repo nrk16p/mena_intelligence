@@ -87,7 +87,18 @@ export type Cell = string | number | null
 export type TableRow = { kind: Kind; plate?: string; pct: number | null; cells: Cell[]; unpriced: number; owner?: string }
 
 const isSmall = (d: Pick<RoundDoc, "truck_type" | "fleet">) => d.truck_type === "MIXS" || !!d.fleet?.startsWith("(Mixer S)")
-const NO_TARGET = "ไม่มีเป้า"
+// trucks the build could not give a fleet (no priced ticket, no fleet last month) come in as "ไม่มีเป้า";
+// the page shows them as รถจอดซ่อม (user 6/12/69) — cleanRows renames them
+const NO_TARGET = "รถจอดซ่อม"
+const NO_TARGET_IN = "ไม่มีเป้า"
+/** placeholder plates from the status system, สบ.00-xxxx: no ticket, no status (user 6/12/69: "เอาออก") */
+export const isJunkPlate = (plate?: string | null) => !!plate && /^สบ\.00-/.test(plate.trim())
+/** drop junk-plate trucks; rename the no-fleet group; drop the build's no-fleet group docs so their totals are summed again from the trucks left */
+export function cleanRows(rows: RoundDoc[]): RoundDoc[] {
+  return rows
+    .filter((d) => (d.level === "truck" ? !isJunkPlate(d.plate ?? d.key) : d.fleet !== NO_TARGET_IN))
+    .map((d) => (d.fleet === NO_TARGET_IN ? { ...d, fleet: NO_TARGET } : d))
+}
 
 function cells(d: RoundDoc, fleet: string, plant: string, no: string, plate: string, owner: string): Cell[] {
   const small = isSmall(d)
@@ -579,6 +590,43 @@ export function perTruckDay(trucks: RoundDoc[]): PerDay[] {
     return { k, label, unit, value: d ? a / d : null, target: d && tg ? tg / d : null, days: d, trucks: n }
   }
   return [mk("rev", "รายได้", "บาท"), mk("q", "คิว", "คิว"), mk("trips", "เที่ยว", "เที่ยว")]
+}
+
+// ── fleet overview split ML / MS (user 6/12/69: "ภาพรวมรายฟลีท แยกประเภทรถ ML MS") ──
+// one row per fleet inside each size, then the size total. % = Σ actual ÷ Σ round target (calendar days to the data day),
+// per day = per working day, ผ่าน = trucks that pass the same rules as the target card (targetBands).
+export type FleetRow = {
+  fleet: string; trucks: number
+  rev: number; revT: number; q: number; qT: number; qTrucks: number
+  workDays: number; trips: number
+  pass: { rev: [number, number]; q: [number, number]; days: [number, number] } // [ผ่าน, คันที่มีเป้า]
+}
+export type FleetGroup = { size: "ML" | "MS"; label: string; rows: FleetRow[]; total: FleetRow }
+function fleetRow(fleet: string, ts: RoundDoc[]): FleetRow {
+  const r: FleetRow = { fleet, trucks: ts.length, rev: 0, revT: 0, q: 0, qT: 0, qTrucks: 0, workDays: 0, trips: 0, pass: { rev: [0, 0], q: [0, 0], days: [0, 0] } }
+  for (const t of ts) {
+    r.rev += t.actual.rev; r.revT += t.target.rev_round
+    if (!noQTruck(t)) { r.q += t.actual.q; r.qT += t.target.q_round; r.qTrucks++ }
+    r.workDays += t.days.work ?? 0; r.trips += t.actual.trips
+    for (const m of ["rev", "q", "days"] as const) {
+      const p = mixPct(t, m)
+      if (p == null) continue
+      r.pass[m][1]++
+      if (Math.round(p * 1000) / 1000 >= passLine(m)) r.pass[m][0]++
+    }
+  }
+  return r
+}
+export function fleetOverview(trucks: RoundDoc[]): FleetGroup[] {
+  return (([["ML", "โม่ใหญ่ (ML)"], ["MS", "โม่เล็ก (MS)"]] as const).map(([size, label]) => {
+    const ts = trucks.filter((t) => isSmall(t) === (size === "MS"))
+    if (!ts.length) return null
+    const by = new Map<string, RoundDoc[]>()
+    for (const t of ts) { const k = t.fleet ?? NO_TARGET; by.set(k, [...(by.get(k) ?? []), t]) }
+    const rows = [...by].map(([fl, g]) => fleetRow(fl, g))
+      .sort((a, b) => (a.fleet === NO_TARGET ? 1 : 0) - (b.fleet === NO_TARGET ? 1 : 0) || b.trucks - a.trucks)
+    return { size, label, rows, total: fleetRow(`รวม ${size}`, ts) }
+  }).filter(Boolean)) as FleetGroup[]
 }
 
 // ── status strip (user 6/12/69: การ์ดสถานะ 5 ช่อง; เทียบเดือนก่อนตัดออกตามที่สั่ง) ──
