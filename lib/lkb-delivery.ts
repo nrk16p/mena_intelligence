@@ -480,20 +480,105 @@ export const TARGET_MIX = [
 export type MixKey = (typeof TARGET_MIX)[number]["k"]
 /** each group split by the truck's main day status ("แยกสถานะ"): วิ่งครบ = lost under half a day, else its main cause */
 export const MIX_CAUSES = ["วิ่งครบ", "ซ่อม", "ลา", "ว่าง OP", "รอสรรหา", "ไม่ลงสถานะ"] as const
-export function targetMix(trucks: RoundDoc[]): { counts: Record<MixKey, number>; noTarget: number; byCause: Record<MixKey, Record<string, number>> } {
+// working-day target (user 6/12/69): 27 days a month as in the MM deck, counted day by day up to the data day of the round
+// ("ทำเทียบรายวัน ขึ้นอยู่กับวันปัจจุบัน และรอบ") — e.g. 1–15 Nov → 27 × 15/30 = 13.5 days
+export const WORK_DAYS_TARGET = 27
+const monthDays = (ym: string) => { const [y, m] = ym.split("-").map(Number); return y && m ? new Date(Date.UTC(y, m, 0)).getUTCDate() : 30 }
+export const workDayTarget = (d: Pick<RoundDoc, "cal_days" | "month">) => (WORK_DAYS_TARGET * Math.min(d.cal_days, monthDays(d.month))) / monthDays(d.month)
+export type MixMetric = "rev" | "q" | "days"
+/** % of target per truck for each metric; null = no target for this truck (โม่เล็ก / UMO have no Q target) */
+const mixPct = (t: RoundDoc, m: MixMetric): number | null => {
+  if (m === "rev") return t.target.rev_round ? t.pct.rev_cum ?? null : null
+  if (m === "q") return !noQTruck(t) && t.target.q_round > 0 ? t.pct.q_cum ?? (t.actual.q / t.target.q_round) : null
+  const target = workDayTarget(t)
+  return target > 0 ? (t.days.work ?? 0) / target : null
+}
+export function targetMix(trucks: RoundDoc[], metric: MixMetric = "rev"): { counts: Record<MixKey, number>; noTarget: number; byCause: Record<MixKey, Record<string, number>> } {
   const counts: Record<MixKey, number> = { over: 0, at: 0, under: 0 }
   const byCause = Object.fromEntries(TARGET_MIX.map((m) => [m.k, Object.fromEntries(MIX_CAUSES.map((c) => [c, 0]))])) as Record<MixKey, Record<string, number>>
   let noTarget = 0
   for (const t of trucks) {
-    const p = t.pct.rev_cum
-    if (!t.target.rev_round || p == null) { noTarget++; continue }
+    const p = mixPct(t, metric)
+    if (p == null) { noTarget++; continue }
     const v = Math.round(p * 1000) / 1000 // same rounding as the % shown (one decimal)
-    const k: MixKey = v > 1.05 ? "over" : v >= 0.95 ? "at" : "under"
+    const k: MixKey = metric === "days" ? (v >= 1 ? "at" : "under") : v > 1.05 ? "over" : v >= 0.95 ? "at" : "under"
     counts[k]++
     const c = t.main_cause ?? "วิ่งครบ"
     byCause[k][c] = (byCause[k][c] ?? 0) + 1
   }
   return { counts, noTarget, byCause }
+}
+
+// ── trucks by % of target, in ranges (user 6/12/69: "แสดงเป็นช่วงคันที่ ผ่านและไม่ผ่าน") ──
+// target is the round's target counted up to the data day (rev_round / q_round are already summed per calendar day; days via workDayTarget).
+// ผ่าน = ≥ 95% for รายได้ / คิว (same as ถึงเป้า), ≥ 100% for วันทำงาน (user: "ถึง 27 / ไม่ถึง 27")
+export type Band = { k: string; label: string; pass: boolean; color: string; count: number; byCause: Record<string, number> }
+export const passLine = (m: MixMetric) => (m === "days" ? 1 : 0.95)
+// Ranges are labelled in real units (user 6/12/69: "ไม่ใช้เป็น % แต่เป็นตัวเลข"): บาท / คิว / วัน at the average target of the
+// trucks with a target. Each truck is still judged against its own target; when targets in view differ by more than 5%
+// (e.g. ML + MS together) the labels are approximate: `exact` = false and the card marks the target "~".
+export type BandsResult = { bands: Band[]; pass: number; fail: number; noTarget: number; target: number | null; passAt: number | null; exact: boolean; unit: string }
+const targetOf = (x: RoundDoc, m: MixMetric) => (m === "rev" ? x.target.rev_round : m === "q" ? x.target.q_round : workDayTarget(x))
+export function targetBands(trucks: RoundDoc[], metric: MixMetric): BandsResult {
+  const t = passLine(metric)
+  const edges = [-Infinity, 0.5, 0.8, t, 1.0500001]
+  const colors = ["#e5484d", "#ec7a7d", "#f3abad", "#3e63dd", "#30a46c"]
+  const keys = ["lt50", "50", "80", "at", "over"]
+  const bands: Band[] = keys.map((k, i) => ({ k, label: "", pass: i >= 3, color: colors[i], count: 0, byCause: {} }))
+  let noTarget = 0
+  const tg: number[] = []
+  for (const x of trucks) {
+    const p = mixPct(x, metric)
+    if (p == null) { noTarget++; continue }
+    tg.push(targetOf(x, metric))
+    const v = Math.round(p * 1000) / 1000 // same rounding as the % shown (one decimal)
+    let i = edges.length - 1
+    while (i > 0 && v < edges[i]) i--
+    const c = x.main_cause ?? "วิ่งครบ"
+    bands[i].count++
+    bands[i].byCause[c] = (bands[i].byCause[c] ?? 0) + 1
+  }
+  const T = tg.length ? tg.reduce((s, v) => s + v, 0) / tg.length : null
+  const exact = !tg.length || (Math.max(...tg) - Math.min(...tg)) / Math.max(...tg) <= 0.05
+  if (T) {
+    if (metric === "days") {
+      // whole days: a band holds the day counts from ceil(lower edge) up to the next band's ceil − 1
+      const lo = edges.map((e) => (e === -Infinity ? 0 : Math.ceil(e * T - 1e-9)))
+      bands.forEach((b, i) => {
+        const a = lo[i], z = i < lo.length - 1 ? lo[i + 1] - 1 : null
+        b.label = (i === 0 ? `< ${lo[1]}` : z == null ? `≥ ${a}` : a >= z ? `${a}` : `${a}–${z}`)
+      })
+    } else {
+      const f = (v: number) => (metric === "rev" ? (v >= 1000 ? `${Math.round(v / 1000)}k` : fmtNum(v)) : fmtNum(Math.round(v)))
+      bands.forEach((b, i) => {
+        b.label = (i === 0 ? `< ${f(edges[1] * T)}` : i === bands.length - 1 ? `> ${f(1.05 * T)}` : `${f(edges[i] * T)}–${f(edges[i + 1] * T)}`)
+      })
+    }
+  }
+  const pass = bands.filter((b) => b.pass).reduce((s, b) => s + b.count, 0)
+  const fail = bands.filter((b) => !b.pass).reduce((s, b) => s + b.count, 0)
+  const passAt = T == null ? null : metric === "days" ? Math.ceil(t * T - 1e-9) : t * T
+  return { bands, pass, fail, noTarget, target: T, passAt, exact, unit: metric === "rev" ? "บาท" : metric === "q" ? "คิว" : "วัน" }
+}
+
+// ── per truck per working day (user 6/12/69: "รายได้ ต่อคัน ต่อวัน คิวต่อคันต่อวัน และ เที่ยวต่อคันต่อวัน") ──
+// Σ actual ÷ Σ working days (W) of the trucks on screen; target the same way from the working-day target (rev_work / q_work),
+// trips against TRIPS_PER_DAY. Q leaves out trucks with no Q (โม่เล็ก / UMO), like the Q gauge.
+export type PerDay = { k: "rev" | "q" | "trips"; label: string; unit: string; value: number | null; target: number | null; days: number; trucks: number }
+export function perTruckDay(trucks: RoundDoc[]): PerDay[] {
+  const acc = { rev: [0, 0, 0, 0], q: [0, 0, 0, 0], trips: [0, 0, 0, 0] } // actual, target, work days, trucks
+  for (const t of trucks) {
+    const w = t.days.work ?? 0
+    if (w <= 0) continue
+    acc.rev[0] += t.actual.rev; acc.rev[1] += t.target.rev_work; acc.rev[2] += w; acc.rev[3]++
+    if (!noQTruck(t)) { acc.q[0] += t.actual.q; acc.q[1] += t.target.q_work; acc.q[2] += w; acc.q[3]++ }
+    acc.trips[0] += t.actual.trips; acc.trips[1] += w * TRIPS_PER_DAY; acc.trips[2] += w; acc.trips[3]++
+  }
+  const mk = (k: PerDay["k"], label: string, unit: string) => {
+    const [a, tg, d, n] = acc[k]
+    return { k, label, unit, value: d ? a / d : null, target: d && tg ? tg / d : null, days: d, trucks: n }
+  }
+  return [mk("rev", "รายได้", "บาท"), mk("q", "คิว", "คิว"), mk("trips", "เที่ยว", "เที่ยว")]
 }
 
 // ── status strip (user 6/12/69: การ์ดสถานะ 5 ช่อง; เทียบเดือนก่อนตัดออกตามที่สั่ง) ──

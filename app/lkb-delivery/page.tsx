@@ -3,12 +3,13 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { ArrowDown, ArrowUp, CalendarDays, ChevronLeft, ChevronRight, Download, Search, X } from "lucide-react"
 import {
-  RANGE_MAX_DAYS, ROUND_LABEL, ddmm, filteredTrucks, rangeDays, statusSeries, statusStrip, gaugeTotals, budgetGauge, noQTruck, tripTarget, tripPct, TRIPS_PER_DAY, targetMix, fleetsOf, flatRows, fmtDelta, fmtMoney, fmtNum, isStale, monthLabel, pctTone, plantsOf, roundTabs, suggestions,
+  RANGE_MAX_DAYS, ROUND_LABEL, ddmm, filteredTrucks, rangeDays, statusSeries, statusStrip, gaugeTotals, budgetGauge, noQTruck, tripTarget, tripPct, TRIPS_PER_DAY, targetBands, perTruckDay, fleetsOf, flatRows, fmtDelta, fmtMoney, fmtNum, isStale, monthLabel, pctTone, plantsOf, roundTabs, suggestions,
   type Filters, type FlatRow, type TruckSize, type Level, type OwnerScope, type Round, type RoundDoc, type Scorecard, type Suggest,
 } from "@/lib/lkb-delivery"
 import { downloadXlsx } from "@/app/loss-making-truck/excel"
 import { StatusChart } from "./status-chart"
-import { TargetChart } from "./target-chart"
+import { TargetBoard } from "./target-chart"
+import { PerDayCard } from "./per-day-card"
 import { StatusStrip } from "./status-strip"
 import { FilterCombo } from "./filter-combo"
 import { GaugeCard } from "./gauge-card"
@@ -214,7 +215,10 @@ export default function Page() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [card, f.owner, fl, pl, tones, q, size])
   const series = useMemo(() => (all[0] ? statusSeries(onScreen, all[0].start) : null), [onScreen, all])
-  const mix = useMemo(() => targetMix(onScreen), [onScreen])
+  const perDay = useMemo(() => perTruckDay(onScreen), [onScreen])
+  const bandsRev = useMemo(() => targetBands(onScreen, "rev"), [onScreen])
+  const bandsQ = useMemo(() => targetBands(onScreen, "q"), [onScreen])
+  const bandsDays = useMemo(() => targetBands(onScreen, "days"), [onScreen])
   const strip = useMemo(() => statusStrip(onScreen), [onScreen])
   // overall target = the budget sheet's totals for this period (user 6/12/69); per-truck targets only when a filter
   // the sheet can't split is on (บริษัท/ร่วม, แพล้นท์, ▼◆●, search)
@@ -381,10 +385,20 @@ export default function Page() {
       )}
 
       {card && !err && series && (
-        <div className="mb-3 grid gap-3 @4xl:grid-cols-[minmax(190px,0.5fr)_minmax(0,1fr)_minmax(0,1fr)]">
-          <div className="@4xl:col-span-1"><GaugeCard rev={gauge.rev} q={gauge.q} budget={!!fromBudget} /></div>
+        <div className="mb-3 grid gap-3 @4xl:grid-cols-[minmax(190px,0.4fr)_minmax(0,1fr)]">
+          <GaugeCard rev={gauge.rev} q={gauge.q} budget={!!fromBudget} />
           <StatusChart points={series.points} avg={series.avg} />
-          <TargetChart counts={mix.counts} byCause={mix.byCause} noTarget={mix.noTarget} />
+        </div>
+      )}
+
+      {card && !err && series && (
+        <div className="mb-3 grid gap-3">
+          <PerDayCard items={perDay} />
+          <TargetBoard until={period ? ddmm(period.to) : undefined} blocks={[
+            { k: "rev", title: "รายได้", ...bandsRev },
+            { k: "q", title: "คิว", noTargetLabel: "ไม่มีเป้าคิว (โม่เล็ก · UMO)", ...bandsQ },
+            { k: "days", title: "วันทำงาน", ...bandsDays },
+          ]} />
         </div>
       )}
 
