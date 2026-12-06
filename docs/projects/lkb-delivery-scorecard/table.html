@@ -1,0 +1,84 @@
+<!doctype html><html><head><meta charset="utf-8">
+<style>
+body{margin:0;background:#fff}
+.xl{border-collapse:collapse;font-family:Calibri,'Segoe UI','IBM Plex Sans Thai',Tahoma,sans-serif;font-size:13px;color:#000}
+.xl td,.xl th{border:1px solid #d4d4d4;padding:2px 6px;height:20px;white-space:nowrap}
+.xl th{background:#f3f3f3;font-weight:600;text-align:center}
+.xl .rn{background:#f3f3f3;color:#555;text-align:center;width:32px;font-weight:400}
+.xl .col{background:#f3f3f3;color:#555;font-weight:400}
+.xl .n{text-align:right;font-variant-numeric:tabular-nums}
+</style>
+</head><body style="width:1600px"><div id="root"></div>
+<template id="tpl">
+<div style="padding:12px 16px;font-family:Calibri,'Segoe UI','IBM Plex Sans Thai',Tahoma,sans-serif">
+  <div style="font-size:13px;margin-bottom:6px">ผลงานจัดส่งลาดกระบัง · พ.ย. 2026 · ทั้งเดือน (MTD) · ข้อมูลตัวอย่าง</div>
+  <table class="xl">
+    <thead>
+      <tr><th class="rn"></th><template data-list="letters" data-as="c"><th class="col">{{ c }}</th></template></tr>
+      <tr><th class="rn">1</th><template data-list="heads" data-as="h"><th>{{ h }}</th></template></tr>
+    </thead>
+    <tbody>
+      <template data-list="rows" data-as="r">
+        <tr style="{{ r.s }}"><td class="rn">{{ r.i }}</td><template data-list="r.c" data-as="c"><td class="{{ c.k }}" style="{{ c.s }}">{{ c.v }}</td></template></tr>
+      </template>
+    </tbody>
+  </table>
+  <div style="font-size:12px;color:#555;margin-top:6px">% Target = Actual ÷ Target (รายได้สะสมในรอบ) · Lost Days = 30 − Working Days · Target เป็นตัวเลขสมมติ</div>
+</div>
+</template>
+<script>
+class DCLogic{constructor(p){this.props=p||{};this.state={}}setState(o){Object.assign(this.state,typeof o==='function'?o(this.state):o);draw()}}
+
+class Component extends DCLogic {
+  constructor(p){super(p);this.data=this.make();}
+  make(){
+    let s=11;const rnd=()=>(s=(s*16807)%2147483647)/2147483647;
+    const F=[['ASIA','B',360,250000,14],['CPAC','B',330,230000,12],['SCCO','B',359,240000,12],['(Mixer S) SCCO','S',null,140000,6],['MHS','R',null,null,3]];
+    const P=['ลาดกระบัง','บางนา','สุวรรณภูมิ','มีนบุรี'];const T=[];
+    for(const [f,ty,mq,mr,n] of F)for(let i=0;i<n;i++){
+      const work=Math.round((18+rnd()*10)*2)/2,rep=Math.floor(rnd()*5),lv=Math.floor(rnd()*3),idl=Math.max(0,30-work-rep-lv-1),rec=30-work-rep-lv-idl;
+      const k=0.72+rnd()*0.5,trips=Math.round(work*2.8*k),q=ty==='B'?+(trips*4.65).toFixed(1):0;
+      const rev=ty==='R'?0:ty==='S'?trips*1950:q*(mr/mq)*(0.96+rnd()*0.08);
+      const no='TH'+(1088+T.length*3),plant=P[Math.floor(rnd()*4)],plate='สบ.'+(70+Math.floor(rnd()*20))+'-'+(1000+Math.floor(rnd()*8999)),own=rnd()<0.28?'ร่วม':'บริษัท',none=rnd()<0.08?1:0;
+      const d=[rep,lv,Math.max(0,idl-none),rec,Math.min(none,idl)];if(d[3]<0){let x=-d[3];d[3]=0;const c=Math.min(x,d[1]);d[1]-=c;d[0]-=x-c;}
+      T.push({f,ty,no,plant,plate,own,work,trips,q,rev,tq:mq||0,tr:mr||0,d});}
+    return T;}
+  renderVals(){
+    const heads=['Fleet','แพล้นท์','เลขรถ','ทะเบียน','บริษัท/ร่วม','Target (฿)','Actual (฿)','% Target','Volume Q Actual','Volume Q Target','Working Days','Trips','Lost Days','ซ่อม','ลา','ว่าง OP','รอสรรหา','ไม่ลงสถานะ','Main Cause'];
+    const letters=heads.map((_,i)=>String.fromCharCode(65+i));
+    const f=(v,d=0)=>v.toLocaleString('en-US',{maximumFractionDigits:d,minimumFractionDigits:d});
+    const nm=['ซ่อม','ลา','ว่าง OP','รอสรรหา','ไม่ลงสถานะ'];
+    const line=(fl,pl,no,plate,own,l,kind)=>{const a={n:l.length,work:0,trips:0,q:0,rev:0,tq:0,tr:0,d:[0,0,0,0,0]};
+      l.forEach(t=>{for(const k of ['work','trips','q','rev','tq','tr'])a[k]+=t[k];t.d.forEach((v,i)=>a.d[i]+=v);});
+      const R=l.every(t=>t.ty==='R'),S=l.every(t=>t.ty==='S'),p=R||!a.tr?null:a.rev/a.tr,lost=a.n*30-a.work,top=a.d.map((v,i)=>[nm[i],v]).sort((x,y)=>y[1]-x[1])[0];
+      const v=[fl,pl,no,plate,own,R?'':f(a.tr),R?'':f(a.rev),p==null?'':(p*100).toFixed(1)+'%',S||R?'':f(a.q,1),S||R?'':f(a.tq),f(a.work,1),f(a.trips),f(lost,1),...a.d.map(x=>x?f(x,x%1?1:0):''),lost<0.5?'':top[0]];
+      return {k:kind,c:v.map((x,i)=>({v:x,k:i>=5&&i<=17?'n':'',s:i===7&&p!=null&&p<0.8?'color:#c00000':''}))};};
+    const T=this.data,rows=[],uniq=(l,k)=>[...new Set(l.map(t=>t[k]))];
+    for(const fl of uniq(T,'f')){const lf=T.filter(t=>t.f===fl);
+      for(const pl of uniq(lf,'plant')){const lp=lf.filter(t=>t.plant===pl);
+        lp.slice().sort((a,b)=>a.rev/(a.tr||1)-b.rev/(b.tr||1)).forEach(t=>rows.push(line(fl,pl,t.no,t.plate,t.own,[t],'t')));
+        rows.push(line(fl,pl+' รวม','','','',lp,'p'));}
+      rows.push(line(fl+' รวม','','','','',lf,'f'));}
+    rows.push(line('รวมโม่ใหญ่','','','','',T.filter(t=>t.ty==='B'),'g'));
+    rows.push(line('รวมโม่เล็ก','','','','',T.filter(t=>t.ty==='S'),'g'));
+    rows.forEach((r,i)=>{r.i=i+2;r.s=r.k==='p'?'background:#f2f2f2':r.k==='f'?'background:#e7e6e6;font-weight:700':r.k==='g'?'background:#ddebf7;font-weight:700':'';});
+    return {heads,letters,rows};
+  }
+}
+
+const C=new Component({});
+const ev=(e,sc)=>{try{return new Function(...Object.keys(sc),'return ('+e+')')(...Object.values(sc))}catch(x){return ''}};
+const sub=(t,sc)=>t.replace(/\{\{\s*(.*?)\s*\}\}/g,(_,e)=>{const v=ev(e,sc);return v==null?'':v});
+function walk(n,sc){const outN=[];
+  if(n.nodeType===3){outN.push(document.createTextNode(sub(n.textContent,sc)));return outN}
+  if(n.nodeType!==1)return outN;
+  if(n.tagName==='TEMPLATE'&&n.dataset.list){(ev(n.dataset.list,sc)||[]).forEach(it=>{const s2={...sc,[n.dataset.as]:it};n.content.childNodes.forEach(c=>outN.push(...walk(c,s2)))});return outN}
+  if(n.tagName==='TEMPLATE'&&n.dataset.if){if(ev(n.dataset.if,sc))n.content.childNodes.forEach(c=>outN.push(...walk(c,sc)));return outN}
+  const el=document.createElementNS(n.namespaceURI,n.localName);
+  for(const a of n.attributes){const m=a.value.match(/^\{\{\s*(.*?)\s*\}\}$/);
+    if(a.name.startsWith('on')){const fn=m&&ev(m[1],sc);if(typeof fn==='function')el.addEventListener(a.name.slice(2),fn)}
+    else el.setAttribute(a.name,sub(a.value,sc))}
+  (n.tagName==='TEMPLATE'?n.content:n).childNodes.forEach(c=>walk(c,sc).forEach(x=>el.appendChild(x)));outN.push(el);return outN}
+function draw(){const v=C.renderVals();const r=document.getElementById('root');r.innerHTML='';document.getElementById('tpl').content.childNodes.forEach(c=>walk(c,v).forEach(x=>r.appendChild(x)))}
+draw();
+</script></body></html>

@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LKB Delivery Scorecard — mockup</title>
+<!--
+  Mockup สำหรับตรวจ design (02-design.md §8) · ข้อมูลสุ่มทั้งหมด ไม่ใช่ตัวเลขจริง ไม่ใช่เป้า budget จริง
+  ตัวเลขทุกตัวคิดด้วยสูตรใน §3 จากข้อมูลรายวันชุดเดียว จึงตรงกันทุกจุด
+  ต่างจาก house style: สี % 3 ระดับ (เขียว/เหลือง/แดง) ตามที่ตัดสินใน design 6/12
+-->
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--line:#e6e8ec;--ink:#1c2024;--mut:#6b7280;--faint:#9ca3af;--accent:#3e63dd;--money:#18794e;
+--ok:#18794e;--okbg:#e9f6ef;--warn:#ad5700;--warnbg:#fff4e0;--bad:#cd2b31;--badbg:#ffeceb;
+--work:#3e63dd;--repair:#e5484d;--leave:#f76b15;--idle:#a1a7b3;--recruit:#8e4ec6;--none:#fff;}
+*{box-sizing:border-box}body{margin:0;font:14px/1.45 "IBM Plex Sans Thai","Sarabun",system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+.num{font-variant-numeric:tabular-nums}
+header{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:14px 20px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+h1{font-size:16px;font-weight:600;margin:0 12px 0 0}
+.pill{border:1px solid var(--line);background:#fff;border-radius:999px;padding:4px 11px;font-size:13px;color:var(--ink);cursor:pointer;white-space:nowrap}
+.pill[disabled]{color:var(--faint);cursor:not-allowed}
+.pill.on{background:#edf1fd;border-color:#c6d2f7;color:var(--accent)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;background:#fff;padding:5px 12px;font:inherit;font-size:13px;cursor:pointer;color:var(--mut)}
+.seg button.on{background:#edf1fd;color:var(--accent);font-weight:500}
+.dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--ok);margin-right:6px;vertical-align:1px}
+.sp{flex:1}
+input.search{border:1px solid var(--line);border-radius:999px;padding:5px 12px;font:inherit;font-size:13px;width:150px}
+main{padding:16px 20px 40px;max-width:1600px;margin:0 auto}
+.sample{background:#fff8c5;border:1px solid #eedc82;color:#5c4b00;border-radius:999px;padding:3px 10px;font-size:12px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-bottom:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.k-label{color:var(--mut);font-size:13px}.k-val{font-size:26px;font-weight:600;margin:2px 0 6px}
+.k-sub{font-size:12px;color:var(--mut)}
+.pair{display:flex;gap:16px;margin-top:4px}.pair div{flex:1}
+.bullet{position:relative;height:6px;background:#eef0f3;border-radius:3px;margin-top:4px}
+.bullet i{position:absolute;left:0;top:0;bottom:0;border-radius:3px}
+.bullet b{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink)}
+.chip{display:inline-block;border-radius:6px;padding:1px 7px;font-size:12.5px;font-weight:500}
+.c-ok{color:var(--ok);background:var(--okbg)}.c-warn{color:var(--warn);background:var(--warnbg)}.c-bad{color:var(--bad);background:var(--badbg)}.c-na{color:var(--faint)}
+.stack{display:flex;height:10px;border-radius:5px;overflow:hidden;background:#eef0f3}
+.stack span{display:block;height:100%}
+.legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12.5px;color:var(--mut);margin-top:8px}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.row2{display:grid;grid-template-columns:2fr 1fr;gap:12px;margin-bottom:12px}
+.fleetchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.fleetchips span{font-size:12px;border:1px solid var(--line);border-radius:6px;padding:2px 7px}
+.fleetchips span.late{border-color:#f5c98c;background:var(--warnbg);color:var(--warn)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{font-weight:500;color:var(--mut);text-align:right;padding:7px 8px;border-bottom:1px solid var(--line);white-space:nowrap;position:sticky;top:0;background:#fff}
+td{padding:7px 8px;border-bottom:1px solid #f0f1f4;text-align:right;white-space:nowrap}
+th.l,td.l{text-align:left}
+tr.click{cursor:pointer}tr.click:hover td{background:#f8f9fb}
+tr.grp td{background:#fafbfc;color:var(--mut);font-weight:500}
+.tblwrap{overflow:auto;max-height:640px}
+.own{font-size:11px;font-weight:500;border-radius:4px;padding:0 5px;border:1px solid #c6d2f7;color:#3e63dd;background:#edf1fd}
+.own.p{border-color:#e3ccf7;color:#8e4ec6;background:#f3e8fd}
+.mini{display:flex;width:90px;height:7px;border-radius:4px;overflow:hidden;background:#eef0f3;margin-left:auto}
+.mini span{height:100%}
+.warnico{color:var(--warn);font-weight:600;cursor:help}
+.crumb{font-size:13px;color:var(--mut);margin:0 0 8px}.crumb a{color:var(--accent);cursor:pointer;text-decoration:none}
+.head2{display:flex;align-items:center;gap:10px;margin-bottom:8px}.head2 h2{font-size:15px;font-weight:600;margin:0}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:6px}
+.cal .dh{font-size:12px;color:var(--mut);text-align:center}
+.day{border:1px solid var(--line);border-radius:8px;min-height:74px;padding:6px 8px;background:#fff;font-size:12px;position:relative}
+.day .d{color:var(--mut)}.day .v{font-size:15px;font-weight:600;margin-top:4px}
+.day.under{background:var(--badbg);border-color:#f7c8c6}.day.over{background:var(--okbg);border-color:#bfe3cc}.day.equal{background:#f3f4f6}
+.day.off{background:repeating-linear-gradient(135deg,#fafafa 0 6px,#f0f1f3 6px 12px);color:var(--mut)}
+.day.empty{border:0;background:none}
+.tl{display:flex;gap:0;margin:6px 0 2px;height:22px;border-radius:6px;overflow:hidden;font-size:11.5px}
+.tl span{display:flex;align-items:center;justify-content:center;color:#fff;white-space:nowrap;overflow:hidden}
+.tip{position:fixed;pointer-events:none;background:#1c2024;color:#fff;border-radius:8px;padding:8px 10px;font-size:12px;display:none;z-index:20;max-width:280px}
+.tip .big{font-size:16px;font-weight:600}
+.tabs{display:flex;gap:4px;margin-bottom:12px}
+.hide{display:none!important}
+@media (max-width:900px){.row2{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+  <h1>ผลงานจัดส่งลาดกระบัง</h1>
+  <div class="seg" id="dim"><button data-v="fleet" class="on">Fleet</button><button data-v="plant">แพล้นท์</button><button data-v="truck">คัน</button></div>
+  <span class="pill">พ.ย. 2026 ▾</span>
+  <div class="seg" id="round"></div>
+  <select class="pill" id="fOwner"><option value="">บริษัท + ร่วม</option><option value="c">บริษัท</option><option value="p">ร่วม</option></select>
+  <input class="search" id="q" placeholder="ค้นเบอร์/ทะเบียน">
+  <span class="sp"></span>
+  <span class="sample">ข้อมูลตัวอย่าง</span>
+  <div class="seg" id="role" title="สลับดูแบบ staff / ผู้จัดการ (เฉพาะ mockup)"><button data-v="staff" class="on">staff</button><button data-v="mgr">ผู้จัดการ</button></div>
+  <span class="pill"><span class="dot"></span>ATMS ถึง 03/12 · build 04:15</span>
+</header>
+<main>
+  <div id="ov">
+    <div class="tabs" id="mgrTabs"><button class="pill on" data-t="score">ผลงาน</button><button class="pill" data-t="gpm">GPM</button></div>
+    <section id="score">
+      <div class="kpis" id="kpis"></div>
+      <div class="row2">
+        <div class="card"><div class="k-label">วันรถ · ทั้งทีม</div><div id="daybar" style="margin-top:8px"></div></div>
+        <div class="card"><div class="k-label">ตั๋วลงถึง</div><div class="fleetchips" id="ticket"></div></div>
+      </div>
+      <div class="card">
+        <div class="crumb" id="crumb"></div>
+        <div class="tblwrap"><table id="tbl"></table></div>
+      </div>
+    </section>
+    <section id="gpm" class="hide"><div class="card"><div class="k-label">GPM รายคัน · ต.ค. 2026 (เดือนล่าสุดที่มี) · เฉพาะผู้จัดการ</div><div class="tblwrap"><table id="gpmTbl"></table></div></div></section>
+  </div>
+  <div id="tv" class="hide"></div>
+</main>
+<div class="tip" id="tip"></div>
+<script>
+// ---------- ข้อมูลตัวอย่าง (สุ่มแบบ seed คงที่) ----------
+let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+const DAYS=30, MONTH='พ.ย. 2026', FIRST_DOW=0; // 1 พ.ย. 2026 = วันอาทิตย์
+const FLEETS=[
+ {k:'ASIA',type:'MIXB',mq:360,mr:250000},{k:'CPAC',type:'MIXB',mq:330,mr:230000},
+ {k:'SCCO',type:'MIXB',mq:359,mr:240000},{k:'(Mixer S) SCCO',type:'MIXS',mq:null,mr:140000},
+ {k:'MHS',type:'RENT',mq:null,mr:null},{k:'ไม่มีเป้า',type:'NONE',mq:null,mr:null}];
+const PLANTS=['ลาดกระบัง','บางนา','สุวรรณภูมิ','มีนบุรี'];
+const ST={work:['A','A','A','A','AX','Aท','A50','BAQ'],repair:['B','BA','PM'],leave:['วล','วป','วข'],idle:['X'],recruit:['วร']};
+const TYPE_LABEL={work:'ทำงาน',repair:'ซ่อม',leave:'ลา',idle:'ว่าง OP',recruit:'รอสรรหา',none:'ไม่ได้ลงสถานะ'};
+const TYPE_COLOR={work:'var(--work)',repair:'var(--repair)',leave:'var(--leave)',idle:'var(--idle)',recruit:'var(--recruit)',none:'#fff'};
+const trucks=[];let n=1;
+const fleetCount={'ASIA':14,'CPAC':12,'SCCO':12,'(Mixer S) SCCO':6,'MHS':3,'ไม่มีเป้า':2};
+for(const f of FLEETS){for(let i=0;i<fleetCount[f.k];i++){
+  const plate=(['สบ','70','71','83'][i%4])+' '+(70+Math.floor(rnd()*20))+'-'+String(1000+Math.floor(rnd()*8999)).slice(0,4);
+  const owner=rnd()<0.28?'p':'c';
+  let plant=PLANTS[Math.floor(rnd()*PLANTS.length)];
+  const skill=0.75+rnd()*0.5, reliab=rnd();
+  const moveDay=rnd()<0.15?8+Math.floor(rnd()*15):null, newPlant=PLANTS[(PLANTS.indexOf(plant)+1)%4];
+  const days=[];
+  for(let d=1;d<=DAYS;d++){
+    let p=moveDay&&d>=moveDay?newPlant:plant;
+    if(d===12&&i===1&&f.k==='ASIA')p='สุวรรณภูมิ'; // ไปช่วย 1 วัน
+    let r=rnd(),type;
+    if(f.k!=='MHS'&&i===0&&f.k==='CPAC'&&d>=10&&d<=19)type='repair';
+    else if(r<0.04+reliab*0.06)type='repair';else if(r<0.13)type='leave';else if(r<0.17)type='idle';else if(r<0.175)type='recruit';else type='work';
+    if(rnd()<0.012)type='none';
+    const code=type==='none'?'':ST[type][Math.floor(rnd()*ST[type].length)];
+    const frac=type!=='work'?0:code==='A50'?0.5:1;
+    let trips=0,q=0,rev=0;
+    if(frac){trips=Math.max(1,Math.round((code==='BAQ'?1.6:2.9*skill)*frac+(rnd()-0.5)*1.6));
+      if(f.type==='MIXS'){q=0;rev=trips*(1800+rnd()*500);}
+      else{q=+(trips*(4.3+rnd()*0.7)).toFixed(1);rev=q*(f.type==='RENT'?0:(f.mr&&f.mq?f.mr/f.mq:700))*(0.95+rnd()*0.1);}
+      if(f.type==='RENT')rev=0;}
+    days.push({d,type,code,frac,trips,q,rev,plant:p});
+  }
+  trucks.push({plate,no:'TH'+(1087+n++*3),fleet:f,owner,days,plant,moveDay,newPlant});
+}}
+// ---------- สูตรตาม 02-design §3 ----------
+const ROUNDS=[{k:'r1',label:'1–7',end:7,ready:'9/11'},{k:'r2',label:'1–15',end:15,ready:'17/11'},{k:'r3',label:'1–22',end:22,ready:'24/11'},{k:'r4',label:'ทั้งเดือน',end:30,ready:'2/12'},{k:'l7',label:'7 วันล่าสุด',end:30,start:24}];
+function calc(list,rd){
+  const a={trucks:list.length,work:0,q:0,trips:0,rev:0,tq_w:0,tr_w:0,tq_c:0,tr_c:0,under:0,equal:0,over:0,notrun:0,dt:{work:0,repair:0,leave:0,idle:0,recruit:0,none:0},hasQ:false,hasR:false,unit:'Q'};
+  const s=rd.start||1;
+  for(const t of list){const f=t.fleet;if(f.type==='MIXS')a.unit='เที่ยว';
+    for(const x of t.days){if(x.d<s||x.d>rd.end)continue;
+      a.dt[x.type]++;a.work+=x.frac;a.q+=x.q;a.trips+=x.trips;a.rev+=x.rev;
+      if(f.mq){a.hasQ=true;a.tq_w+=f.mq/27*x.frac;a.tq_c+=f.mq/DAYS;}
+      if(f.mr){a.hasR=true;a.tr_w+=f.mr/27*x.frac;a.tr_c+=f.mr/DAYS;}
+      if(x.frac){const tgt=f.mq?f.mq/27*x.frac:f.mr?f.mr/27*x.frac:null,act=f.mq?x.q:x.rev;
+        if(tgt){const r=act/tgt;r<0.95?a.under++:r>1.05?a.over++:a.equal++;}}else a.notrun++;}}
+  a.pq_d=a.hasQ&&a.tq_w?a.q/a.tq_w:null;a.pq_c=a.hasQ?a.q/a.tq_c:null;
+  a.pr_d=a.hasR&&a.tr_w?a.rev/a.tr_w:null;a.pr_c=a.hasR?a.rev/a.tr_c:null;
+  a.gap_q=a.hasQ?a.q-a.tq_c:null;a.gap_r=a.hasR?a.rev-a.tr_c:null;
+  a.turn=a.work?a.trips/a.work:null;a.qpt=a.trips&&a.unit==='Q'?a.q/a.trips:null;return a;}
+const mainPlant=(t,rd)=>{const c={};for(const x of t.days)if(x.d<=rd.end&&x.frac)c[x.plant]=(c[x.plant]||0)+x.frac;return Object.entries(c).sort((a,b)=>b[1]-a[1])[0]?.[0]||t.plant;};
+const moves=t=>t.moveDay?[{d:t.moveDay,from:t.plant,to:t.newPlant}]:[];
+// ---------- ตัวช่วยแสดงผล ----------
+const fmt=(v,d=0)=>v==null?'—':v.toLocaleString('th-TH',{maximumFractionDigits:d,minimumFractionDigits:d});
+const money=v=>v==null?'—':Math.abs(v)>=1e6?(v/1e6).toFixed(2)+'M':Math.abs(v)>=1e3?(v/1e3).toFixed(0)+'k':fmt(v);
+const pc=v=>{if(v==null)return '<span class="c-na">—</span>';const p=v*100,c=p>=95?'c-ok':p>=80?'c-warn':'c-bad';return `<span class="chip ${c} num">${fmt(p)}%</span>`;};
+const sgn=(v,u)=>v==null?'—':`<span class="num" style="color:${v<0?'var(--bad)':'var(--mut)'}">${v>0?'+':''}${u==='฿'?money(v):fmt(v)}</span>`;
+const stack=(dt,w)=>{const tot=Object.values(dt).reduce((a,b)=>a+b,0)||1;return `<div class="${w?'mini':'stack'}">`+['work','repair','leave','idle','recruit'].map(k=>`<span style="width:${dt[k]/tot*100}%;background:${TYPE_COLOR[k]}"></span>`).join('')+'</div>';};
+const tip=document.getElementById('tip');
+document.addEventListener('mousemove',e=>{const el=e.target.closest('[data-tip]');if(!el){tip.style.display='none';return;}tip.innerHTML=el.dataset.tip;tip.style.display='block';tip.style.left=Math.min(e.clientX+12,innerWidth-300)+'px';tip.style.top=(e.clientY+14)+'px';});
+// ---------- state ----------
+const S={dim:'fleet',round:'r4',owner:'',q:'',fleet:null,plant:null,role:'staff',tab:'score'};
+const rd=()=>ROUNDS.find(r=>r.k===S.round);
+function filtered(){return trucks.filter(t=>(!S.owner||t.owner===S.owner)&&(!S.q||t.plate.includes(S.q)||t.no.includes(S.q.toUpperCase()))&&(!S.fleet||t.fleet.k===S.fleet)&&(!S.plant||mainPlant(t,rd())===S.plant));}
+// ---------- header ----------
+document.getElementById('round').innerHTML=ROUNDS.map(r=>`<button data-v="${r.k}" class="${r.k===S.round?'on':''}" data-tip="${r.k==='l7'?'24–30 พ.ย. · ยังไม่ล็อก':'พร้อม '+r.ready+' · ล็อกแล้ว (ตั๋วครบ)'}">${r.label}</button>`).join('');
+function seg(id,key,after){document.getElementById(id).onclick=e=>{const b=e.target.closest('button');if(!b)return;S[key]=b.dataset.v;[...e.currentTarget.children].forEach(x=>x.classList.toggle('on',x===b));after&&after();render();};}
+seg('dim','dim',()=>{S.fleet=null;S.plant=null;});seg('round','round');seg('role','role',()=>{if(S.role==='staff')S.tab='score';});
+document.getElementById('fOwner').onchange=e=>{S.owner=e.target.value;render();};
+document.getElementById('q').oninput=e=>{S.q=e.target.value.trim();if(S.q)S.dim='truck';render();};
+document.getElementById('mgrTabs').onclick=e=>{const b=e.target.closest('button');if(!b)return;S.tab=b.dataset.t;render();};
+// ---------- overview ----------
+function kpis(list){
+  const big=list.filter(t=>t.fleet.type==='MIXB'),sm=list.filter(t=>t.fleet.type==='MIXS'),all=list.filter(t=>t.fleet.mr);
+  const A=calc(big,rd()),B=calc(sm,rd()),R=calc(all,rd()),T=calc(list,rd());
+  const bullet=(v)=>v==null?'':`<div class="bullet"><i style="width:${Math.min(v,1.3)/1.3*100}%;background:${v>=0.95?'#8fd3ad':v>=0.8?'#f5c98c':'#f3a5a2'}"></i><b style="left:${1/1.3*100}%"></b></div>`;
+  const pair=(d,c)=>`<div style="margin-top:6px">${bullet(c)}</div>`;
+  return `
+  <div class="card"><div class="k-label">% Target · Revenue ทั้งทีม</div><div class="k-val num">${pc(R.pr_c)}</div><div class="k-sub num">Target ${money(R.tr_c)} · Actual ${money(R.rev)} ฿</div>${pair(null,R.pr_c)}</div>
+  <div class="card"><div class="k-label">Volume (Q) โม่ใหญ่ · Actual</div><div class="k-val num">${fmt(A.q)}</div><div class="k-sub num">Target ${fmt(A.tq_c)} Q</div></div>
+  <div class="card"><div class="k-label">Working Days · Trips</div><div class="k-val num">${fmt(T.work,0)} <span style="font-size:15px;color:var(--mut)">วัน</span> · ${fmt(T.trips)} <span style="font-size:15px;color:var(--mut)">เที่ยว</span></div><div class="k-sub">${fmt(T.trucks)} คัน</div></div>
+  
+  `;}
+function daybar(list){const T=calc(list,rd());const tot=Object.values(T.dt).reduce((a,b)=>a+b,0);
+  return stack(T.dt)+`<div class="legend">`+['work','repair','leave','idle','recruit'].map(k=>`<span><i style="background:${TYPE_COLOR[k]}"></i>${TYPE_LABEL[k]} <b class="num">${fmt(T.dt[k])}</b> <span class="num">(${fmt(T.dt[k]/tot*100)}%)</span></span>`).join('')+(T.dt.none?`<span class="warnico" data-tip="วันที่ไม่มีสถานะในรายวัน ATMS · ฝากจัดส่งลงให้ครบ">⚠ ไม่ได้ลงสถานะ ${T.dt.none} วัน</span>`:'')+`</div>`;}
+function ticketChips(){return FLEETS.filter(f=>f.type!=='NONE').map(f=>`<span class="${f.k==='CPAC'&&S.round==='l7'?'late':''}">${f.k} · ${f.k==='CPAC'&&S.round==='l7'?'28/11':'30/11'}</span>`).join('');}
+const COLS_G=`<tr><th class="l">กลุ่ม</th><th>คัน</th><th>Target</th><th style="color:var(--money)">Actual</th><th data-tip="Actual ÷ Target (รายได้สะสมในรอบ)">% Target</th><th>Volume (Q)</th><th>Working Days</th><th>Trips</th><th>Day Status</th></tr>`;
+const one=a=>({act:a.hasR?money(a.rev):'—',tgt:a.hasR?money(a.tr_c):'—',p:a.pr_c,q:a.unit==='Q'&&a.hasQ?`${fmt(a.q)} <span style="color:var(--faint)">/ ${fmt(a.tq_c)}</span>`:'—'});
+const why=a=>`<td class="num">${one(a).q}</td><td class="num">${fmt(a.work,1)}</td><td class="num">${fmt(a.trips)}</td>`;
+function gRow(name,a,click){return `<tr class="${click?'click':''}" ${click?`data-go="${click}"`:''}><td class="l">${name}</td><td class="num">${a.trucks}</td><td class="num" style="color:var(--mut)">${one(a).tgt}</td><td class="num"><b>${one(a).act}</b></td><td>${pc(one(a).p)}</td>${why(a)}<td>${stack(a.dt,1)}</td></tr>`;}
+function table(list){
+  const crumb=[`<a data-c="root">ทั้งทีม</a>`];if(S.fleet)crumb.push(`<a data-c="fleet">${S.fleet}</a>`);if(S.plant)crumb.push(S.plant);
+  document.getElementById('crumb').innerHTML=crumb.join(' › ')+` <span style="margin-left:8px">· ${rd().label} ${MONTH}</span>`;
+  if(S.dim==='truck'||S.fleet&&S.plant||S.q){
+    const rows=list.map(t=>({t,a:calc([t],rd())}));
+    const key=r=>one(r.a).p??9;rows.sort((x,y)=>key(x)-key(y));
+    let h=`<tr><th class="l">เบอร์รถ · ทะเบียน</th><th class="l">เจ้าของ</th><th class="l">fleet</th><th class="l">แพล้นท์หลัก</th><th>ย้าย</th><th>Target</th><th style="color:var(--money)">Actual</th><th>% Target</th><th>Volume (Q)</th><th>Working Days</th><th>Trips</th><th>Day Status</th></tr>`;
+    for(const {t,a} of rows){const mv=moves(t);
+      h+=`<tr class="click" data-plate="${t.plate}"><td class="l"><b>${t.no}</b> <span style="color:var(--mut)">${t.plate}</span></td><td class="l"><span class="own ${t.owner}">${t.owner==='p'?'ร่วม':'บริษัท'}</span></td><td class="l">${t.fleet.k}</td><td class="l">${mainPlant(t,rd())}</td><td class="num">${mv.length?`<span data-tip="${mv.map(m=>m.d+'/11 '+m.from+' → '+m.to).join('<br>')}">${mv.length} · ${mv[0].d}/11</span>`:'—'}</td><td class="num" style="color:var(--mut)">${one(a).tgt}</td><td class="num"><b>${one(a).act}</b></td><td>${pc(one(a).p)}</td>${why(a)}<td>${stack(a.dt,1)}${a.dt.none?' <span class="warnico" data-tip="ไม่ได้ลงสถานะ '+a.dt.none+' วัน">⚠</span>':''}</td></tr>`;}
+    return h;}
+  let h=COLS_G;
+  if(S.dim==='fleet'&&!S.fleet){for(const f of FLEETS){const l=list.filter(t=>t.fleet.k===f.k);if(l.length)h+=gRow(f.k+(f.type==='RENT'?' <span class="own">เช่าเหมา</span>':''),calc(l,rd()),'fleet:'+f.k);}
+    h+=`<tr class="grp"><td class="l" colspan="10">รวม</td></tr>`+gRow('โม่ใหญ่',calc(list.filter(t=>t.fleet.type==='MIXB'),rd()))+gRow('โม่เล็ก',calc(list.filter(t=>t.fleet.type==='MIXS'),rd()));}
+  else{for(const p of PLANTS){const l=list.filter(t=>mainPlant(t,rd())===p);if(l.length)h+=gRow(p,calc(l,rd()),'plant:'+p);}}
+  return h;}
+function gpmTable(list){let h=`<tr><th class="l">ทะเบียน</th><th class="l">fleet</th><th>รายได้</th><th>ต้นทุน</th><th>GPM</th><th>GPM %</th></tr>`;
+  for(const t of list.filter(t=>t.owner==='c'&&t.fleet.mr).slice(0,14)){const r=calc([t],ROUNDS[3]).rev*(0.97+rnd()*0.06),c=r*(0.8+rnd()*0.3);h+=`<tr><td class="l">${t.plate}</td><td class="l">${t.fleet.k}</td><td class="num">${money(r)}</td><td class="num">${money(c)}</td><td>${sgn(r-c,'฿')}</td><td class="num">${fmt((r-c)/r*100,1)}%</td></tr>`;}
+  return h+`<tr><td class="l" colspan="6" style="color:var(--faint)">รถร่วมไม่มี GPM รายคัน</td></tr>`;}
+// ---------- truck page ----------
+function truckView(t){
+  const r=rd(),a=calc([t],r),f=t.fleet,tgtDay=f.mq?f.mq/27:f.mr?f.mr/27:null,isQ=!!f.mq;
+  let cal=['อา','จ','อ','พ','พฤ','ศ','ส'].map(d=>`<div class="dh">${d}</div>`).join('')+'<div class="day empty"></div>'.repeat(FIRST_DOW);
+  for(const x of t.days){const out=x.d>r.end||(r.start&&x.d<r.start);
+    if(x.type!=='work'){cal+=`<div class="day off" style="${out?'opacity:.35':''}"><div class="d">${x.d}</div><div style="margin-top:6px">${x.type==='none'?'<span class="warnico">⚠ ไม่ได้ลง</span>':TYPE_LABEL[x.type]+' · '+x.code}</div></div>`;continue;}
+    const act=isQ?x.q:x.rev,tg=tgtDay*x.frac,rr=tg?act/tg:null,cls=rr==null?'':rr<0.95?'under':rr>1.05?'over':'equal',sym=rr==null?'':rr<0.95?'▼':rr>1.05?'▲':'=';
+    const helper=x.plant!==t.days[Math.max(0,x.d-2)].plant&&x.plant!==t.days[Math.min(DAYS-1,x.d)].plant;
+    cal+=`<div class="day ${cls}" style="${out?'opacity:.35':''}" data-tip="<div class=big>${isQ?fmt(x.q,1)+' Q':money(x.rev)+' ฿'}</div>เป้าวันนี้ ${isQ?fmt(tg,1)+' Q':money(tg)} · ${x.trips} เที่ยว · ${money(x.rev)} ฿<br>${x.code} · ${x.plant}"><div class="d">${x.d}${x.code!=='A'?' · '+x.code:''}${helper?' · <span style="color:var(--accent)">ไปช่วย '+x.plant+'</span>':''}</div><div class="v num">${isQ?fmt(x.q,1):money(x.rev)}</div><div class="num" style="color:${cls==='under'?'var(--bad)':'var(--mut)'}">${sym} ${isQ?fmt(act-tg,1):money(act-tg)}</div></div>`;}
+  // ไทม์ไลน์แพล้นท์
+  const segs=[];for(const x of t.days){const l=segs[segs.length-1];if(l&&l.p===x.plant)l.n++;else segs.push({p:x.plant,n:1,d:x.d});}
+  const pcol={'ลาดกระบัง':'#3e63dd','บางนา':'#12a594','สุวรรณภูมิ':'#ad7f58','มีนบุรี':'#8e4ec6'};
+  const tl=segs.map(s=>`<span style="width:${s.n/DAYS*100}%;background:${pcol[s.p]}" data-tip="${s.p} · ${s.d}–${s.d+s.n-1}/11">${s.n>3?s.p:''}</span>`).join('');
+  // ทั้งปี
+  const mths=['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.'];
+  let yr=`<tr><th class="l">เดือน</th><th class="l">แพล้นท์หลัก</th><th class="l">fleet</th><th>วันทำงาน</th><th>ซ่อม</th><th>ลา</th><th>ปริมาณ</th><th>% สะสม</th><th>รายได้</th><th>% สะสม</th><th>เที่ยว/วัน</th></tr>`;
+  mths.forEach((m,i)=>{const last=i===10;const w=last?a.work:18+Math.floor(rnd()*8),pq=last?a.pq_c:0.7+rnd()*0.5,pr=last?a.pr_c:0.7+rnd()*0.5;const pl=last?mainPlant(t,ROUNDS[3]):i<6?t.plant:PLANTS[(PLANTS.indexOf(t.plant)+(i>8?1:0))%4];const prev=i===0?pl:(i<6?t.plant:PLANTS[(PLANTS.indexOf(t.plant)+(i-1>8?1:0))%4]);
+    yr+=`<tr><td class="l">${m}</td><td class="l" style="${pl!==prev?'background:#fff4e0':''}">${pl}</td><td class="l">${f.k}</td><td class="num">${fmt(w,1)}</td><td class="num">${last?a.dt.repair:Math.floor(rnd()*5)}</td><td class="num">${last?a.dt.leave:Math.floor(rnd()*3)}</td><td class="num">${isQ?fmt(last?a.q:f.mq*pq,0):fmt(last?a.trips:60*pq,0)}</td><td>${pc(f.mq?pq:null)}</td><td class="num">${money(last?a.rev:(f.mr||0)*pr)}</td><td>${pc(f.mr?pr:null)}</td><td class="num">${fmt(last?a.turn:2.4+rnd()*0.8,2)}</td></tr>`;});
+  return `<div class="crumb"><a data-back>← กลับตาราง</a></div>
+  <div class="head2"><h2>${t.no}</h2><span style="color:var(--mut)">${t.plate}</span><span class="own ${t.owner}">${t.owner==='p'?'ร่วม':'บริษัท'}</span><span>${f.k}</span><span style="color:var(--mut)">แพล้นท์หลัก ${mainPlant(t,r)}</span></div>
+  <div class="kpis">
+   <div class="card"><div class="k-label">${isQ?'Q':'เที่ยว'} · ${r.label}</div><div class="k-val num">${fmt(isQ?a.q:a.trips,1)}</div><div class="pair"><div><div class="k-sub">ต่อวันทำงาน</div>${pc(a.pq_d)}</div><div><div class="k-sub">สะสม</div>${pc(a.pq_c)}</div></div></div>
+   <div class="card"><div class="k-label">รายได้</div><div class="k-val num" style="color:var(--money)">${money(a.rev)}</div><div class="pair"><div><div class="k-sub">ต่อวันทำงาน</div>${pc(a.pr_d)}</div><div><div class="k-sub">สะสม</div>${pc(a.pr_c)}</div></div></div>
+   <div class="card"><div class="k-label">วัน ต่ำ · เท่า · เกิน · ไม่ได้วิ่ง</div><div class="k-val num">${a.under} · ${a.equal} · ${a.over} · ${a.notrun}</div><div class="k-sub num">ต่อวันทำงาน ${sgn(isQ?a.q-a.tq_w:a.rev-a.tr_w,isQ?'':'฿')} · สะสม ${sgn(isQ?a.gap_q:a.gap_r,isQ?'':'฿')}</div></div>
+   <div class="card"><div class="k-label">วันรถ</div>${stack(a.dt)}<div class="legend">${['work','repair','leave','idle','recruit'].filter(k=>a.dt[k]).map(k=>`<span><i style="background:${TYPE_COLOR[k]}"></i>${TYPE_LABEL[k]} ${a.dt[k]}</span>`).join('')}</div></div>
+  </div>
+  <div class="tabs" id="tTabs"><button class="pill on" data-t="cal">รายวัน · ${MONTH}</button><button class="pill" data-t="yr">ทั้งปี 2026</button></div>
+  <div class="card" id="tcal"><div class="k-label">แพล้นท์</div><div class="tl">${tl}</div><div style="height:12px"></div><div class="cal">${cal}</div></div>
+  <div class="card hide" id="tyr"><div class="k-label">ส้ม = เดือนที่เปลี่ยนแพล้นท์</div><div class="tblwrap"><table>${yr}</table></div></div>`;}
+// ---------- render ----------
+function render(){
+  document.getElementById('mgrTabs').classList.toggle('hide',S.role!=='mgr');
+  [...document.getElementById('mgrTabs').children].forEach(b=>b.classList.toggle('on',b.dataset.t===S.tab));
+  document.getElementById('score').classList.toggle('hide',S.tab!=='score');document.getElementById('gpm').classList.toggle('hide',S.tab!=='gpm');
+  [...document.getElementById('dim').children].forEach(b=>b.classList.toggle('on',b.dataset.v===S.dim));
+  const list=filtered();
+  document.getElementById('kpis').innerHTML=kpis(list);document.getElementById('daybar').innerHTML=daybar(list);
+  document.getElementById('ticket').innerHTML=ticketChips();document.getElementById('tbl').innerHTML=table(list);
+  document.getElementById('gpmTbl').innerHTML=gpmTable(list);}
+document.getElementById('tbl').onclick=e=>{const tr=e.target.closest('tr');if(!tr)return;
+  if(tr.dataset.plate){const t=trucks.find(x=>x.plate===tr.dataset.plate);const tv=document.getElementById('tv');tv.innerHTML=truckView(t);tv.classList.remove('hide');document.getElementById('ov').classList.add('hide');scrollTo(0,0);
+    tv.querySelector('#tTabs').onclick=ev=>{const b=ev.target.closest('button');if(!b)return;[...b.parentNode.children].forEach(x=>x.classList.toggle('on',x===b));tv.querySelector('#tcal').classList.toggle('hide',b.dataset.t!=='cal');tv.querySelector('#tyr').classList.toggle('hide',b.dataset.t!=='yr');};
+    tv.querySelector('[data-back]').onclick=()=>{tv.classList.add('hide');document.getElementById('ov').classList.remove('hide');};return;}
+  if(tr.dataset.go){const [k,v]=tr.dataset.go.split(':');if(k==='fleet'){S.fleet=v;S.dim='plant';}else{S.plant=v;S.dim='truck';}render();}};
+document.getElementById('crumb').onclick=e=>{const a=e.target.closest('a');if(!a)return;if(a.dataset.c==='root'){S.fleet=null;S.plant=null;S.dim='fleet';}else{S.plant=null;S.dim='plant';}render();};
+render();
+</script>
+</body>
+</html>
