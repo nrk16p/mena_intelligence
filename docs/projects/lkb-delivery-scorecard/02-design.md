@@ -16,13 +16,14 @@ ATMS แก้ข้อมูลย้อนหลังได้ จึงต�
 
 ## 1b. ดึงผลการจัดส่งจาก ATMS (ตรวจ 6/12)
 
-**ใช้ของที่มีอยู่แล้ว ไม่ดึง ATMS เพิ่ม** · api-ncac มี pipeline `deliver_result` (`scripts/deliver_result/pipeline_deliver_result.py`) รันทุกคืน 03:30 อยู่แล้ว ดาวน์โหลดไฟล์ batch ผลการจัดส่งทุกสาขา 3 เดือนล่าสุด ลง Mongo `mena-bi.deliverResult` (1 doc = 1 แถว LDT · ช่องตามหัวตาราง ATMS + `_branch` `_year` `_month` `_file_id` `_synced_at` · ลบแล้วใส่ใหม่ทั้งไฟล์) · `--full` = ทั้งปี
+**ใช้ของที่มีอยู่แล้ว ไม่ดึง ATMS เพิ่ม** · api-ncac มี pipeline `deliver_result` (`scripts/deliver_result/pipeline_deliver_result.py`) รันทุกวันตีสาม (ตั้งเวลาใน mena-backend-services `services/jobs/jobs/ncac.ts` · ย้ายจาก 10:30 เมื่อ 6/12) อยู่แล้ว ดาวน์โหลดไฟล์ batch ผลการจัดส่งทุกสาขา 3 เดือนล่าสุด ลง Mongo `mena-bi.deliverResult` (1 doc = 1 แถว LDT · ช่องตามหัวตาราง ATMS + `_branch` `_year` `_month` `_file_id` `_synced_at` · ลบแล้วใส่ใหม่ทั้งไฟล์) · `--full` = ทั้งปี
 
 งานใหม่มีแค่ **ขั้น build** ต่อท้าย:
 
 ```
-03:30  deliver_result (มีอยู่แล้ว)   ATMS → mena-bi.deliverResult
-04:15  lkb_delivery_build (ใหม่)     deliverResult[_branch=ลาดกระบัง]
+03:00  deliver_result (มีอยู่แล้ว · ย้ายจาก 10:30 เมื่อ 6/12)   ATMS → mena-bi.deliverResult
+03:xx  lkb_delivery_build (ใหม่ · ต่อจาก deliver_result สำเร็จ)
+08:40–18:40 ทุก 2 ชม.  lkb_delivery_live (ใหม่) รายงานสด LB เดือนนี้ → build เดือนนี้ (ไม่ล็อกรอบ)     deliverResult[_branch=ลาดกระบัง]
                                     + MySQL performance_vehicle_daily
                                     + analytics.lkb_delivery_target
                                     → analytics.lkb_delivery_{daily,month,round,move,meta}

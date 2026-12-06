@@ -12,7 +12,7 @@ function layoutGroup(href: string): string | null {
   while (dir.startsWith(APP) && dir !== APP) {
     const f = path.join(dir, "layout.tsx")
     if (fs.existsSync(f)) {
-      const m = fs.readFileSync(f, "utf8").match(/includes\("([a-z]+)"\)/)
+      const m = fs.readFileSync(f, "utf8").match(/includes\("([a-z_]+)"\)/)
       if (m) return m[1]
     }
     dir = path.dirname(dir)
@@ -31,8 +31,8 @@ describe("nav config", () => {
     for (const h of hrefs) expect(fs.existsSync(path.join(APP, h, "page.tsx")), h).toBe(true)
   })
 
-  it("covers every page the old menu had (32 reports + 2 admin) plus ควบคุมงบประมาณ and รถขาดทุน", () => {
-    expect(ALL_PAGES.length).toBe(36)
+  it("covers every page the old menu had (32 reports + 2 admin) plus ควบคุมงบประมาณ, รถขาดทุน and ผลงานจัดส่งลาดกระบัง", () => {
+    expect(ALL_PAGES.length).toBe(37)
   })
 
   it("each page's perm matches the group its layout checks", () => {
