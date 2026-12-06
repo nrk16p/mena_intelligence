@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { allowlist, canSee, fmtCell, flatRows, matrixRows, totalsFor, plantsOf, isStale, pctTone, roundTabs, suggestions, tableRows, rangeTrucks, statusSeries, targetMix, statusStrip, gaugeTotals, budgetGauge, monthShares, tripTarget, tripPct, fillSeq, filteredTrucks, monthsBetween, rangeDays, cleanRows, isJunkPlate, type DailyDoc, type RoundDoc } from "@/lib/lkb-delivery"
+import { allowlist, canSee, fmtCell, flatRows, matrixRows, totalsFor, plantsOf, isStale, pctTone, roundTabs, suggestions, tableRows, rangeTrucks, statusSeries, targetMix, statusStrip, gaugeTotals, budgetGauge, monthShares, tripTarget, tripPct, fillSeq, filteredTrucks, monthsBetween, rangeDays, cleanRows, isJunkPlate, targetBands, type DailyDoc, type RoundDoc } from "@/lib/lkb-delivery"
 
 const base = {
   month: "2026-11", round: "r4", start: "2026-11-01", end: "2026-11-30", data_until: "2026-11-30", complete: true, cal_days: 30,
@@ -285,5 +285,18 @@ describe("cleanRows (user 6/12/69: เอาทะเบียนหลอกอ
     const g = { level: "fleet", key: "ไม่มีเป้า", fleet: "ไม่มีเป้า" } as unknown as RoundDoc
     const out = cleanRows([t("สบ.00-1000", "ไม่มีเป้า"), t("สบ.00-1001", "ไม่มีเป้า"), t("สบ.71-1953", "ไม่มีเป้า"), t("สบ.70-6291", "ASIA"), g])
     expect(out.map((d) => [d.plate, d.fleet])).toEqual([["สบ.71-1953", "รถจอดซ่อม"], ["สบ.70-6291", "ASIA"]])
+  })
+})
+
+describe("targetBands (days)", () => {
+  it("early in a round ranges stay distinct (work days can be partial, so one decimal)", () => {
+    const t = { ...doc({ level: "truck", key: "D1", plate: "D1", fleet: "ASIA", truck_type: "MIXB" }, 1, 1), month: "2026-12", cal_days: 3, days: { ...base.days, work: 3 } } as RoundDoc
+    const r = targetBands([t], "days")
+    expect(r.bands.map((b) => b.label)).toEqual(["< 1.3", "1.3–2.1", "2.1–2.6", "2.6–2.7", "> 2.7"])
+    expect(r.bands[4].count).toBe(1)
+  })
+  it("full month keeps real ranges", () => {
+    const t = { ...doc({ level: "truck", key: "D2", plate: "D2", fleet: "ASIA", truck_type: "MIXB" }, 1, 1), month: "2026-11", cal_days: 30, days: { ...base.days, work: 25 } } as RoundDoc
+    expect(targetBands([t], "days").bands.map((b) => b.label)).toEqual(["< 13.5", "13.5–21.6", "21.6–27", "27–28.4", "> 28.4"])
   })
 })

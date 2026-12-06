@@ -553,11 +553,10 @@ export function targetBands(trucks: RoundDoc[], metric: MixMetric): BandsResult 
   const exact = !tg.length || (Math.max(...tg) - Math.min(...tg)) / Math.max(...tg) <= 0.05
   if (T) {
     if (metric === "days") {
-      // whole days: a band holds the day counts from ceil(lower edge) up to the next band's ceil − 1
-      const lo = edges.map((e) => (e === -Infinity ? 0 : Math.ceil(e * T - 1e-9)))
+      // work days can be partial (A75 = 0.75), so ranges are real numbers too: whole when the edge is whole, else one decimal
+      const f = (v: number) => (Math.abs(v - Math.round(v)) < 0.05 ? String(Math.round(v)) : v.toFixed(1))
       bands.forEach((b, i) => {
-        const a = lo[i], z = i < lo.length - 1 ? lo[i + 1] - 1 : null
-        b.label = (i === 0 ? `< ${lo[1]}` : z == null ? `≥ ${a}` : a >= z ? `${a}` : `${a}–${z}`)
+        b.label = (i === 0 ? `< ${f(edges[1] * T)}` : i === bands.length - 1 ? `> ${f(1.05 * T)}` : `${f(edges[i] * T)}–${f(edges[i + 1] * T)}`)
       })
     } else {
       const f = (v: number) => (metric === "rev" ? (v >= 1000 ? `${Math.round(v / 1000)}k` : fmtNum(v)) : fmtNum(Math.round(v)))
@@ -568,7 +567,7 @@ export function targetBands(trucks: RoundDoc[], metric: MixMetric): BandsResult 
   }
   const pass = bands.filter((b) => b.pass).reduce((s, b) => s + b.count, 0)
   const fail = bands.filter((b) => !b.pass).reduce((s, b) => s + b.count, 0)
-  const passAt = T == null ? null : metric === "days" ? Math.ceil(t * T - 1e-9) : t * T
+  const passAt = T == null ? null : t * T
   return { bands, pass, fail, noTarget, target: T, passAt, exact, unit: metric === "rev" ? "บาท" : metric === "q" ? "คิว" : "วัน" }
 }
 
@@ -598,16 +597,16 @@ export function perTruckDay(trucks: RoundDoc[]): PerDay[] {
 export type FleetRow = {
   fleet: string; trucks: number
   rev: number; revT: number; q: number; qT: number; qTrucks: number
-  workDays: number; trips: number
+  workDays: number; trips: number; unpriced: number // trips whose ticket has no price yet (revenue 0 until it does)
   pass: { rev: [number, number]; q: [number, number]; days: [number, number] } // [ผ่าน, คันที่มีเป้า]
 }
 export type FleetGroup = { size: "ML" | "MS"; label: string; rows: FleetRow[]; total: FleetRow }
 function fleetRow(fleet: string, ts: RoundDoc[]): FleetRow {
-  const r: FleetRow = { fleet, trucks: ts.length, rev: 0, revT: 0, q: 0, qT: 0, qTrucks: 0, workDays: 0, trips: 0, pass: { rev: [0, 0], q: [0, 0], days: [0, 0] } }
+  const r: FleetRow = { fleet, trucks: ts.length, rev: 0, revT: 0, q: 0, qT: 0, qTrucks: 0, workDays: 0, trips: 0, unpriced: 0, pass: { rev: [0, 0], q: [0, 0], days: [0, 0] } }
   for (const t of ts) {
     r.rev += t.actual.rev; r.revT += t.target.rev_round
     if (!noQTruck(t)) { r.q += t.actual.q; r.qT += t.target.q_round; r.qTrucks++ }
-    r.workDays += t.days.work ?? 0; r.trips += t.actual.trips
+    r.workDays += t.days.work ?? 0; r.trips += t.actual.trips; r.unpriced += t.actual.unpriced_trips ?? 0
     for (const m of ["rev", "q", "days"] as const) {
       const p = mixPct(t, m)
       if (p == null) continue

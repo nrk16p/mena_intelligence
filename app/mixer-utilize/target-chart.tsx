@@ -32,9 +32,9 @@ function Block({ b }: { b: TargetBlock }) {
   const max = Math.max(1, ...b.bands.map((x) => x.count))
   const nFail = b.bands.filter((x) => !x.pass).length
   const tip = (x: Band) => `${x.label} ${b.unit} · ${fmtNum(x.count)} คัน`
-  const n = (v: number) => (b.k === "rev" ? fmtNum(Math.round(v / 100) * 100) : fmtNum(v))
+  const n = (v: number) => (b.k === "rev" ? fmtNum(Math.round(v / 100) * 100) : b.k === "days" ? String(Math.round(v * 10) / 10) : fmtNum(v))
   const sq = b.exact ? "" : "~"
-  const basis = b.target == null ? "" : `เป้า ${sq}${b.k === "days" ? String(Math.round(b.target * 10) / 10) : n(b.target)} ${b.unit} · ผ่าน ≥ ${sq}${n(b.passAt ?? 0)}`
+  const basis = b.target == null ? "" : `เป้า ${sq}${n(b.target)} ${b.unit} · ผ่าน ≥ ${sq}${n(b.passAt ?? 0)}`
   return (
     <section className="min-w-0 @3xl:px-4" style={{ fontVariantNumeric: "tabular-nums" }}>
       {/* fixed two-line header so the three blocks line up row for row whatever the text length (user: "ต้องเท่ากันเสมอ") */}

@@ -154,11 +154,17 @@ function SearchBox({ rows, q, setQ, onPick }: { rows: RoundDoc[]; q: string; set
 
 function Seg<T extends string>({ label, value, set, items, disabled }: { label: string; value: T; set: (v: T) => void; items: [T, string, boolean?][]; disabled?: boolean }) {
   return (
-    <div role="radiogroup" aria-label={label} className={`${BOX} inline-flex h-8 overflow-hidden p-0.5`}>
-      {items.map(([v, l, off]) => (
-        <button key={v} type="button" role="radio" aria-checked={value === v} disabled={off || disabled} onClick={() => set(v)} title={off ? "ยังไม่ถึงรอบนี้" : undefined}
-          className={`whitespace-nowrap rounded-md px-2.5 ${value === v ? SEG_ON : SEG_OFF} disabled:cursor-not-allowed disabled:text-gray-300 disabled:hover:bg-transparent dark:disabled:text-gray-600`}>{l}</button>
-      ))}
+    <div role="radiogroup" aria-label={label} className={`${BOX} inline-flex h-8 max-w-full overflow-hidden p-0.5`}>
+      {items.map(([v, l, off]) => {
+        // phones: the "(1–7)" part drops so the four rounds fit the width instead of being cut off
+        const i = l.indexOf(" (")
+        return (
+          <button key={v} type="button" role="radio" aria-checked={value === v} aria-label={l} disabled={off || disabled} onClick={() => set(v)} title={off ? "ยังไม่ถึงรอบนี้" : l}
+            className={`whitespace-nowrap rounded-md px-2 sm:px-2.5 ${value === v ? SEG_ON : SEG_OFF} disabled:cursor-not-allowed disabled:text-gray-300 disabled:hover:bg-transparent dark:disabled:text-gray-600`}>
+            {i < 0 ? l : <>{l.slice(0, i)}<span className="hidden sm:inline">{l.slice(i)}</span></>}
+          </button>
+        )
+      })}
     </div>
   )
 }
@@ -396,7 +402,7 @@ export default function Page() {
       )}
 
       {card && !err && series && (
-        <div className="mb-3 grid gap-3">
+        <div className="mb-3 grid grid-cols-1 gap-3">
           <PerDayCard items={perDay} />
           <TargetBoard until={period ? ddmm(period.to) : undefined} blocks={[
             { k: "rev", title: "รายได้", noTargetLabel: "รถจอดซ่อม (ไม่มีฟลีท)", ...bandsRev },
@@ -432,7 +438,7 @@ export default function Page() {
               </tr>
               <tr>
                 {DAYS.map((c) => (
-                  <th key={c.k} scope="col" aria-sort={ariaSort(c.k)} className={`hidden ${SHOW.days} w-[60px] min-w-[60px] border border-gray-200 dark:border-white/10 px-1.5 py-1.5 text-center text-[11px] font-normal leading-tight`}>
+                  <th key={c.k} scope="col" aria-sort={ariaSort(c.k)} className={`hidden ${SHOW.days} w-[54px] min-w-[54px] @6xl:w-[60px] @6xl:min-w-[60px] border border-gray-200 dark:border-white/10 px-1.5 py-1.5 text-center text-[11px] font-normal leading-tight`}>
                     {sortBtn(c.k, c.h, "text-center")}
                   </th>
                 ))}
