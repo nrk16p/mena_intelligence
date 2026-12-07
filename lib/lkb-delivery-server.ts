@@ -32,7 +32,14 @@ function devFile(): { meta: Meta[]; rounds: RoundDoc[]; daily?: DailyDoc[] } | n
  * The budget sheet's row totals for these months (analytics.lkb_delivery_budget, load_target.py). Local preview only:
  * LKB_DEV_BUDGET_FILE (a JSON array of the same rows) wins, so the page can be checked before the collection is loaded.
  */
+// budget rows were loaded under the sheet's name; Mixer S CPAC trucks show as "(Mixer S) CPAC" (user 7/12/69)
+const pageFleet = (b: BudgetRow): BudgetRow => (b.fleet === "(Mixer S) CPAC รถใหม่" ? { ...b, fleet: "(Mixer S) CPAC" } : b)
+
 async function readBudget(months: string[]): Promise<BudgetRow[]> {
+  return (await readBudgetRows(months)).map(pageFleet)
+}
+
+async function readBudgetRows(months: string[]): Promise<BudgetRow[]> {
   const f = process.env.LKB_DEV_BUDGET_FILE
   if (process.env.NODE_ENV !== "production" && f && fs.existsSync(f)) {
     return (JSON.parse(fs.readFileSync(f, "utf8")) as BudgetRow[]).filter((b) => months.includes(b.month))
