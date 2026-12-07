@@ -2,8 +2,10 @@
 
 // Row detail (user 7/12/69: "คลิกตรงรายบรรทัดแล้วเห็นข้อมูลรายละเอียดจากตั๋วและวันทำงาน"): every day of the period with
 // its ATMS status, plant and totals, and under it the ticket lines counted that day. Fetched on open, one truck at a time.
-import { useEffect, useState } from "react"
-import { DAY_TYPE_LABEL, ddmm, fmtNum, truckDays, type TicketLine, type TruckDetail } from "@/lib/lkb-delivery"
+// Shown as a popup card over the page (user 7/12/69: "ทำเป็น pop up card"), closed by ✕, Esc or a click outside.
+import { useEffect, useRef, useState } from "react"
+import { X } from "lucide-react"
+import { DAY_TYPE_LABEL, ddmm, fmtNum, noQTruck, tripPct, tripTarget, truckDays, type RoundDoc, type TicketLine, type TruckDetail } from "@/lib/lkb-delivery"
 
 const KIND: Record<TicketLine["kind"], string> = { trip: "เที่ยว", lump: "บรรทัดเหมา", move_fee: "ค่าโอนย้าย" }
 const TYPE_TONE: Record<string, string> = {
@@ -11,6 +13,58 @@ const TYPE_TONE: Record<string, string> = {
   idle: "text-orange-700 dark:text-orange-300", recruit: "text-orange-700 dark:text-orange-300", none: "text-amber-700 dark:text-amber-400",
 }
 const td = "whitespace-nowrap px-2 py-1 text-right"
+
+const pct = (p: number | null | undefined) => (p == null ? "—" : `${(p * 100).toFixed(1)}%`)
+
+export function TruckDetailCard({ doc, plate, label, owner, from, to, onClose }: { doc: RoundDoc; plate: string; label: string; owner?: string; from: string; to: string; onClose: () => void }) {
+  const closeBtn = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    closeBtn.current?.focus()
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose() }
+    window.addEventListener("keydown", onKey)
+    const prev = document.body.style.overflow
+    document.body.style.overflow = "hidden"
+    return () => { window.removeEventListener("keydown", onKey); document.body.style.overflow = prev }
+  }, [onClose])
+  const d = doc
+  const stats: [string, string, string?][] = [
+    ["รายได้", `${fmtNum(d.target.rev_round)} / ${fmtNum(d.actual.rev)}`, pct(d.pct.rev_cum)],
+    ...(noQTruck(d) ? [] : [["Q", `${fmtNum(d.target.q_round)} / ${fmtNum(d.actual.q, 1)}`, pct(d.pct.q_cum)] as [string, string, string]]),
+    ["เที่ยว", `${fmtNum(tripTarget(d))} / ${fmtNum(d.actual.trips)}`, pct(tripPct(d))],
+    ["วันทำงาน", fmtNum(d.days.work, d.days.work % 1 ? 1 : 0), `เสีย ${fmtNum(d.days.lost, d.days.lost % 1 ? 1 : 0)} วัน`],
+  ]
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3 sm:p-6" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
+      <div role="dialog" aria-modal="true" aria-label={`ตั๋วและวันทำงาน ${label}`}
+        className="flex max-h-[88vh] w-full max-w-[760px] flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-white/10 dark:bg-[#0d0f18]">
+        <div className="flex items-start gap-3 border-b border-gray-200 px-4 py-3 dark:border-white/10">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-baseline gap-x-2">
+              <span className="text-[15px] font-semibold">{label}</span>
+              {plate !== label && <span className="text-[12px] text-gray-500">{plate}</span>}
+              <span className="text-[12px] text-gray-500">{d.fleet ?? "ไม่มีฟลีท"}{d.plant ? ` · ${d.plant}` : ""}{owner ? ` · ${owner}` : ""}</span>
+            </div>
+            <div className="text-[12px] text-gray-500">{ddmm(from)}–{ddmm(to)} · เป้า / จริง</div>
+          </div>
+          <button ref={closeBtn} type="button" aria-label="ปิด" onClick={onClose}
+            className="ml-auto rounded-md p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-white/10"><X className="size-4" /></button>
+        </div>
+        <div className="grid grid-cols-2 gap-2 border-b border-gray-200 px-4 py-2.5 sm:grid-cols-4 dark:border-white/10" style={{ fontVariantNumeric: "tabular-nums" }}>
+          {stats.map(([k, v, sub]) => (
+            <div key={k} className="rounded-lg bg-gray-50 px-2.5 py-1.5 dark:bg-white/5">
+              <div className="text-[11px] text-gray-500">{k}</div>
+              <div className="text-[13px] font-medium">{v}</div>
+              {sub && <div className="text-[11px] text-gray-500">{sub}</div>}
+            </div>
+          ))}
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto">
+          <TruckDetailPanel plate={plate} from={from} to={to} />
+        </div>
+      </div>
+    </div>
+  )
+}
 
 export function TruckDetailPanel({ plate, from, to }: { plate: string; from: string; to: string }) {
   const [data, setData] = useState<TruckDetail | null>(null)
@@ -33,11 +87,10 @@ export function TruckDetailPanel({ plate, from, to }: { plate: string; from: str
   return (
     <div className="px-3 py-2">
       <div className="mb-1.5 flex flex-wrap items-baseline gap-x-3 text-[12px] text-gray-500">
-        <span className="font-medium text-gray-700 dark:text-gray-200">{plate} · {ddmm(from)}–{ddmm(to)}</span>
         <span>{fmtNum(days.length)} วัน · ตั๋ว {fmtNum(lines)} ใบ</span>
         {gpm && <span title="เดือนที่มี GPM ใช้ยอดเดือนจาก GPM แล้วกระจายลงวันตามสัดส่วนตั๋ว">รายได้ / คิว / เที่ยวต่อวัน = GPM กระจายตามตั๋ว · ค่าจัดส่งในตั๋ว = ATMS</span>}
       </div>
-      <div className="max-h-[420px] overflow-auto rounded-lg border border-gray-200 dark:border-white/10">
+      <div className="rounded-lg border border-gray-200 dark:border-white/10">
         <table className="w-full border-collapse text-[12px]" style={{ fontVariantNumeric: "tabular-nums" }}>
           <thead className="sticky top-0 bg-gray-50 text-[11px] text-gray-500 dark:bg-[#14161f]">
             <tr>

@@ -1,6 +1,6 @@
 "use client"
 
-import { Fragment, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ArrowDown, ArrowUp, CalendarDays, ChevronLeft, ChevronRight, Download, Search, X } from "lucide-react"
 import {
   RANGE_MAX_DAYS, ROUND_LABEL, ddmm, filteredTrucks, rangeDays, statusSeries, statusStrip, gaugeTotals, budgetGauge, noQTruck, tripTarget, tripPct, TRIPS_PER_DAY, targetBands, perTruckDay, fleetOverview, fleetsOf, flatRows, fmtDelta, fmtMoney, fmtNum, isStale, monthLabel, pctTone, plantsOf, roundTabs, suggestions,
@@ -14,7 +14,7 @@ import { FleetOverview } from "./fleet-overview"
 import { StatusStrip } from "./status-strip"
 import { FilterCombo } from "./filter-combo"
 import { GaugeCard } from "./gauge-card"
-import { TruckDetailPanel } from "./truck-detail"
+import { TruckDetailCard } from "./truck-detail"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 
 /**
@@ -67,7 +67,7 @@ function Row({ r, late, open, onToggle }: { r: FlatRow; late?: string; open?: bo
   const name = (
     <>
       <span className="flex min-w-0 items-center gap-1">
-        {onToggle && <ChevronRight aria-hidden className={`size-3 shrink-0 text-gray-400 transition-transform ${open ? "rotate-90" : ""}`} />}
+        {onToggle && <ChevronRight aria-hidden className="size-3 shrink-0 text-gray-400" />}
         <span className={`font-medium shrink-0`}>{r.label}</span>
         {r.plate && r.plate !== r.label && <span className="hidden min-w-0 truncate text-[12px] text-gray-500 @6xl:inline">{r.plate}</span>}
         {r.owner && <span className={`shrink-0 rounded border px-1 py-px text-[11px] ${OWNER_TAG[r.owner]}`}>{r.owner}</span>}
@@ -76,7 +76,7 @@ function Row({ r, late, open, onToggle }: { r: FlatRow; late?: string; open?: bo
     </>
   )
   return (
-    <tr onClick={onToggle} aria-expanded={onToggle ? !!open : undefined} title={onToggle ? (open ? "ซ่อนตั๋วและวันทำงาน" : "ดูตั๋วและวันทำงาน") : undefined}
+    <tr onClick={onToggle} aria-haspopup={onToggle ? "dialog" : undefined} title={onToggle ? "ดูตั๋วและวันทำงาน" : undefined}
       className={`group hover:bg-blue-50/40 dark:hover:bg-white/5 ${onToggle ? "cursor-pointer" : ""} ${open ? "bg-blue-50/60 dark:bg-white/5" : "bg-white dark:bg-[#0d0f18]"}`}>
       <td className="whitespace-nowrap border border-gray-200 dark:border-white/10 px-2.5 py-1.5 text-left text-gray-700 dark:text-gray-300"><span className="block max-w-[88px] truncate @3xl:max-w-[150px]" title={r.fleet}>{r.fleet}</span>
         {late && <span className="mt-0.5 inline-block rounded bg-amber-50 px-1 py-px text-[11px] text-amber-800 dark:bg-amber-950/40 dark:text-amber-300" title="ตั๋ว Fleet นี้ยังมาไม่ครบ % อาจต่ำกว่าจริง">ตั๋วถึง {ddmm(late)}</span>}</td>
@@ -185,7 +185,8 @@ export default function Page() {
   const [size, setSize] = useState<TruckSize>("all")
   const [tones, setTones] = useState<string[]>([])
   const [q, setQ] = useState("")
-  const [openPlate, setOpenPlate] = useState<string | null>(null)
+  const [openRow, setOpenRow] = useState<FlatRow | null>(null)
+  const closeCard = useCallback(() => setOpenRow(null), [])
   const [sort, setSort] = useState<{ k: SortKey; dir: 1 | -1 }>({ k: "delta", dir: 1 })
   const [res, setRes] = useState<Api | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -452,17 +453,9 @@ export default function Page() {
               {shownRows.map((r) => {
                 const lt = card.meta?.fleet_ticket_until?.[r.fleet]
                 const can = r.level === "truck" && !!r.plate && !!period
-                const isOpen = can && openPlate === r.plate
                 return (
-                  <Fragment key={r.id}>
-                    <Row r={r} late={lt && card.meta && lt < card.meta.ticket_until ? lt : undefined} open={isOpen}
-                      onToggle={can ? () => setOpenPlate(isOpen ? null : r.plate!) : undefined} />
-                    {isOpen && period && (
-                      <tr><td colSpan={6 + DAYS.length} className="border border-gray-200 bg-gray-50/50 p-0 dark:border-white/10 dark:bg-white/[0.02]">
-                        <TruckDetailPanel plate={r.plate!} from={period.from} to={period.to} />
-                      </td></tr>
-                    )}
-                  </Fragment>
+                  <Row key={r.id} r={r} late={lt && card.meta && lt < card.meta.ticket_until ? lt : undefined} open={can && openRow?.id === r.id}
+                    onToggle={can ? () => setOpenRow(r) : undefined} />
                 )
               })}
               {!rows.length && (
@@ -484,9 +477,12 @@ export default function Page() {
             className={`${BOX} inline-flex size-7 items-center justify-center disabled:opacity-40`}><ChevronRight className="size-3.5" /></button>
         </div>
       )}
+      {openRow && period && (
+        <TruckDetailCard doc={openRow.doc} plate={openRow.plate!} label={openRow.label} owner={openRow.owner} from={period.from} to={period.to} onClose={closeCard} />
+      )}
       {card && !err && (
         <div className="mt-2 text-[12px] text-gray-500">
-          รายได้ เป้า / จริง (%) = รายได้สะสมในรอบ, % = จริง ÷ เป้า · ● 95% ขึ้นไป · ◆ 80–95% · ▼ ต่ำกว่า 80% · สถานะวันทำงาน นับเป็นคัน·วัน ช่องสีส้ม = สาเหตุหลักที่รถไม่ได้วิ่ง · กดหัวคอลัมน์เพื่อเรียง · * มีเที่ยวรอคิดราคา
+          กดแถวเพื่อดูตั๋วและวันทำงาน · รายได้ เป้า / จริง (%) = รายได้สะสมในรอบ, % = จริง ÷ เป้า · ● 95% ขึ้นไป · ◆ 80–95% · ▼ ต่ำกว่า 80% · สถานะวันทำงาน นับเป็นคัน·วัน ช่องสีส้ม = สาเหตุหลักที่รถไม่ได้วิ่ง · กดหัวคอลัมน์เพื่อเรียง · * มีเที่ยวรอคิดราคา
         </div>
       )}
     </div>
