@@ -188,9 +188,10 @@ export function tableRows(rows: RoundDoc[], owner: OwnerScope, q = "", plant = "
   return out
 }
 
-export const PCT_GOOD = 0.95
+// pass = 100% for รายได้, คิว and วันทำงาน alike (user 7/12/69: "ทุกอย่างผ่านเมื่อเกิน 100%", was 95%)
+export const PCT_GOOD = 1
 export const PCT_WARN = 0.8
-/** judged on the % as shown (1 decimal) so 94.98% → "95.0%" gets the 95% icon */
+/** judged on the % as shown (1 decimal) so 99.96% → "100.0%" gets the pass icon */
 export const pctTone = (p: number | null) => {
   if (p == null) return "none"
   const r = Math.round(p * 1000) / 1000
@@ -516,11 +517,11 @@ export function statusSeries(trucks: RoundDoc[], start: string): { points: Statu
   return { points, avg }
 }
 
-// ── trucks above / at / below target (user 6/12/69) — "at" = 95–105%, so "below" (< 95%) matches the table's ▼ + ◆ ──
+// ── trucks above / at / below target (user 6/12/69) — "at" = 100–105%, so "below" (< 100%) matches the table's ▼ + ◆ ──
 export const TARGET_MIX = [
   { k: "over", label: "เกินเป้า", hint: "มากกว่า 105%", color: "#30a46c" },
-  { k: "at", label: "ถึงเป้า", hint: "95–105%", color: "#3e63dd" },
-  { k: "under", label: "ต่ำกว่าเป้า", hint: "ต่ำกว่า 95%", color: "#e5484d" },
+  { k: "at", label: "ถึงเป้า", hint: "100–105%", color: "#3e63dd" },
+  { k: "under", label: "ต่ำกว่าเป้า", hint: "ต่ำกว่า 100%", color: "#e5484d" },
 ] as const
 export type MixKey = (typeof TARGET_MIX)[number]["k"]
 /** each group split by the truck's main day status ("แยกสถานะ"): วิ่งครบ = lost under half a day, else its main cause */
@@ -546,7 +547,7 @@ export function targetMix(trucks: RoundDoc[], metric: MixMetric = "rev"): { coun
     const p = mixPct(t, metric)
     if (p == null) { noTarget++; continue }
     const v = Math.round(p * 1000) / 1000 // same rounding as the % shown (one decimal)
-    const k: MixKey = metric === "days" ? (v >= 1 ? "at" : "under") : v > 1.05 ? "over" : v >= 0.95 ? "at" : "under"
+    const k: MixKey = metric === "days" ? (v >= 1 ? "at" : "under") : v > 1.05 ? "over" : v >= PCT_GOOD ? "at" : "under"
     counts[k]++
     const c = t.main_cause ?? "วิ่งครบ"
     byCause[k][c] = (byCause[k][c] ?? 0) + 1
@@ -556,9 +557,9 @@ export function targetMix(trucks: RoundDoc[], metric: MixMetric = "rev"): { coun
 
 // ── trucks by % of target, in ranges (user 6/12/69: "แสดงเป็นช่วงคันที่ ผ่านและไม่ผ่าน") ──
 // target is the round's target counted up to the data day (rev_round / q_round = monthly ÷ 27 × every day in the period; days via workDayTarget).
-// ผ่าน = ≥ 95% for รายได้ / คิว (same as ถึงเป้า), ≥ 100% for วันทำงาน (user: "ถึง 27 / ไม่ถึง 27")
+// ผ่าน = ≥ 100% for every metric (user 7/12/69: "ทุกอย่างผ่านเมื่อเกิน 100%"; รายได้ / คิว were 95%)
 export type Band = { k: string; label: string; pass: boolean; color: string; count: number; byCause: Record<string, number> }
-export const passLine = (m: MixMetric) => (m === "days" ? 1 : 0.95)
+export const passLine = (m: MixMetric) => (m === "days" ? 1 : PCT_GOOD)
 // Ranges are labelled in real units (user 6/12/69: "ไม่ใช้เป็น % แต่เป็นตัวเลข"): บาท / คิว / วัน at the average target of the
 // trucks with a target. Each truck is still judged against its own target; when targets in view differ by more than 5%
 // (e.g. ML + MS together) the labels are approximate: `exact` = false and the card marks the target "~".

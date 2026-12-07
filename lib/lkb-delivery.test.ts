@@ -74,7 +74,7 @@ describe("guards", () => {
     expect(fmtCell(7, 0.9234)).toBe("92.3%")
     expect(fmtCell(10, 25.5)).toBe("25.5")
     expect(fmtCell(6, 1234567)).toBe("1,234,567")
-    expect([pctTone(0.95), pctTone(0.8), pctTone(0.79), pctTone(null)]).toEqual(["good", "warn", "bad", "none"])
+    expect([pctTone(1), pctTone(0.9996), pctTone(0.95), pctTone(0.8), pctTone(0.79), pctTone(null)]).toEqual(["good", "good", "warn", "warn", "bad", "none"])
     expect(isStale(new Date(Date.now() - 27 * 3600_000).toISOString(), Date.now())).toBe(true)
   })
 })
@@ -198,8 +198,8 @@ describe("status chart", () => {
 describe("target mix", () => {
   const t = (pct: number | null, tgt = 100) => ({ pct: { rev_cum: pct }, target: { rev_round: tgt } } as RoundDoc)
   it("splits trucks into above / at / below target, no-target apart", () => {
-    const m = targetMix([t(1.2), t(1.05), t(0.95), t(0.9496), t(0.9449), t(0.5), t(null, 0)])
-    expect(m.counts).toEqual({ over: 1, at: 3, under: 2 }) // 94.96% shows as 95.0% → ถึงเป้า
+    const m = targetMix([t(1.2), t(1.05), t(1), t(0.9996), t(0.95), t(0.5), t(null, 0)])
+    expect(m.counts).toEqual({ over: 1, at: 3, under: 2 }) // 99.96% shows as 100.0% → ถึงเป้า; 95% no longer passes (user 7/12/69)
     expect(m.noTarget).toBe(1)
     expect(m.byCause.under["วิ่งครบ"]).toBe(2)
   })

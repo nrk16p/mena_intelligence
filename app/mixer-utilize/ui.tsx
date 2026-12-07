@@ -2,7 +2,7 @@
 
 /**
  * Shared look for /mixer-utilize (design canvas 7/12/69): white cards on a #F8FAFC page, slate text, one accent blue,
- * status colours only for a problem (▼ < 80% red · ◆ 80–95% amber · ● 95%+ green). Dark mode keeps the app's own surface.
+ * status colours only for a problem (▼ < 80% red · ◆ 80–99.9% amber · ● 100%+ green). Dark mode keeps the app's own surface.
  */
 import type { ReactNode } from "react"
 import { pctTone } from "@/lib/lkb-delivery"

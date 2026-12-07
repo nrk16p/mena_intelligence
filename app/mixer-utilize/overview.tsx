@@ -125,7 +125,7 @@ export function KpiCards({ rev, q, stats, points, pass, loading, budget }: {
       foot: `สูงสุด ${fmtNum(s.R?.max ?? 0)} · ล่าสุด ${fmtNum(s.R?.latest ?? 0)}`, spark: { v: points.map((p) => p.R ?? 0), color: STATUS_HEX.R },
       delta: { v: s.R ? change(s.R.latest, s.R.prev) : null, good: "down" } },
     { label: "คันผ่านเป้ารายได้", tone: ratio == null ? "none" : ratio >= 0.5 ? "good" : ratio >= 0.3 ? "warn" : "bad", status: pctTxt(ratio, 0),
-      value: fmtNum(pass.pass), unit: `/ ${fmtNum(pass.of)} คัน`, foot: "ผ่าน = 95% ของเป้าขึ้นไป", meter: { p: ratio, max: 1, marks: [] } },
+      value: fmtNum(pass.pass), unit: `/ ${fmtNum(pass.of)} คัน`, foot: "ผ่าน = 100% ของเป้าขึ้นไป", meter: { p: ratio, max: 1, marks: [] } },
   ]
   return <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr))]">{kpis.map((k) => <KpiCard key={k.label} k={k} loading={loading} />)}</div>
 }

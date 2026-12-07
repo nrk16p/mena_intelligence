@@ -31,7 +31,7 @@ const OWNER_TAG: Record<string, string> = {
   บริษัท: "bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300",
   ร่วม: "bg-violet-50 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300",
 }
-const TIER_LABEL: Record<"bad" | "warn" | "good", string> = { bad: "ต่ำกว่า 80%", warn: "80–95%", good: "ถึงเป้า 95%+" }
+const TIER_LABEL: Record<"bad" | "warn" | "good", string> = { bad: "ต่ำกว่า 80%", warn: "80–99.9%", good: "ถึงเป้า 100%+" }
 const DAYS: { k: DayKey; h: string; cause?: string }[] = [
   { k: "work", h: "วันทำงาน" }, { k: "repair", h: "วันซ่อม", cause: "ซ่อม" }, { k: "leave", h: "วันลา", cause: "ลา" },
   { k: "idle", h: "วันว่าง OP", cause: "ว่าง OP" }, { k: "recruit", h: "วันรอสรรหา", cause: "รอสรรหา" }, { k: "no_status", h: "ไม่ลงสถานะ", cause: "ไม่ลงสถานะ" },
@@ -529,7 +529,7 @@ export default function Page() {
               </div>
             )}
             <p className={`border-t border-slate-200 px-4 py-3 text-[12px] dark:border-white/10 sm:px-5 ${MUTED}`}>
-              ● 95% ขึ้นไป · ◆ 80–95% · ▼ ต่ำกว่า 80% · ตัวเลขล่าง = เป้า / จริง · ช่องสีส้ม = สาเหตุหลักที่รถไม่ได้วิ่ง · * มีเที่ยวรอคิดราคา · กดแถวหรือ “ดู” เพื่อดูตั๋วและวันทำงาน
+              ● 100% ขึ้นไป · ◆ 80–99.9% · ▼ ต่ำกว่า 80% · ตัวเลขล่าง = เป้า / จริง · ช่องสีส้ม = สาเหตุหลักที่รถไม่ได้วิ่ง · * มีเที่ยวรอคิดราคา · กดแถวหรือ “ดู” เพื่อดูตั๋วและวันทำงาน
             </p>
           </section>
         )}

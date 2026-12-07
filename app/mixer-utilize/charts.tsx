@@ -32,7 +32,7 @@ export function Distribution({ bands }: { bands: Record<Metric, BandsResult> }) 
         ))}
       </div>
       <p className={`mt-auto text-[12px] ${MUTED}`}>
-        {b.target != null ? `เป้าเฉลี่ย ${b.exact ? "" : "~"}${m === "rev" ? fmtMoney(b.target) : fmtNum(b.target, m === "days" ? 1 : 0)} ${b.unit}/คัน · ผ่าน = ${m === "days" ? "ถึงเป้า" : "95% ขึ้นไป"}` : "ไม่มีเป้า"}
+        {b.target != null ? `เป้าเฉลี่ย ${b.exact ? "" : "~"}${m === "rev" ? fmtMoney(b.target) : fmtNum(b.target, m === "days" ? 1 : 0)} ${b.unit}/คัน · ผ่าน = 100% ขึ้นไป` : "ไม่มีเป้า"}
       </p>
     </Card>
   )
@@ -43,12 +43,12 @@ function Bullet({ v, big }: { v: number | null; big?: boolean }) {
   return (
     <span className={`relative block w-full rounded bg-slate-100 dark:bg-white/10 ${big ? "h-4" : "h-3"}`}>
       <span className="absolute inset-y-0 left-0 rounded" style={{ width: `${Math.min(1, (v ?? 0) / BULLET_MAX) * 100}%`, background: TONE_HEX[pctTone(v)] }} />
-      {[0.8, 0.95, 1].map((t) => <span key={t} aria-hidden className={`absolute -inset-y-0.5 w-px ${t === 1 ? "bg-slate-800 dark:bg-white" : "bg-slate-400/70"}`} style={{ left: `${(t / BULLET_MAX) * 100}%` }} />)}
+      {[0.8, 1].map((t) => <span key={t} aria-hidden className={`absolute -inset-y-0.5 w-px ${t === 1 ? "bg-slate-800 dark:bg-white" : "bg-slate-400/70"}`} style={{ left: `${(t / BULLET_MAX) * 100}%` }} />)}
     </span>
   )
 }
 
-/** เป้า vs จริง รายฟลีท: a bullet bar per fleet (0–120%, ticks at 80 / 95 / 100), the size total on top */
+/** เป้า vs จริง รายฟลีท: a bullet bar per fleet (0–120%, ticks at 80 / 100), the size total on top */
 export function FleetTarget({ groups }: { groups: FleetGroup[] }) {
   const sizes = groups.map((g) => g.size)
   const [size, setSize] = useState<"ML" | "MS">("ML")
@@ -62,7 +62,7 @@ export function FleetTarget({ groups }: { groups: FleetGroup[] }) {
   const rows = g.rows.filter((r) => (metric === "rev" ? r.revT : r.qT) > 0)
   return (
     <Card aria-labelledby="t-fleet" className="flex min-w-0 flex-[1_1_420px] flex-col gap-4 p-5">
-      <CardHead id="t-fleet" title="เป้า vs จริง รายฟลีท" sub="เส้นดำ = เป้า 100% · เส้นเทา = 80% และ 95%"
+      <CardHead id="t-fleet" title="เป้า vs จริง รายฟลีท" sub="เส้นดำ = เป้า 100% · เส้นเทา = 80%"
         right={<div className="flex flex-wrap gap-2">
           {sizes.length > 1 && <Seg label="ขนาดโม่" size="sm" value={g.size} set={setSize} items={sizes.map((s) => [s, s])} />}
           {g.size === "ML" && <Seg label="ตัววัด" size="sm" value={m} set={setM} items={[["rev", "รายได้"], ["q", "Q"]]} />}
