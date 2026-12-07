@@ -44,6 +44,8 @@ export type RoundDoc = {
   cal_days: number
   /** days the revenue / Q / trip target counts (start → data_until); cal_days also counts the status-only days after it */
   target_days?: number
+  /** work days up to data_until: the base for revenue / Q / trips per working day. Older builds lack it → days.work */
+  target_work?: number
   days: Days
   actual: { rev: number; q: number; trips: number; tickets: number; unpriced_trips: number }
   target: { rev_round: number; q_round: number; rev_work: number; q_work: number }
@@ -80,7 +82,7 @@ export type Scorecard = { month: string; round: Round; owner: OwnerScope; meta: 
 
 /** Only these keys leave the API (no GPM / EBIT / profit ever reaches a staff page or the Excel file). */
 const ALLOWED = new Set(["_id", "month", "round", "level", "owner_scope", "key", "start", "end", "data_until", "status_until", "complete", "plate", "truck_no",
-  "owner", "fleet", "plant", "truck_type", "trucks", "cal_days", "target_days", "days", "actual", "target", "pct", "main_cause", "closed_at", "closed_by",
+  "owner", "fleet", "plant", "truck_type", "trucks", "cal_days", "target_days", "target_work", "days", "actual", "target", "pct", "main_cause", "closed_at", "closed_by",
   "revised_after_close", "spark", "seq"])
 export function allowlist<T extends object>(d: T): T {
   return Object.fromEntries(Object.entries(d).filter(([k]) => ALLOWED.has(k))) as T
@@ -133,7 +135,7 @@ export function sumDocs(docs: RoundDoc[], key: string): RoundDoc | null {
     ? { rev: docs[0].spark!.rev.map((_, i) => docs.reduce((a, d) => a + d.spark!.rev[i], 0)), tgt: docs[0].spark!.tgt.map((_, i) => docs.reduce((a, d) => a + d.spark!.tgt[i], 0)) }
     : undefined
   return {
-    ...docs[0], _id: key, key, level: "team", spark: sp, plate: undefined, truck_no: undefined, owner: undefined, trucks: docs.reduce((a, d) => a + d.trucks, 0), cal_days: docs.reduce((a, d) => a + d.cal_days, 0), target_days: docs.reduce((a, d) => a + (d.target_days ?? d.cal_days), 0),
+    ...docs[0], _id: key, key, level: "team", spark: sp, plate: undefined, truck_no: undefined, owner: undefined, trucks: docs.reduce((a, d) => a + d.trucks, 0), cal_days: docs.reduce((a, d) => a + d.cal_days, 0), target_days: docs.reduce((a, d) => a + (d.target_days ?? d.cal_days), 0), target_work: docs.reduce((a, d) => a + moneyWork(d), 0),
     actual, target, days,
     pct: { rev_cum: target.rev_round ? actual.rev / target.rev_round : null, q_cum: target.q_round ? actual.q / target.q_round : null,
       rev_day: target.rev_work ? actual.rev / target.rev_work : null, q_day: target.q_work ? actual.q / target.q_work : null },
@@ -479,7 +481,7 @@ export function rangeTrucks(daily: DailyDoc[], from: string, to: string, moneyUn
       start: from, end: to, data_until: until, status_until: statusUntil, complete: until >= to, plate, truck_no: g[0].truck_no ?? null, owner: g[0].owner ?? "company",
       fleet: mainOf(g, "fleet"), plant: mainOf(g, "plant"),
       truck_type: types.length ? types.sort((a, b) => types.filter((x) => x === b).length - types.filter((x) => x === a).length)[0] : null,
-      trucks: 1, cal_days: g.length, target_days: gm.length, days,
+      trucks: 1, cal_days: g.length, target_days: gm.length, target_work: r2(sum("work_frac")), days,
       actual: { rev: r2(rev), q: r2(q), trips: sum("trips"), tickets: sum("tickets"), unpriced_trips: sum("unpriced_trips") },
       target: { rev_round: r2(tr), q_round: r2(tq), rev_work: r2(trw), q_work: r2(tqw) },
       pct: { rev_cum: ratio(rev, tr), q_cum: ratio(q, tq), rev_day: ratio(rev, trw), q_day: ratio(q, tqw) },
@@ -610,7 +612,7 @@ export type PerDay = { k: "rev" | "q" | "trips"; label: string; unit: string; va
 export function perTruckDay(trucks: RoundDoc[]): PerDay[] {
   const acc = { rev: [0, 0, 0, 0], q: [0, 0, 0, 0], trips: [0, 0, 0, 0] } // actual, target, work days, trucks
   for (const t of trucks) {
-    const w = t.days.work ?? 0
+    const w = moneyWork(t)
     if (w <= 0) continue
     acc.rev[0] += t.actual.rev; acc.rev[1] += t.target.rev_work; acc.rev[2] += w; acc.rev[3]++
     if (!noQTruck(t)) { acc.q[0] += t.actual.q; acc.q[1] += t.target.q_work; acc.q[2] += w; acc.q[3]++ }
@@ -629,17 +631,17 @@ export function perTruckDay(trucks: RoundDoc[]): PerDay[] {
 export type FleetRow = {
   fleet: string; trucks: number
   rev: number; revT: number; q: number; qT: number; qTrucks: number
-  workDays: number; trips: number; unpriced: number // trips whose ticket has no price yet (revenue 0 until it does)
+  workDays: number; moneyDays: number; trips: number; unpriced: number // trips whose ticket has no price yet (revenue 0 until it does)
   pass: { rev: [number, number]; q: [number, number]; days: [number, number] } // [ผ่าน, คันที่มีเป้า]
   plants?: FleetRow[] // the fleet split by plant, same columns (user 7/12/69: "สามารถดูรายแพล้นท์ได้")
 }
 export type FleetGroup = { size: "ML" | "MS"; label: string; rows: FleetRow[]; total: FleetRow }
 function fleetRow(fleet: string, ts: RoundDoc[]): FleetRow {
-  const r: FleetRow = { fleet, trucks: ts.length, rev: 0, revT: 0, q: 0, qT: 0, qTrucks: 0, workDays: 0, trips: 0, unpriced: 0, pass: { rev: [0, 0], q: [0, 0], days: [0, 0] } }
+  const r: FleetRow = { fleet, trucks: ts.length, rev: 0, revT: 0, q: 0, qT: 0, qTrucks: 0, workDays: 0, moneyDays: 0, trips: 0, unpriced: 0, pass: { rev: [0, 0], q: [0, 0], days: [0, 0] } }
   for (const t of ts) {
     r.rev += t.actual.rev; r.revT += t.target.rev_round
     if (!noQTruck(t)) { r.q += t.actual.q; r.qT += t.target.q_round; r.qTrucks++ }
-    r.workDays += t.days.work ?? 0; r.trips += t.actual.trips; r.unpriced += t.actual.unpriced_trips ?? 0
+    r.workDays += t.days.work ?? 0; r.moneyDays += moneyWork(t); r.trips += t.actual.trips; r.unpriced += t.actual.unpriced_trips ?? 0
     for (const m of ["rev", "q", "days"] as const) {
       const p = mixPct(t, m)
       if (p == null) continue
@@ -728,6 +730,8 @@ export function fillSeq(rows: RoundDoc[], daily: Pick<DailyDoc, "plate" | "date"
 // ── trip target (user 6/12/69: "เพิ่มเป้า เที่ยวงาน วันละ 4 เที่ยว") — per working day, so repair / leave days don't count ──
 export const TRIPS_PER_DAY = 4
 // trips target = 4 a day × every day in the period, like revenue and Q (user 7/12/69: "คิว และเที่ยวงานคิดตามนี้")
+/** work days the revenue / Q / trips divide by: up to the last ticket day (status days after it have no tickets yet) */
+export const moneyWork = (d: Pick<RoundDoc, "days" | "target_work">) => d.target_work ?? d.days.work ?? 0
 export const tripTarget = (d: Pick<RoundDoc, "cal_days" | "target_days">) => (d.target_days ?? d.cal_days ?? 0) * TRIPS_PER_DAY
 export const tripPct = (d: Pick<RoundDoc, "cal_days" | "target_days" | "actual">) => { const t = tripTarget(d); return t > 0 ? d.actual.trips / t : null }
 

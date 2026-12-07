@@ -5,6 +5,7 @@ import { ArrowDown, ArrowUp, CalendarDays, ChevronLeft, ChevronRight, Clock, Dow
 import {
   RANGE_MAX_DAYS, ROUND_LABEL, ddmm, filteredTrucks, rangeDays, statusSeries, gaugeTotals, budgetGauge, noQTruck, tripTarget, tripPct, TRIPS_PER_DAY, targetBands, perTruckDay, fleetOverview, fleetsOf, flatRows, fmtNum, isStale, monthLabel, pctTone, plantsOf, roundTabs, suggestions,
   type Filters, type FlatRow, type TruckSize, type Level, type OwnerScope, type Round, type RoundDoc, type Scorecard, type Suggest,
+  moneyWork,
 } from "@/lib/lkb-delivery"
 import { FOCUS_LABEL, alerts, inFocus, statusStats, type Focus } from "@/lib/lkb-delivery-view"
 import { downloadXlsx } from "@/app/loss-making-truck/excel"
@@ -41,7 +42,7 @@ const SHOW = { q: "@4xl:table-cell", trips: "@3xl:table-cell", days: "@5xl:table
 type SortKey = "name" | "fleet" | "pct" | "q" | "trips" | "tpd" | "driver" | DayKey
 const SORTERS: Record<SortKey, (r: FlatRow) => number | string> = {
   name: (r) => r.label, fleet: (r) => r.fleet, pct: (r) => r.doc.pct.rev_cum ?? 9, q: (r) => r.doc.pct.q_cum ?? 9, trips: (r) => tripPct(r.doc) ?? 9,
-  tpd: (r) => (r.doc.days.work ? r.doc.actual.trips / r.doc.days.work : 9), driver: (r) => r.doc.days.leave + r.doc.days.recruit,
+  tpd: (r) => (moneyWork(r.doc) ? r.doc.actual.trips / moneyWork(r.doc) : 9), driver: (r) => r.doc.days.leave + r.doc.days.recruit,
   work: (r) => r.doc.days.work, repair: (r) => r.doc.days.repair, leave: (r) => r.doc.days.leave, idle: (r) => r.doc.days.idle,
   recruit: (r) => r.doc.days.recruit, no_status: (r) => r.doc.days.no_status, lost: (r) => r.doc.days.lost,
 }

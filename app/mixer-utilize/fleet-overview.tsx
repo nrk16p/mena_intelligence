@@ -28,7 +28,7 @@ function Pass({ v }: { v: [number, number] }) {
 }
 
 function Row({ r, total, sub, open, onToggle }: { r: FleetRow; total?: boolean; sub?: boolean; open?: boolean; onToggle?: () => void }) {
-  const tripP = pct(r.trips, r.workDays * TRIPS_PER_DAY)
+  const tripP = pct(r.trips, r.moneyDays * TRIPS_PER_DAY)
   // no tickets yet / all tickets still unpriced: say so in grey instead of a red 0.0% (the fleet isn't at 0, its data isn't in)
   const wait = r.revT > 0 && (!r.trips ? "ไม่มีตั๋ว" : r.unpriced >= r.trips ? "รอราคา" : null)
   const W = <span className="whitespace-nowrap text-gray-400" title={wait === "รอราคา" ? `${fmtNum(r.unpriced)} เที่ยวยังไม่มีราคา` : "ตั๋วของช่วงนี้ยังไม่เข้า"}>{wait}</span>
@@ -44,9 +44,9 @@ function Row({ r, total, sub, open, onToggle }: { r: FleetRow; total?: boolean; 
       <td className="px-2 py-2 text-right">{fmtNum(r.trucks)}</td>
       <td className="px-2 py-2 text-right">{wait ? W : <Pct p={pct(r.rev, r.revT)} />}</td>
       <td className="px-2 py-2 text-right">{!r.qTrucks ? <span className="text-gray-400">—</span> : wait && !r.trips ? W : <Pct p={pct(r.q, r.qT)} />}</td>
-      <td className="border-l border-gray-100 px-2 py-2 text-right dark:border-white/6">{wait ? <span className="text-gray-400">—</span> : per(r.rev, r.workDays)}</td>
-      <td className="px-2 py-2 text-right">{r.qTrucks && !(wait && !r.trips) ? per(r.q, r.workDays, 1) : <span className="text-gray-400">—</span>}</td>
-      <td className="px-2 py-2 text-right">{wait && !r.trips ? <span className="text-gray-400">—</span> : <span className={TONE[pctTone(tripP)]}>{per(r.trips, r.workDays, 1)}</span>}</td>
+      <td className="border-l border-gray-100 px-2 py-2 text-right dark:border-white/6">{wait ? <span className="text-gray-400">—</span> : per(r.rev, r.moneyDays)}</td>
+      <td className="px-2 py-2 text-right">{r.qTrucks && !(wait && !r.trips) ? per(r.q, r.moneyDays, 1) : <span className="text-gray-400">—</span>}</td>
+      <td className="px-2 py-2 text-right">{wait && !r.trips ? <span className="text-gray-400">—</span> : <span className={TONE[pctTone(tripP)]}>{per(r.trips, r.moneyDays, 1)}</span>}</td>
       <td className="px-2 py-2 text-right">{per(r.workDays, r.trucks, 1)}</td>
       <td className="border-l border-gray-100 px-2 py-2 text-right dark:border-white/6">{wait ? <span className="text-gray-400">—</span> : <Pass v={r.pass.rev} />}</td>
       <td className="px-2 py-2 text-right"><Pass v={r.pass.q} /></td>

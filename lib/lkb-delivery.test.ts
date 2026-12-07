@@ -142,6 +142,7 @@ describe("date range", () => {
     expect(t.days).toMatchObject({ work: 3, repair: 1 })
     expect(t.cal_days).toBe(4)
     expect(t.target_days).toBe(2)
+    expect(t.target_work).toBe(1)
     expect(t.actual.rev).toBe(1000)
     expect(t.target.rev_round).toBe(1800)
     expect(tripTarget(t)).toBe(8)
