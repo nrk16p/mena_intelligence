@@ -137,6 +137,17 @@ describe("date range", () => {
   const daily = [day("2026-11-29"), day("2026-11-30", { day_type: "repair", work_frac: 0, trips: 0, tickets: 0, q: 0, rev: 0, plant: "B", tgt_rev_work: 0, tgt_q_work: 0 }),
     day("2026-12-01", { plant: "B" }), day("2026-12-02", { plant: "B" }), day("2026-12-05", { plate: "P2", owner: "partner" })]
 
+  it("status runs past the last ticket day, money and target stop at it (user 7/12/69)", () => {
+    const [t] = rangeTrucks(daily, "2026-11-29", "2026-12-02", "2026-11-30")
+    expect(t.days).toMatchObject({ work: 3, repair: 1 })
+    expect(t.cal_days).toBe(4)
+    expect(t.target_days).toBe(2)
+    expect(t.actual.rev).toBe(1000)
+    expect(t.target.rev_round).toBe(1800)
+    expect(tripTarget(t)).toBe(8)
+    expect([t.data_until, t.status_until, t.seq]).toEqual(["2026-11-30", "2026-12-02", "WRWW"])
+  })
+
   it("adds up only the days inside the range, across months", () => {
     const [t] = rangeTrucks(daily, "2026-11-30", "2026-12-02")
     expect(rangeTrucks(daily, "2026-11-30", "2026-12-02")).toHaveLength(1)

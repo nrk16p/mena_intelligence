@@ -360,8 +360,8 @@ export default function Page() {
             </Select>
             <FilterCombo label="ฟลีท" value={fl} set={(v) => { setFleet(v); setPlant("") }} all="ทุกฟลีท" items={fleets} />
             {card?.meta && (
-              <span title={card.meta.stale_reason ?? "เวลาที่คำนวณล่าสุด · ตั๋ววันล่าสุดที่เข้าระบบ"} className={`inline-flex items-center gap-1.5 text-[12px] ${stale ? "text-amber-700 dark:text-amber-400" : MUTED}`} style={NUM}>
-                <Clock className="size-3.5" />อัปเดต {ddmm(card.meta.built_at)} · ตั๋วถึง {ddmm(card.meta.ticket_until)}{stale ? " · ข้อมูลเก่า" : ""}
+              <span title={card.meta.stale_reason ?? "เวลาที่คำนวณล่าสุด · ตั๋ววันล่าสุดที่เข้าระบบ · สถานะรถวันล่าสุด (รายได้และเป้านับถึงวันที่มีตั๋ว)"} className={`inline-flex items-center gap-1.5 text-[12px] ${stale ? "text-amber-700 dark:text-amber-400" : MUTED}`} style={NUM}>
+                <Clock className="size-3.5" />อัปเดต {ddmm(card.meta.built_at)} · ตั๋วถึง {ddmm(card.meta.ticket_until)}{card.meta.day_until && card.meta.day_until > card.meta.ticket_until ? ` · สถานะถึง ${ddmm(card.meta.day_until)}` : ""}{stale ? " · ข้อมูลเก่า" : ""}
               </span>
             )}
             <button type="button" onClick={() => setNonce((n) => n + 1)} disabled={loading} className={BTN_2}><RefreshCw className={`size-4 ${loading ? "animate-spin" : ""}`} />รีเฟรช</button>
@@ -524,7 +524,7 @@ export default function Page() {
           </section>
         )}
         {openRow && period && (
-          <TruckDetailCard doc={openRow.doc} plate={openRow.plate!} label={openRow.label} owner={openRow.owner} from={period.from} to={period.to} onClose={closeCard} />
+          <TruckDetailCard doc={openRow.doc} plate={openRow.plate!} label={openRow.label} owner={openRow.owner} from={period.from} to={openRow.doc.status_until && openRow.doc.status_until > period.to ? openRow.doc.status_until : period.to} onClose={closeCard} />
         )}
       </div>
     </div>

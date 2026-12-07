@@ -116,7 +116,7 @@ export async function readRange(from: string, to: string, owner: OwnerScope): Pr
   // the newest month touched speaks for freshness (ticket_until, late fleets)
   const meta = metas.sort((a, b) => b._id.localeCompare(a._id))[0] ?? null
   if (!meta) return { months, card: null }
-  const rows = rangeTrucks(daily, from, to).filter((d) => owner === "all" || d.owner === owner)
+  const rows = rangeTrucks(daily, from, to, meta.data_until ?? meta.ticket_until).filter((d) => owner === "all" || d.owner === owner)
   return { months, card: { month: to.slice(0, 7), round: "r4", owner, meta, rows: cleanRows(rows).map(allowlist), range: { from, to }, budget: await readBudget(touched) } }
 }
 

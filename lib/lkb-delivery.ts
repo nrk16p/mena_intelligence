@@ -31,6 +31,8 @@ export type RoundDoc = {
   start: string
   end: string
   data_until: string
+  /** last day of day status (status updates daily, tickets lag): ≥ data_until. Older builds lack it → data_until */
+  status_until?: string
   complete: boolean
   plate?: string
   truck_no?: string | null
@@ -40,6 +42,8 @@ export type RoundDoc = {
   truck_type?: string | null
   trucks: number
   cal_days: number
+  /** days the revenue / Q / trip target counts (start → data_until); cal_days also counts the status-only days after it */
+  target_days?: number
   days: Days
   actual: { rev: number; q: number; trips: number; tickets: number; unpriced_trips: number }
   target: { rev_round: number; q_round: number; rev_work: number; q_work: number }
@@ -50,7 +54,7 @@ export type RoundDoc = {
   revised_after_close?: boolean
   /** daily revenue and calendar-day target from day 1 of the round (row sparkline) */
   spark?: { rev: number[]; tgt: number[] }
-  /** truck rows: one status letter per day from start to data_until (W R L I S N, "-" = no row) — the status chart counts these */
+  /** truck rows: one status letter per day from start to status_until (W R L I S N, "-" = no row) — the status chart counts these */
   seq?: string
 }
 export type Meta = {
@@ -63,6 +67,8 @@ export type Meta = {
   fleet_ticket_until?: Record<string, string>
   rounds?: { round: Round; end: string; ready: string }[]
   status_until: string | null
+  /** last day of day status on the page (yesterday at most); older builds lack it → data_until */
+  day_until?: string
   warnings?: Record<string, number>
   stale_reason?: string
   dev_fixture?: string
@@ -73,8 +79,8 @@ export type BudgetRow = { month: string; row: string; fleet: string; truck_type:
 export type Scorecard = { month: string; round: Round; owner: OwnerScope; meta: Meta | null; rows: RoundDoc[]; range?: { from: string; to: string }; budget?: BudgetRow[] }
 
 /** Only these keys leave the API (no GPM / EBIT / profit ever reaches a staff page or the Excel file). */
-const ALLOWED = new Set(["_id", "month", "round", "level", "owner_scope", "key", "start", "end", "data_until", "complete", "plate", "truck_no",
-  "owner", "fleet", "plant", "truck_type", "trucks", "cal_days", "days", "actual", "target", "pct", "main_cause", "closed_at", "closed_by",
+const ALLOWED = new Set(["_id", "month", "round", "level", "owner_scope", "key", "start", "end", "data_until", "status_until", "complete", "plate", "truck_no",
+  "owner", "fleet", "plant", "truck_type", "trucks", "cal_days", "target_days", "days", "actual", "target", "pct", "main_cause", "closed_at", "closed_by",
   "revised_after_close", "spark", "seq"])
 export function allowlist<T extends object>(d: T): T {
   return Object.fromEntries(Object.entries(d).filter(([k]) => ALLOWED.has(k))) as T
@@ -127,7 +133,7 @@ export function sumDocs(docs: RoundDoc[], key: string): RoundDoc | null {
     ? { rev: docs[0].spark!.rev.map((_, i) => docs.reduce((a, d) => a + d.spark!.rev[i], 0)), tgt: docs[0].spark!.tgt.map((_, i) => docs.reduce((a, d) => a + d.spark!.tgt[i], 0)) }
     : undefined
   return {
-    ...docs[0], _id: key, key, level: "team", spark: sp, plate: undefined, truck_no: undefined, owner: undefined, trucks: docs.reduce((a, d) => a + d.trucks, 0), cal_days: docs.reduce((a, d) => a + d.cal_days, 0),
+    ...docs[0], _id: key, key, level: "team", spark: sp, plate: undefined, truck_no: undefined, owner: undefined, trucks: docs.reduce((a, d) => a + d.trucks, 0), cal_days: docs.reduce((a, d) => a + d.cal_days, 0), target_days: docs.reduce((a, d) => a + (d.target_days ?? d.cal_days), 0),
     actual, target, days,
     pct: { rev_cum: target.rev_round ? actual.rev / target.rev_round : null, q_cum: target.q_round ? actual.q / target.q_round : null,
       rev_day: target.rev_work ? actual.rev / target.rev_work : null, q_day: target.q_work ? actual.q / target.q_work : null },
@@ -448,33 +454,37 @@ function mainOf(g: DailyDoc[], col: "fleet" | "plant"): string {
 }
 
 /** Truck rows for any date range, added up the same way the build sums a round (summarise in build_lkb_delivery.py). */
-export function rangeTrucks(daily: DailyDoc[], from: string, to: string): RoundDoc[] {
+export function rangeTrucks(daily: DailyDoc[], from: string, to: string, moneyUntil?: string): RoundDoc[] {
   const by = new Map<string, DailyDoc[]>()
   for (const d of daily) if (d.date >= from && d.date <= to) (by.get(d.plate) ?? by.set(d.plate, []).get(d.plate)!).push(d)
-  const until = daily.reduce((m, d) => (d.date <= to && d.date > m ? d.date : m), from)
+  // day status runs to the last daily row; revenue / Q / trips and their target stop at the last ticket day (user 7/12/69)
+  const statusUntil = daily.reduce((m, d) => (d.date <= to && d.date > m ? d.date : m), from)
+  const cut = moneyUntil && moneyUntil < statusUntil ? moneyUntil : statusUntil
+  const until = cut < from ? from : cut
   const out: RoundDoc[] = []
   for (const [plate, g] of by) {
     const n = (k: DailyDoc["day_type"]) => g.filter((d) => d.day_type === k).length
-    const sum = (k: keyof DailyDoc) => g.reduce((s, d) => s + (Number(d[k]) || 0), 0)
-    const work = sum("work_frac"), lost = g.length - work
+    const gm = g.filter((d) => d.date <= cut)
+    const sum = (k: keyof DailyDoc, x: DailyDoc[] = gm) => x.reduce((s, d) => s + (Number(d[k]) || 0), 0)
+    const work = sum("work_frac", g), lost = g.length - work
     const days: Days = { work: r2(work), lost: r2(lost), repair: n("repair"), leave: n("leave"), idle: n("idle"), recruit: n("recruit"), no_status: n("none") }
     const cause = CAUSES.reduce((a, c) => (days[c[0]] > days[a[0]] ? c : a))
     // round target = monthly ÷ 27 × every day in the range, repair days too (user 7/12/69), same as the build job
     const rev = sum("rev"), q = sum("q"), trw = sum("tgt_rev_work"), tqw = sum("tgt_q_work")
-    const hasDay = g.some((d) => d.tgt_rev_day != null)
+    const hasDay = gm.some((d) => d.tgt_rev_day != null)
     const tr = hasDay ? sum("tgt_rev_day") : trw, tq = hasDay ? sum("tgt_q_day") : tqw
     const types = g.map((d) => d.truck_type).filter(Boolean) as string[]
     out.push({
       _id: `range|${from}|${to}|${plate}`, month: to.slice(0, 7), round: "r4", level: "truck", owner_scope: "all", key: plate,
-      start: from, end: to, data_until: until, complete: until >= to, plate, truck_no: g[0].truck_no ?? null, owner: g[0].owner ?? "company",
+      start: from, end: to, data_until: until, status_until: statusUntil, complete: until >= to, plate, truck_no: g[0].truck_no ?? null, owner: g[0].owner ?? "company",
       fleet: mainOf(g, "fleet"), plant: mainOf(g, "plant"),
       truck_type: types.length ? types.sort((a, b) => types.filter((x) => x === b).length - types.filter((x) => x === a).length)[0] : null,
-      trucks: 1, cal_days: g.length, days,
+      trucks: 1, cal_days: g.length, target_days: gm.length, days,
       actual: { rev: r2(rev), q: r2(q), trips: sum("trips"), tickets: sum("tickets"), unpriced_trips: sum("unpriced_trips") },
       target: { rev_round: r2(tr), q_round: r2(tq), rev_work: r2(trw), q_work: r2(tqw) },
       pct: { rev_cum: ratio(rev, tr), q_cum: ratio(q, tq), rev_day: ratio(rev, trw), q_day: ratio(q, tqw) },
       main_cause: lost >= 0.5 && days[cause[0]] > 0 ? cause[1] : null,
-      seq: Array.from({ length: Math.max(rangeDays(from, until), 0) }, (_, i) => {
+      seq: Array.from({ length: Math.max(rangeDays(from, statusUntil), 0) }, (_, i) => {
         const d = new Date(Date.parse(from) + i * 86400_000).toISOString().slice(0, 10)
         return SEQ_CODE[g.find((x) => x.date === d)?.day_type ?? ""] ?? "-"
       }).join(""),
@@ -703,7 +713,8 @@ export function fillSeq(rows: RoundDoc[], daily: Pick<DailyDoc, "plate" | "date"
   for (const d of daily) (by.get(d.plate) ?? by.set(d.plate, new Map()).get(d.plate)!).set(d.date, d.day_type)
   return rows.map((t) => {
     if (t.level !== "truck" || t.seq != null || !t.plate) return t
-    const until = t.data_until && t.data_until < t.end ? t.data_until : t.end
+    const last = t.status_until ?? t.data_until
+    const until = last && last < t.end ? last : t.end
     const days = by.get(t.plate)
     const n = Math.max(rangeDays(t.start, until), 0)
     const seq = Array.from({ length: n }, (_, i) => {
@@ -717,8 +728,8 @@ export function fillSeq(rows: RoundDoc[], daily: Pick<DailyDoc, "plate" | "date"
 // ── trip target (user 6/12/69: "เพิ่มเป้า เที่ยวงาน วันละ 4 เที่ยว") — per working day, so repair / leave days don't count ──
 export const TRIPS_PER_DAY = 4
 // trips target = 4 a day × every day in the period, like revenue and Q (user 7/12/69: "คิว และเที่ยวงานคิดตามนี้")
-export const tripTarget = (d: Pick<RoundDoc, "cal_days">) => (d.cal_days ?? 0) * TRIPS_PER_DAY
-export const tripPct = (d: Pick<RoundDoc, "cal_days" | "actual">) => { const t = tripTarget(d); return t > 0 ? d.actual.trips / t : null }
+export const tripTarget = (d: Pick<RoundDoc, "cal_days" | "target_days">) => (d.target_days ?? d.cal_days ?? 0) * TRIPS_PER_DAY
+export const tripPct = (d: Pick<RoundDoc, "cal_days" | "target_days" | "actual">) => { const t = tripTarget(d); return t > 0 ? d.actual.trips / t : null }
 
 
 // ── overall target from the budget sheet (user 6/12/69: "ตัวเลขต้องโชว์ อิงจาก target ตรงนี้เป็นหลักเสมอ") ──
