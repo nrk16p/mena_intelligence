@@ -82,8 +82,10 @@ type NowStatus = { k: string; label: string; sub: string; title: string; live: b
 function nowStatus(d: RoundDoc, live: LiveStatus | null): NowStatus | null {
   if (live) {
     const since = live.since ? ddmm(live.since) : ""
-    return { k: live.k, label: `${STATUS_LABEL[live.k]}${live.code ? ` · ${live.code}` : ""}`, sub: since ? `ATMS ตอนนี้ · ตั้งแต่ ${since}` : "ATMS ตอนนี้",
-      title: `ATMS ตอนนี้: ${live.name} ${live.code}${since ? ` ตั้งแต่ ${since} (${fmtNum(live.days)} วัน)` : ""}`, live: true }
+    // a code not in the table sits in ว่าง OP with a warning, same as the day columns (code table 7/12/69)
+    const odd = live.known === false
+    return { k: live.k, label: `${STATUS_LABEL[live.k]}${live.code ? ` · ${live.code}` : ""}${odd ? " ⚠" : ""}`, sub: since ? `ATMS ตอนนี้ · ตั้งแต่ ${since}` : "ATMS ตอนนี้",
+      title: `ATMS ตอนนี้: ${live.name} ${live.code}${since ? ` ตั้งแต่ ${since} (${fmtNum(live.days)} วัน)` : ""}${odd ? ` · รหัส ${live.code || "(ว่าง)"} ไม่อยู่ในตารางรหัส นับเป็นว่าง OP ไว้ก่อน` : ""}`, live: true }
   }
   const last = latestStatus(d)
   return last ? { k: last.k, label: last.label, sub: ddmm(last.date), title: `สถานะรายวัน ${last.label} วันที่ ${ddmm(last.date)} (ATMS ไม่มีข้อมูลรถคันนี้ตอนนี้)`, live: false } : null

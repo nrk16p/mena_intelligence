@@ -12,26 +12,31 @@ export type LiveStatus = {
   /** YYYY-MM-DD the truck went into this status */
   since: string
   days: number
+  /** false = a code not in the table; it sits in ว่าง OP and is flagged (code table 7/12/69) */
+  known: boolean
 }
 export type LiveStatusResult = { at: string; trucks: Record<string, LiveStatus> } | { at: null; reason: string; trucks: Record<string, never> }
 
 const WORK = new Set(["A", "AX", "Aท", "Aอ", "Aอส", "Aซ", "BAQ", "A75", "A50", "A25"])
 const REPAIR = new Set(["B", "BA", "BY", "PM", "อ"])
-const LEAVE = new Set(["วล", "วก", "วป", "วข", "วพ", "วส", "วฝ", "วรฝ"])
+// code table 7/12/69 (user): วรฝ รอพจส.ฝึกงาน is รอสรรหา, not ลา; "ว" is not a code any more
+const LEAVE = new Set(["วล", "วก", "วป", "วข", "วพ", "วส", "วฝ"])
 const IDLE = new Set(["X", "วภ", "S", "วซ", "วA", "ส"])
-const RECRUIT = new Set(["วร", "ว"])
-// status_id when the sub-code is new to us: 1 ทำงาน · 2 ซ่อม · 3 ว่าง · 4 อุบัติเหตุ · 5 PM
-const BY_STATUS: Record<number, LiveStatus["k"]> = { 1: "W", 2: "R", 3: "I", 4: "R", 5: "R" }
+const RECRUIT = new Set(["วร", "วรฝ"])
 
-/** the group for an ATMS code; the first word only ("BA มีพจส.ประจำ" → BA) */
-export function liveGroup(sub: string | null | undefined, statusId?: number | null): LiveStatus["k"] {
+/** true when the code is in the table; the first word only ("BA มีพจส.ประจำ" → BA) */
+export const knownCode = (sub: string | null | undefined) => {
+  const c = (sub ?? "").trim().split(/\s+/)[0]
+  return WORK.has(c) || REPAIR.has(c) || LEAVE.has(c) || IDLE.has(c) || RECRUIT.has(c)
+}
+/** the group for an ATMS code; any other code sits in ว่าง OP and is flagged, same as the build */
+export function liveGroup(sub: string | null | undefined): LiveStatus["k"] {
   const c = (sub ?? "").trim().split(/\s+/)[0]
   if (WORK.has(c)) return "W"
   if (REPAIR.has(c)) return "R"
   if (LEAVE.has(c)) return "L"
-  if (IDLE.has(c)) return "I"
   if (RECRUIT.has(c)) return "S"
-  return BY_STATUS[Number(statusId)] ?? "I"
+  return "I"
 }
 
 /** plate key that ignores spaces and dots ("สบ. 70-6295" = "สบ.70-6295") */
@@ -51,8 +56,8 @@ export function parseFleetCurrent(raw: any): Record<string, LiveStatus> {
               if (!key) continue
               const code = String(t.sub_status_name ?? "").trim().split(/\s+/)[0]
               out[key] = {
-                k: liveGroup(code, st.status_id), code, name: String(st.status_name ?? ""),
-                since: String(t.status_since ?? "").slice(0, 10), days: Number(t.duration_days) || 0,
+                k: liveGroup(code), code, name: String(st.status_name ?? ""),
+                since: String(t.status_since ?? "").slice(0, 10), days: Number(t.duration_days) || 0, known: knownCode(code),
               }
             }
   return out

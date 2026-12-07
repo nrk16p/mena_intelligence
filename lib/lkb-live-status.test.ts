@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest"
-import { liveGroup, liveOf, parseFleetCurrent, plateKey } from "@/lib/lkb-live-status"
+import { knownCode, liveGroup, liveOf, parseFleetCurrent, plateKey } from "@/lib/lkb-live-status"
 
 describe("live status from ATMS", () => {
-  it("groups codes like the build (BAQ still works, วซ is ว่าง OP)", () => {
-    expect([liveGroup("A"), liveGroup("BAQ"), liveGroup("BA มีพจส.ประจำ"), liveGroup("วล"), liveGroup("วซ"), liveGroup("วร"), liveGroup("PM")])
-      .toEqual(["W", "W", "R", "L", "I", "S", "R"])
+  it("groups codes like the build (BAQ still works, วซ is ว่าง OP, วรฝ is รอสรรหา)", () => {
+    expect([liveGroup("A"), liveGroup("BAQ"), liveGroup("BA มีพจส.ประจำ"), liveGroup("วล"), liveGroup("วซ"), liveGroup("วร"), liveGroup("วรฝ"), liveGroup("PM")])
+      .toEqual(["W", "W", "R", "L", "I", "S", "S", "R"])
   })
-  it("falls back to the status id for a new code", () => {
-    expect([liveGroup("Zใหม่", 1), liveGroup("", 4), liveGroup("", 3), liveGroup("")]).toEqual(["W", "R", "I", "I"])
+  it("puts a code not in the table in ว่าง OP and flags it", () => {
+    expect([liveGroup("Zใหม่"), liveGroup("ว"), liveGroup("")]).toEqual(["I", "I", "I"])
+    expect([knownCode("ว"), knownCode("Zใหม่"), knownCode("วรฝ"), knownCode("A75")]).toEqual([false, false, true, true])
   })
   const raw = { data: [
     { status_id: 2, status_name: "รถซ่อม", branches: [{ customers: [{ vehicle_types: [{ owner_types: [{ trucks: [
@@ -17,7 +18,7 @@ describe("live status from ATMS", () => {
   ] }
   it("reads the nested /fleet/current answer by plate", () => {
     const t = parseFleetCurrent(raw)
-    expect(t[plateKey("สบ.70-6303")]).toEqual({ k: "R", code: "BA", name: "รถซ่อม", since: "2026-12-05", days: 2 })
+    expect(t[plateKey("สบ.70-6303")]).toEqual({ k: "R", code: "BA", name: "รถซ่อม", since: "2026-12-05", days: 2, known: true })
     expect(liveOf(t, "สบ.70-6303")?.k).toBe("R")
     expect(liveOf(t, "สบ.70-6295")?.code).toBe("A") // ATMS adds the province
     expect(liveOf(t, "สบ.70-629")).toBeNull() // a shorter plate is not a match
