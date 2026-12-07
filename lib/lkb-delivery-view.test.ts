@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { alerts, inFocus, statusStats } from "./lkb-delivery-view"
+import { alerts, inFocus, latestStatus, statusStats } from "./lkb-delivery-view"
 import type { RoundDoc, StatusPoint } from "./lkb-delivery"
 
 const pt = (date: string, W: number, R = 0, L = 0, I = 0, S = 0, N = 0) => ({ date, W, R, L, I, S, N }) as unknown as StatusPoint
@@ -44,5 +44,13 @@ describe("alerts", () => {
     expect(a.driver.share).toBeCloseTo(2 / 9)
     expect(a.idle).toEqual({ perDay: 1, max: 2 })
     expect(a.trips.value).toBe(2.5)
+  })
+})
+
+describe("latestStatus", () => {
+  it("takes the last day with a letter and its date", () => {
+    expect(latestStatus({ start: "2026-12-01", seq: "WWR-" })).toEqual({ k: "R", label: "ซ่อม", date: "2026-12-03" })
+    expect(latestStatus({ start: "2026-12-01", seq: "--" })).toBeNull()
+    expect(latestStatus({ start: "2026-12-01" })).toBeNull()
   })
 })

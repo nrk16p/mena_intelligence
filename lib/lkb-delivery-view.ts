@@ -60,3 +60,13 @@ export function alerts(trucks: RoundDoc[], stats: StatusStat[], perDay: PerDay[]
     idle: { perDay: s.I?.avg ?? 0, max: s.I?.max ?? 0 },
   }
 }
+
+/** the truck's status on the last day it has one (user 7/12/69: "มีสถานะล่าสุดด้วย"): its letter and that day; "-" days are skipped */
+export function latestStatus(d: Pick<RoundDoc, "seq" | "start">): { k: string; label: string; date: string } | null {
+  const s = d.seq ?? ""
+  for (let i = s.length - 1; i >= 0; i--) {
+    const line = STATUS_LINES.find((x) => x.k === s[i])
+    if (line) return { k: line.k, label: line.label, date: new Date(Date.parse(d.start) + i * 86400_000).toISOString().slice(0, 10) }
+  }
+  return null
+}

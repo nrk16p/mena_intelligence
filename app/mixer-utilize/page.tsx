@@ -7,7 +7,7 @@ import {
   type Filters, type FlatRow, type TruckSize, type Level, type OwnerScope, type Round, type RoundDoc, type Scorecard, type Suggest,
   moneyWork,
 } from "@/lib/lkb-delivery"
-import { FOCUS_LABEL, alerts, inFocus, statusStats, type Focus } from "@/lib/lkb-delivery-view"
+import { FOCUS_LABEL, alerts, inFocus, latestStatus, statusStats, type Focus } from "@/lib/lkb-delivery-view"
 import { downloadXlsx } from "@/app/loss-making-truck/excel"
 import { FleetOverview } from "./fleet-overview"
 import { FilterCombo } from "./filter-combo"
@@ -39,9 +39,10 @@ const DAYS: { k: DayKey; h: string; cause?: string }[] = [
 // container-query classes: a column turns on once the table area is wide enough
 const SHOW = { q: "@4xl:table-cell", trips: "@3xl:table-cell", days: "@5xl:table-cell", fleet: "@lg:table-cell" }
 
-type SortKey = "name" | "fleet" | "pct" | "q" | "trips" | "tpd" | "driver" | DayKey
+type SortKey = "name" | "fleet" | "pct" | "q" | "trips" | "tpd" | "driver" | "latest" | DayKey
 const SORTERS: Record<SortKey, (r: FlatRow) => number | string> = {
   name: (r) => r.label, fleet: (r) => r.fleet, pct: (r) => r.doc.pct.rev_cum ?? 9, q: (r) => r.doc.pct.q_cum ?? 9, trips: (r) => tripPct(r.doc) ?? 9,
+  latest: (r) => { const k = latestStatus(r.doc)?.k; return k ? "WRLISN".indexOf(k) : 9 }, // วิ่งงาน first, no status last
   tpd: (r) => (moneyWork(r.doc) ? r.doc.actual.trips / moneyWork(r.doc) : 9), driver: (r) => r.doc.days.leave + r.doc.days.recruit,
   work: (r) => r.doc.days.work, repair: (r) => r.doc.days.repair, leave: (r) => r.doc.days.leave, idle: (r) => r.doc.days.idle,
   recruit: (r) => r.doc.days.recruit, no_status: (r) => r.doc.days.no_status, lost: (r) => r.doc.days.lost,
@@ -60,7 +61,7 @@ const BTN_2 = `${BTN} border-slate-200 bg-white text-slate-900 hover:bg-slate-50
 function PctCell({ p, target, actual, dec = 0, star }: { p: number | null; target: number; actual: number; dec?: number; star?: number }) {
   const tone: Tone = pctTone(p)
   return (
-    <div className="flex min-w-[84px] flex-col gap-1">
+    <div className="flex min-w-[76px] flex-col gap-1">
       <div className="flex items-baseline justify-between gap-2">
         <span className={`font-semibold ${TONE_TXT[tone]}`}><span className="mr-0.5 text-[10px]" aria-hidden>{TONE_ICON[tone]}</span>{pctTxt(p)}</span>
         {star ? <span className="text-[11px] text-amber-700 dark:text-amber-400" title={`รอคิดราคา ${star} เที่ยว`}>*</span> : null}
@@ -73,6 +74,7 @@ function PctCell({ p, target, actual, dec = 0, star }: { p: number | null; targe
 
 function Row({ r, late, open, onOpen }: { r: FlatRow; late?: string; open?: boolean; onOpen?: () => void }) {
   const d = r.doc
+  const last = latestStatus(d) // status on the last day with one (user 7/12/69: "มีสถานะล่าสุดด้วย")
   const td = "whitespace-nowrap border-b border-slate-100 px-2 py-2.5 align-top sm:px-3 dark:border-white/5"
   return (
     <tr onClick={onOpen} aria-haspopup={onOpen ? "dialog" : undefined}
@@ -92,6 +94,12 @@ function Row({ r, late, open, onOpen }: { r: FlatRow; late?: string; open?: bool
       <td className={td}><PctCell p={d.pct.rev_cum} target={d.target.rev_round} actual={d.actual.rev} star={d.actual.unpriced_trips} /></td>
       <td className={`hidden ${SHOW.q} ${td}`}>{noQ(d) ? <span className={MUTED}>—</span> : <PctCell p={d.pct.q_cum} target={d.target.q_round} actual={d.actual.q} />}</td>
       <td className={`hidden ${SHOW.trips} ${td}`}><PctCell p={tripPct(d)} target={tripTarget(d)} actual={d.actual.trips} /></td>
+      <td className={`hidden ${SHOW.trips} ${td} !px-2`} title={last ? `สถานะล่าสุด ${last.label} วันที่ ${ddmm(last.date)}` : "ยังไม่มีสถานะ"}>
+        {last ? <>
+          <span className="flex items-center gap-1.5 font-medium"><span className="size-2 shrink-0 rounded-full" style={{ background: STATUS_HEX[last.k] }} />{last.label}</span>
+          <span className={`block text-[11px] ${MUTED}`} style={NUM}>{ddmm(last.date)}</span>
+        </> : <span className={MUTED}>—</span>}
+      </td>
       {DAYS.map((c, i) => {
         const v = d.days[c.k]
         const main = !!c.cause && c.cause === d.main_cause // biggest reason a truck didn't run → orange
@@ -317,12 +325,12 @@ export default function Page() {
   const exportXlsx = () => {
     if (!card) return
     const head = ["Fleet", "แพล้นท์", "เลขรถ", "ทะเบียน", "บริษัท/ร่วม", "รายได้ เป้า (฿)", "รายได้ จริง (฿)", "% รายได้", "ขาด/เกิน (฿)",
-      "Q เป้า", "Q จริง", "% Q", ...DAYS.map((c) => c.h), "เที่ยวงาน เป้า", "เที่ยวงาน จริง", "% เที่ยว"]
+      "Q เป้า", "Q จริง", "% Q", ...DAYS.map((c) => c.h), "เที่ยวงาน เป้า", "เที่ยวงาน จริง", "% เที่ยว", "สถานะล่าสุด", "วันที่สถานะล่าสุด"]
     const body = rows.map((r) => {
       const d = r.doc
       return [d.fleet ?? "", d.plant ?? "", d.truck_no ?? "", d.plate ?? "", r.owner ?? "",
         d.target.rev_round || null, d.actual.rev, pct100(d.pct.rev_cum), d.target.rev_round ? d.actual.rev - d.target.rev_round : null,
-        noQ(d) ? null : d.target.q_round || null, noQ(d) ? null : d.actual.q, noQ(d) ? null : pct100(d.pct.q_cum), ...DAYS.map((c) => d.days[c.k]), tripTarget(d) || null, d.actual.trips, pct100(tripPct(d))]
+        noQ(d) ? null : d.target.q_round || null, noQ(d) ? null : d.actual.q, noQ(d) ? null : pct100(d.pct.q_cum), ...DAYS.map((c) => d.days[c.k]), tripTarget(d) || null, d.actual.trips, pct100(tripPct(d)), latestStatus(d)?.label ?? "", latestStatus(d)?.date ?? ""]
     })
     const per = card.range ? `${card.range.from}_${card.range.to}` : `${card.month}_${card.round}`
     const tag = [per, f.owner, size === "all" ? "" : size, fl, pl].filter(Boolean).join("_")
@@ -408,12 +416,13 @@ export default function Page() {
               <div className="min-w-0 flex-[2_1_560px]"><StatusChart points={series.points} avg={series.avg} /></div>
               <Distribution bands={bands} />
             </div>
+            {/* fleet target beside the per-truck-day card (user 7/12/69: "เอามาไว้ข้างกัน") */}
             <div className="flex flex-wrap items-stretch gap-4">
               <FleetTarget groups={fleetGroups} />
+              <Productivity items={perDay} />
             </div>
             <section aria-labelledby="t-ops" className="flex flex-col gap-4">
               <h2 id="t-ops" className="text-[18px] font-semibold">ติดตามการปฏิบัติงาน</h2>
-              <Productivity items={perDay} />
               <FleetOverview groups={fleetGroups} />
             </section>
           </>
@@ -473,6 +482,7 @@ export default function Page() {
                     <th rowSpan={2} scope="col" aria-sort={ariaSort("pct")} className={th} title="รายได้สะสมในช่วง · % = จริง ÷ เป้า · ล่าง = เป้า / จริง บาท">{sortBtn("pct", "รายได้ % เป้า")}</th>
                     <th rowSpan={2} scope="col" aria-sort={ariaSort("q")} className={`hidden ${SHOW.q} ${th}`} title="คิว โม่ใหญ่ (โม่เล็กกับ UMO ไม่นับ Q)">{sortBtn("q", "Q % เป้า")}</th>
                     <th rowSpan={2} scope="col" aria-sort={ariaSort("trips")} className={`hidden ${SHOW.trips} ${th}`} title={`เป้า ${TRIPS_PER_DAY} เที่ยวต่อวัน × วันในช่วง (วันซ่อมก็นับ) · นับตั๋วปกติที่เป็นงานวิ่ง`}>{sortBtn("trips", "เที่ยว % เป้า")}</th>
+                    <th rowSpan={2} scope="col" aria-sort={ariaSort("latest")} className={`hidden ${SHOW.trips} ${th} !px-2`} title="สถานะของวันล่าสุดที่มีสถานะ">{sortBtn("latest", "สถานะล่าสุด")}</th>
                     <th colSpan={DAYS.length} scope="colgroup" className={`hidden ${SHOW.days} ${th} !pb-1 text-center`}>สถานะวันทำงาน · คัน·วัน</th>
                     <th rowSpan={2} scope="col" className={th}><span className="sr-only">ดูรายละเอียด</span></th>
                   </tr>

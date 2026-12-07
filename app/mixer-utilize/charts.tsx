@@ -90,16 +90,16 @@ export function FleetTarget({ groups }: { groups: FleetGroup[] }) {
 /** ผลิตภาพต่อคันต่อวัน: revenue, Q and trips per truck per working day against the same per-day target */
 export function Productivity({ items }: { items: PerDay[] }) {
   return (
-    <Card aria-labelledby="t-prod" className="flex flex-col gap-4 p-5">
+    <Card aria-labelledby="t-prod" className="flex min-w-0 flex-[1_1_340px] flex-col gap-4 p-5">
       <CardHead id="t-prod" title="ผลิตภาพต่อคันต่อวัน" sub="ต่อวันที่รถวิ่งงาน · เทียบเป้าต่อวัน" />
-      <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr))]" style={NUM}>
+      <div className="flex flex-1 flex-col justify-between gap-3" style={NUM}>
         {items.map((it) => {
           const p = it.value != null && it.target ? it.value / it.target : null
           const tone = pctTone(p)
           const dec = it.k === "rev" ? 0 : 1
           const gap = it.value != null && it.target != null ? it.value - it.target : null
           return (
-            <div key={it.k} className="flex flex-col gap-2 rounded-lg border border-slate-200 p-4 dark:border-white/10">
+            <div key={it.k} className="flex flex-col gap-2 rounded-lg border border-slate-200 px-4 py-3 dark:border-white/10">
               <div className="flex items-baseline justify-between gap-2">
                 <span className={`text-[12px] font-medium ${MUTED}`}>{it.label} / คัน / วัน</span>
                 <span className={`text-[12px] font-semibold ${TONE_TXT[tone]}`}>{pctTxt(p)}</span>
