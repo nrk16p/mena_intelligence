@@ -727,6 +727,48 @@ export function fillSeq(rows: RoundDoc[], daily: Pick<DailyDoc, "plate" | "date"
   })
 }
 
+/**
+ * Round docs built while status ran past the last ticket day: cut every row's days at data_until, the day the filter
+ * shows (user 7/12/69: "filter ทั้งหน้า อิงตามนี้ ถ้าถึงวันที่ 3 … สถานะวันทำงานและทุกอย่างก็ถึงวันที่ 3").
+ * Truck rows recount their days from the daily docs; fleet / plant / team rows add up their trucks again
+ * (each truck's main fleet / plant / type, same as the build). Rows already cut come back unchanged.
+ */
+export function cutStatus(rows: RoundDoc[], daily: Pick<DailyDoc, "plate" | "date" | "day_type" | "work_frac">[]): RoundDoc[] {
+  const past = (d: RoundDoc) => !!d.status_until && !!d.data_until && d.status_until > d.data_until
+  if (!rows.some(past)) return rows
+  const by = new Map<string, Pick<DailyDoc, "date" | "day_type" | "work_frac">[]>()
+  for (const d of daily) (by.get(d.plate) ?? by.set(d.plate, []).get(d.plate)!).push(d)
+  const tally = (g: Pick<DailyDoc, "day_type" | "work_frac">[]) => {
+    const n = (k: DailyDoc["day_type"]) => g.filter((d) => d.day_type === k).length
+    const work = g.reduce((s, d) => s + (Number(d.work_frac) || 0), 0)
+    return { cal: g.length, days: { work: r2(work), lost: r2(g.length - work), repair: n("repair"), leave: n("leave"), idle: n("idle"), recruit: n("recruit"), no_status: n("none") } as Days }
+  }
+  const cause = (days: Days) => {
+    const c = CAUSES.reduce((a, x) => (days[x[0]] > days[a[0]] ? x : a))
+    return days.lost >= 0.5 && days[c[0]] > 0 ? c[1] : null
+  }
+  const trucks: RoundDoc[] = []
+  const out: RoundDoc[] = []
+  for (const d of rows) {
+    if (d.level !== "truck" || !past(d)) { if (d.level === "truck") trucks.push(d); out.push(d); continue }
+    const cut = d.data_until!
+    const g = (by.get(d.plate ?? d.key) ?? []).filter((x) => x.date >= d.start && x.date <= cut)
+    if (!g.length) continue // only had days after the cut
+    const { cal, days } = tally(g)
+    const t = { ...d, status_until: cut, cal_days: cal, days, main_cause: cause(days), seq: d.seq?.slice(0, Math.max(rangeDays(d.start, cut), 0)) }
+    trucks.push(t)
+    out.push(t)
+  }
+  return out.map((d) => {
+    if (d.level === "truck" || !past(d)) return d
+    const mine = trucks.filter((t) => t.start === d.start && (d.owner_scope === "all" || t.owner === d.owner_scope) && (
+      d.level === "fleet" ? t.fleet === d.key : d.level === "plant" ? `${t.fleet}|${t.plant}` === d.key : (t.truck_type || "อื่น") === d.key))
+    if (!mine.length) return d // members not on screen (another owner scope): leave the build's numbers
+    const days = Object.fromEntries(Object.keys(d.days).map((k) => [k, r2(mine.reduce((s, t) => s + (t.days[k as keyof Days] ?? 0), 0))])) as Days
+    return { ...d, status_until: d.data_until, trucks: mine.length, cal_days: mine.reduce((s, t) => s + t.cal_days, 0), days, main_cause: cause(days) }
+  })
+}
+
 // ── trip target (user 6/12/69: "เพิ่มเป้า เที่ยวงาน วันละ 4 เที่ยว") — per working day, so repair / leave days don't count ──
 export const TRIPS_PER_DAY = 4
 // trips target = 4 a day × every day in the period, like revenue and Q (user 7/12/69: "คิว และเที่ยวงานคิดตามนี้")

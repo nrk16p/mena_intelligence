@@ -4,7 +4,7 @@ import { authOptions } from "@/lib/auth"
 import { getUserPermissions } from "@/lib/permissions"
 import type { Filter } from "mongodb"
 import clientPromise from "@/lib/mongo"
-import { COL_BUDGET, COL_DAILY, COL_TICKET, TICKET_FIELDS, TRUCK_DAY_FIELDS, type TicketLine, type TruckDay, type TruckDetail, COL_META, COL_ROUND, DAILY_FIELDS, DB, type BudgetRow, allowlist, canSee, cleanRows, fillSeq, monthsBetween, rangeTrucks, type DailyDoc, type Meta, type OwnerScope, type Round, type RoundDoc, type Scorecard } from "@/lib/lkb-delivery"
+import { COL_BUDGET, COL_DAILY, COL_TICKET, TICKET_FIELDS, TRUCK_DAY_FIELDS, type TicketLine, type TruckDay, type TruckDetail, COL_META, COL_ROUND, DAILY_FIELDS, DB, type BudgetRow, allowlist, canSee, cleanRows, cutStatus, fillSeq, monthsBetween, rangeTrucks, type DailyDoc, type Meta, type OwnerScope, type Round, type RoundDoc, type Scorecard } from "@/lib/lkb-delivery"
 
 /** Local preview without Google sign-in: only when NOT production and LKB_DEV_NOAUTH=1. */
 export const devNoAuth = () => process.env.NODE_ENV !== "production" && process.env.LKB_DEV_NOAUTH === "1"
@@ -67,6 +67,7 @@ export async function readScorecard(month: string | null, round: Round, owner: O
     const m = pickMonth(month, months)
     meta = dev.meta.find((x) => x._id === m) ?? null
     rows = dev.rounds.filter((d) => d.month === m && d.round === round && (d.level === "truck" ? owner === "all" || d.owner === owner : d.owner_scope === owner))
+    rows = cutStatus(rows, (dev.daily ?? []).filter((d) => d.month === m))
   } else {
     const db = (await clientPromise).db(DB)
     months = (await db.collection<Meta>(COL_META).find({}, { projection: { _id: 1 }, maxTimeMS: 10000 }).sort({ _id: -1 }).limit(24).toArray()).map((d) => d._id)
@@ -76,12 +77,14 @@ export async function readScorecard(month: string | null, round: Round, owner: O
     const truck = owner === "all" ? { level: "truck" } : { level: "truck", owner }
     rows = await db.collection<RoundDoc>(COL_ROUND)
       .find({ month: m, round, $or: [truck, { level: { $ne: "truck" }, owner_scope: owner }] } as Filter<RoundDoc>, { maxTimeMS: 10000 }).toArray()
-    // rounds built before the build wrote `seq`: rebuild it from the daily docs (index month+plate, 3 fields, capped)
-    if (rows.some((d) => d.level === "truck" && d.seq == null)) {
+    // rounds built before the build wrote `seq`: rebuild it from the daily docs; rounds whose status ran past the last
+    // ticket day: cut the days there, so the whole page stops at the day the filter shows (index month+plate, 4 fields, capped)
+    const pastTickets = rows.some((d) => d.status_until && d.data_until && d.status_until > d.data_until)
+    if (pastTickets || rows.some((d) => d.level === "truck" && d.seq == null)) {
       const daily = await db.collection<DailyDoc>(COL_DAILY)
-        .find({ month: m } as Filter<DailyDoc>, { projection: { _id: 0, plate: 1, date: 1, day_type: 1 }, maxTimeMS: 15000 })
+        .find({ month: m } as Filter<DailyDoc>, { projection: { _id: 0, plate: 1, date: 1, day_type: 1, work_frac: 1 }, maxTimeMS: 15000 })
         .limit(40000).toArray() as DailyDoc[]
-      rows = fillSeq(rows, daily)
+      rows = cutStatus(fillSeq(rows, daily), daily)
     }
   }
   const m = pickMonth(month, months)

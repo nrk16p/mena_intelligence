@@ -87,11 +87,11 @@ export function FleetTarget({ groups }: { groups: FleetGroup[] }) {
   )
 }
 
-/** ผลิตภาพต่อคันต่อวัน: revenue, Q and trips per truck per working day against the same per-day target */
+/** ประสิทธิภาพรายคัน (was ผลิตภาพต่อคันต่อวัน, user 7/12/69): revenue, Q and trips per truck per working day against the same per-day target */
 export function Productivity({ items }: { items: PerDay[] }) {
   return (
     <Card aria-labelledby="t-prod" className="flex min-w-0 flex-[1_1_340px] flex-col gap-4 p-5">
-      <CardHead id="t-prod" title="ผลิตภาพต่อคันต่อวัน" sub="ต่อวันที่รถวิ่งงาน · เทียบเป้าต่อวัน" />
+      <CardHead id="t-prod" title="ประสิทธิภาพรายคัน" sub="ต่อวันที่รถวิ่งงาน · เทียบเป้าต่อวัน" />
       <div className="flex flex-1 flex-col justify-between gap-3" style={NUM}>
         {items.map((it) => {
           const p = it.value != null && it.target ? it.value / it.target : null

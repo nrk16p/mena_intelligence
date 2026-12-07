@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { truckDays, allowlist, canSee, fmtCell, flatRows, matrixRows, totalsFor, plantsOf, isStale, pctTone, roundTabs, suggestions, tableRows, rangeTrucks, statusSeries, targetMix, statusStrip, gaugeTotals, budgetGauge, monthShares, tripTarget, tripPct, fillSeq, filteredTrucks, monthsBetween, rangeDays, cleanRows, isJunkPlate, targetBands, fleetOverview, type DailyDoc, type RoundDoc } from "@/lib/lkb-delivery"
+import { truckDays, allowlist, canSee, fmtCell, flatRows, matrixRows, totalsFor, plantsOf, isStale, pctTone, roundTabs, suggestions, tableRows, rangeTrucks, statusSeries, targetMix, statusStrip, gaugeTotals, budgetGauge, monthShares, tripTarget, tripPct, fillSeq, cutStatus, filteredTrucks, monthsBetween, rangeDays, cleanRows, isJunkPlate, targetBands, fleetOverview, type DailyDoc, type RoundDoc } from "@/lib/lkb-delivery"
 
 const base = {
   month: "2026-11", round: "r4", start: "2026-11-01", end: "2026-11-30", data_until: "2026-11-30", complete: true, cal_days: 30,
@@ -249,6 +249,30 @@ describe("fillSeq", () => {
     const [a, b] = fillSeq([t("A"), t("B", "WWW")], daily)
     expect(a.seq).toBe("W-R")
     expect(b.seq).toBe("WWW")
+  })
+})
+
+describe("cutStatus", () => {
+  const base = { month: "2026-12", round: "r1", start: "2026-12-01", end: "2026-12-07", data_until: "2026-12-03", status_until: "2026-12-06" }
+  const truck = (plate: string, o: Partial<RoundDoc> = {}) => ({ ...base, level: "truck", owner_scope: "all", key: plate, plate, owner: "company", fleet: "ASIA", plant: "A",
+    truck_type: "MIXB", trucks: 1, cal_days: 6, days: { work: 3, lost: 3, repair: 3, leave: 0, idle: 0, recruit: 0, no_status: 0 }, seq: "WWWRRR", ...o }) as unknown as RoundDoc
+  const fleet = { ...base, level: "fleet", owner_scope: "all", key: "ASIA", fleet: "ASIA", trucks: 2, cal_days: 12,
+    days: { work: 9, lost: 3, repair: 3, leave: 0, idle: 0, recruit: 0, no_status: 0 } } as unknown as RoundDoc
+  const day = (plate: string, date: string, day_type: DailyDoc["day_type"], work_frac = day_type === "work" ? 1 : 0) => ({ plate, date, day_type, work_frac })
+  const daily = [day("A", "2026-12-01", "work"), day("A", "2026-12-02", "work"), day("A", "2026-12-03", "work"), ...["04", "05", "06"].map((x) => day("A", `2026-12-${x}`, "repair")),
+    day("B", "2026-12-01", "work"), day("B", "2026-12-02", "leave"), day("B", "2026-12-03", "work", 0.5), ...["04", "05", "06"].map((x) => day("B", `2026-12-${x}`, "work")),
+    day("C", "2026-12-05", "work")]
+  it("cuts days, seq and fleet sums at the last ticket day (user 7/12/69: ถึงวันที่ 3 ทุกอย่างก็ถึงวันที่ 3)", () => {
+    const out = cutStatus([truck("A"), truck("B", { seq: "WLWWWW" }), truck("C", { seq: "----W" }), fleet], daily)
+    const [a, b] = out
+    expect(out).toHaveLength(3) // C only ran after the 3rd
+    expect([a.cal_days, a.days.work, a.days.repair, a.main_cause, a.seq, a.status_until]).toEqual([3, 3, 0, null, "WWW", "2026-12-03"])
+    expect([b.days.work, b.days.leave, b.days.lost, b.seq]).toEqual([1.5, 1, 1.5, "WLW"])
+    expect(out[2]).toMatchObject({ trucks: 2, cal_days: 6, days: { work: 4.5, leave: 1, repair: 0 } })
+  })
+  it("leaves rows already cut alone", () => {
+    const done = [truck("A", { status_until: "2026-12-03" })]
+    expect(cutStatus(done, daily)).toBe(done)
   })
 })
 
