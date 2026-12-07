@@ -72,15 +72,20 @@ export function FleetOverview({ groups }: { groups: FleetGroup[] }) {
   const allOpen = keys.length > 0 && keys.every((k) => plants.has(k))
   const flip = (k: string) => setPlants((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n })
   return (
-    <div className="rounded-2xl border border-gray-200 bg-white dark:border-white/8 dark:bg-[#0d0f18]">
+    <div className="rounded-xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)] dark:border-white/10 dark:bg-[#14161f]">
       <button type="button" onClick={toggle} aria-expanded={open}
-        className="flex w-full items-center gap-2 rounded-2xl px-4 py-3 text-left hover:bg-gray-50 dark:hover:bg-white/[0.03]">
+        className="flex w-full flex-wrap items-center gap-2 rounded-xl px-5 py-4 text-left hover:bg-slate-50 dark:hover:bg-white/[0.03]">
         <Chevron open={open} className="size-4" />
-        <h2 className="shrink-0 whitespace-nowrap text-[14px] font-medium">ภาพรวมรายฟลีท</h2>
-        <span className="min-w-0 truncate text-[12px] text-gray-500" style={{ fontVariantNumeric: "tabular-nums" }}>
-          {groups.map((g) => `${g.size} ${g.rows.length} ฟลีท ${fmtNum(g.total.trucks)} คัน`).join(" · ")}
-        </span>
-        <span className="ml-auto shrink-0 text-[12px] text-blue-700 dark:text-blue-300">{open ? "ซ่อน" : "ดู"}</span>
+        <h2 className="shrink-0 whitespace-nowrap text-[16px] font-semibold">ผลงานรายฟลีท</h2>
+        {groups.map((g) => {
+          const p = g.total.revT > 0 ? g.total.rev / g.total.revT : null
+          return (
+            <span key={g.size} className="inline-flex h-6 items-center gap-1.5 rounded-full bg-slate-100 px-2.5 text-[12px] text-slate-600 dark:bg-white/10 dark:text-slate-300" style={{ fontVariantNumeric: "tabular-nums" }}>
+              {g.size} {g.rows.length} ฟลีท · {fmtNum(g.total.trucks)} คัน · รายได้ <Pct p={p} />
+            </span>
+          )
+        })}
+        <span className="ml-auto shrink-0 text-[13px] font-semibold text-blue-700 dark:text-blue-300">{open ? "ซ่อน" : "ดูตาราง"}</span>
       </button>
       {open && <div className="@container overflow-x-auto"><table className="w-full min-w-[720px] border-collapse text-[13px]" style={{ fontVariantNumeric: "tabular-nums" }}>
         <thead>

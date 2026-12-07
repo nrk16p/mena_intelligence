@@ -28,9 +28,9 @@ export function FilterCombo({ label, value, set, all, items }: { label: string; 
     <Popover open={open} onOpenChange={(o) => { setOpen(o); if (!o) { setQ(""); setHi(0) } }}>
       <PopoverTrigger asChild>
         <button type="button" aria-label={label}
-          className={`inline-flex h-8 max-w-[200px] items-center gap-1.5 rounded-lg border px-2.5 text-[13px] ${on
+          className={`inline-flex h-10 min-w-[150px] max-w-[220px] items-center justify-between gap-1.5 rounded-lg border px-3 text-[14px] ${on
             ? "border-blue-300 bg-blue-50 text-blue-800 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-200"
-            : "border-gray-200 bg-white dark:border-white/10 dark:bg-[#14161f]"}`}>
+            : "border-slate-200 bg-white text-slate-900 dark:border-white/10 dark:bg-[#14161f] dark:text-slate-100"}`}>
           <span className="truncate">{value || all}</span>
           {on
             ? <X className="size-3.5 shrink-0 text-blue-500" aria-label={`ล้าง ${label}`} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); set("") }} />

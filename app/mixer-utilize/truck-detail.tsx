@@ -5,13 +5,12 @@
 // Shown as a popup card over the page (user 7/12/69: "ทำเป็น pop up card"), closed by ✕, Esc or a click outside.
 import { useEffect, useRef, useState } from "react"
 import { X } from "lucide-react"
-import { DAY_TYPE_LABEL, ddmm, fmtNum, noQTruck, tripPct, tripTarget, truckDays, type RoundDoc, type TicketLine, type TruckDetail } from "@/lib/lkb-delivery"
+import { DAY_TYPE_LABEL, ddmm, fmtNum, noQTruck, pctTone, tripPct, tripTarget, truckDays, type RoundDoc, type TicketLine, type TruckDetail } from "@/lib/lkb-delivery"
+import { STATUS_HEX, TONE_HEX, TONE_TXT } from "./ui"
 
 const KIND: Record<TicketLine["kind"], string> = { trip: "เที่ยว", lump: "บรรทัดเหมา", move_fee: "ค่าโอนย้าย" }
-const TYPE_TONE: Record<string, string> = {
-  work: "text-gray-700 dark:text-gray-300", repair: "text-orange-700 dark:text-orange-300", leave: "text-orange-700 dark:text-orange-300",
-  idle: "text-orange-700 dark:text-orange-300", recruit: "text-orange-700 dark:text-orange-300", none: "text-amber-700 dark:text-amber-400",
-}
+// day status dot in the page's status colours (design canvas 7/12/69)
+const TYPE_CODE: Record<string, string> = { work: "W", repair: "R", leave: "L", idle: "I", recruit: "S", none: "N" }
 const td = "whitespace-nowrap px-2 py-1 text-right"
 
 const pct = (p: number | null | undefined) => (p == null ? "—" : `${(p * 100).toFixed(1)}%`)
@@ -27,34 +26,35 @@ export function TruckDetailCard({ doc, plate, label, owner, from, to, onClose }:
     return () => { window.removeEventListener("keydown", onKey); document.body.style.overflow = prev }
   }, [onClose])
   const d = doc
-  const stats: [string, string, string?][] = [
-    ["รายได้", `${fmtNum(d.target.rev_round)} / ${fmtNum(d.actual.rev)}`, pct(d.pct.rev_cum)],
-    ...(noQTruck(d) ? [] : [["Q", `${fmtNum(d.target.q_round)} / ${fmtNum(d.actual.q, 1)}`, pct(d.pct.q_cum)] as [string, string, string]]),
-    ["เที่ยว", `${fmtNum(tripTarget(d))} / ${fmtNum(d.actual.trips)}`, pct(tripPct(d))],
-    ["วันทำงาน", fmtNum(d.days.work, d.days.work % 1 ? 1 : 0), `เสีย ${fmtNum(d.days.lost, d.days.lost % 1 ? 1 : 0)} วัน`],
+  const stats: [string, string, number | null, string?][] = [
+    ["รายได้", `${fmtNum(d.target.rev_round)} / ${fmtNum(d.actual.rev)}`, d.pct.rev_cum],
+    ...(noQTruck(d) ? [] : [["Q", `${fmtNum(d.target.q_round)} / ${fmtNum(d.actual.q, 1)}`, d.pct.q_cum] as [string, string, number | null]]),
+    ["เที่ยว", `${fmtNum(tripTarget(d))} / ${fmtNum(d.actual.trips)}`, tripPct(d)],
+    ["วันทำงาน", fmtNum(d.days.work, d.days.work % 1 ? 1 : 0), null, `เสีย ${fmtNum(d.days.lost, d.days.lost % 1 ? 1 : 0)} วัน`],
   ]
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3 sm:p-6" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <div role="dialog" aria-modal="true" aria-label={`ตั๋วและวันทำงาน ${label}`}
-        className="flex max-h-[88vh] w-full max-w-[760px] flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-2xl dark:border-white/10 dark:bg-[#0d0f18]">
-        <div className="flex items-start gap-3 border-b border-gray-200 px-4 py-3 dark:border-white/10">
+        className="flex max-h-[88vh] w-full max-w-[760px] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white text-slate-900 shadow-[0_12px_32px_rgba(15,23,42,0.14)] dark:border-white/10 dark:bg-[#14161f] dark:text-slate-100">
+        <div className="flex items-start gap-3 border-b border-slate-200 px-5 py-4 dark:border-white/10">
           <div className="min-w-0">
             <div className="flex flex-wrap items-baseline gap-x-2">
-              <span className="text-[15px] font-semibold">{label}</span>
-              {plate !== label && <span className="text-[12px] text-gray-500">{plate}</span>}
-              <span className="text-[12px] text-gray-500">{d.fleet ?? "ไม่มีฟลีท"}{d.plant ? ` · ${d.plant}` : ""}{owner ? ` · ${owner}` : ""}</span>
+              <span className="text-[16px] font-semibold">{label}</span>
+              {plate !== label && <span className="text-[12px] text-slate-500">{plate}</span>}
+              <span className="text-[12px] text-slate-500">{d.fleet ?? "ไม่มีฟลีท"}{d.plant ? ` · ${d.plant}` : ""}{owner ? ` · ${owner}` : ""}</span>
             </div>
-            <div className="text-[12px] text-gray-500">{ddmm(from)}–{ddmm(to)} · เป้า / จริง</div>
+            <div className="text-[12px] text-slate-500">{ddmm(from)}–{ddmm(to)} · เป้า / จริง</div>
           </div>
           <button ref={closeBtn} type="button" aria-label="ปิด" onClick={onClose}
-            className="ml-auto rounded-md p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-white/10"><X className="size-4" /></button>
+            className="ml-auto rounded-md p-1 text-slate-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-white/10"><X className="size-4" /></button>
         </div>
-        <div className="grid grid-cols-2 gap-2 border-b border-gray-200 px-4 py-2.5 sm:grid-cols-4 dark:border-white/10" style={{ fontVariantNumeric: "tabular-nums" }}>
-          {stats.map(([k, v, sub]) => (
-            <div key={k} className="rounded-lg bg-gray-50 px-2.5 py-1.5 dark:bg-white/5">
-              <div className="text-[11px] text-gray-500">{k}</div>
-              <div className="text-[13px] font-medium">{v}</div>
-              {sub && <div className="text-[11px] text-gray-500">{sub}</div>}
+        <div className="grid grid-cols-2 gap-2 border-b border-slate-200 px-5 py-3 sm:grid-cols-4 dark:border-white/10" style={{ fontVariantNumeric: "tabular-nums" }}>
+          {stats.map(([k, v, p, sub]) => (
+            <div key={k} className="flex flex-col gap-1 rounded-lg border border-slate-200 px-3 py-2 dark:border-white/10">
+              <div className="flex items-baseline justify-between gap-2 text-[12px] text-slate-500"><span>{k}</span>
+                {sub ? <span>{sub}</span> : <span className={`font-semibold ${TONE_TXT[pctTone(p)]}`}>{pct(p)}</span>}</div>
+              <div className="text-[14px] font-semibold">{v}</div>
+              {!sub && <span className="block h-1 rounded-full bg-slate-100 dark:bg-white/10"><span className="block h-1 rounded-full" style={{ width: `${Math.min(1, p ?? 0) * 100}%`, background: TONE_HEX[pctTone(p)] }} /></span>}
             </div>
           ))}
         </div>
@@ -79,20 +79,20 @@ export function TruckDetailPanel({ plate, from, to }: { plate: string; from: str
   }, [plate, from, to])
 
   if (err) return <div className="px-3 py-3 text-[12px] text-red-600">{err}</div>
-  if (!data) return <div className="px-3 py-3 text-[12px] text-gray-500">กำลังโหลดตั๋วและวันทำงาน…</div>
+  if (!data) return <div className="px-3 py-3 text-[12px] text-slate-500">กำลังโหลดตั๋วและวันทำงาน…</div>
   const days = truckDays(data)
-  if (!days.length) return <div className="px-3 py-3 text-[12px] text-gray-500">ไม่มีข้อมูลรายวันของคันนี้ในช่วง {ddmm(from)}–{ddmm(to)}</div>
+  if (!days.length) return <div className="px-3 py-3 text-[12px] text-slate-500">ไม่มีข้อมูลรายวันของคันนี้ในช่วง {ddmm(from)}–{ddmm(to)}</div>
   const gpm = days.some((d) => d.src === "gpm")
   const lines = data.tickets.length
   return (
     <div className="px-3 py-2">
-      <div className="mb-1.5 flex flex-wrap items-baseline gap-x-3 text-[12px] text-gray-500">
+      <div className="mb-1.5 flex flex-wrap items-baseline gap-x-3 text-[12px] text-slate-500">
         <span>{fmtNum(days.length)} วัน · ตั๋ว {fmtNum(lines)} ใบ</span>
         {gpm && <span title="เดือนที่มี GPM ใช้ยอดเดือนจาก GPM แล้วกระจายลงวันตามสัดส่วนตั๋ว">รายได้ / คิว / เที่ยวต่อวัน = GPM กระจายตามตั๋ว · ค่าจัดส่งในตั๋ว = ATMS</span>}
       </div>
-      <div className="rounded-lg border border-gray-200 dark:border-white/10">
+      <div className="rounded-lg border border-slate-200 dark:border-white/10">
         <table className="w-full border-collapse text-[12px]" style={{ fontVariantNumeric: "tabular-nums" }}>
-          <thead className="sticky top-0 bg-gray-50 text-[11px] text-gray-500 dark:bg-[#14161f]">
+          <thead className="sticky top-0 bg-slate-50 text-[11px] text-slate-500 dark:bg-[#14161f]">
             <tr>
               <th className="px-2 py-1 text-left font-normal">วันที่</th>
               <th className="px-2 py-1 text-left font-normal">สถานะ</th>
@@ -116,19 +116,19 @@ export function TruckDetailPanel({ plate, from, to }: { plate: string; from: str
 function DayRows({ d }: { d: ReturnType<typeof truckDays>[number] }) {
   return (
     <>
-      <tr className="border-t border-gray-200 bg-white dark:border-white/10 dark:bg-[#0d0f18]">
+      <tr className="border-t border-slate-200 bg-white dark:border-white/10 dark:bg-[#0d0f18]">
         <td className="whitespace-nowrap px-2 py-1 font-medium">{ddmm(d.date)}</td>
-        <td className={`whitespace-nowrap px-2 py-1 ${TYPE_TONE[d.day_type] ?? ""}`}>
-          {DAY_TYPE_LABEL[d.day_type]}{d.status ? <span className="ml-1 text-gray-400">{d.status}</span> : null}
-          {d.work_frac > 0 && d.work_frac < 1 ? <span className="ml-1 text-gray-400">({d.work_frac} วัน)</span> : null}
+        <td className="whitespace-nowrap px-2 py-1">
+          <span className="mr-1.5 inline-block size-2 rounded-sm align-middle" style={{ background: STATUS_HEX[TYPE_CODE[d.day_type] ?? "N"] }} />{DAY_TYPE_LABEL[d.day_type]}{d.status ? <span className="ml-1 text-slate-400">{d.status}</span> : null}
+          {d.work_frac > 0 && d.work_frac < 1 ? <span className="ml-1 text-slate-400">({d.work_frac} วัน)</span> : null}
         </td>
-        <td className="max-w-[240px] truncate px-2 py-1 text-gray-600 dark:text-gray-400">{d.plant}</td>
+        <td className="max-w-[240px] truncate px-2 py-1 text-slate-600 dark:text-slate-400">{d.plant}</td>
         <td className={td}>{d.trips ? fmtNum(d.trips) : ""}</td>
         <td className={td}>{d.q ? fmtNum(d.q, 1) : ""}</td>
         <td className={td}>{d.rev ? fmtNum(d.rev) : ""}{d.unpriced_trips ? <span className="ml-0.5 text-amber-700" title={`รอคิดราคา ${d.unpriced_trips} เที่ยว`}>*</span> : null}</td>
       </tr>
       {d.lines.map((t, i) => (
-        <tr key={i} className="bg-gray-50/60 text-gray-500 dark:bg-white/[0.02]">
+        <tr key={i} className="bg-slate-50/60 text-slate-500 dark:bg-white/[0.02]">
           <td />
           <td className="whitespace-nowrap px-2 py-0.5 pl-4 text-[11px]">{KIND[t.kind]}</td>
           <td className="max-w-[240px] truncate px-2 py-0.5 text-[11px]" title={`${t.service} · ${t.plant ?? ""}`}>{t.plant ?? "—"} · {t.service}</td>
