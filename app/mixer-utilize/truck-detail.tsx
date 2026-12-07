@@ -5,7 +5,7 @@
 // Shown as a popup card over the page (user 7/12/69: "ทำเป็น pop up card"), closed by ✕, Esc or a click outside.
 import { useEffect, useRef, useState } from "react"
 import { X } from "lucide-react"
-import { DAY_TYPE_LABEL, ddmm, fmtNum, noQTruck, pctTone, tripPct, tripTarget, truckDays, type RoundDoc, type TicketLine, type TruckDetail } from "@/lib/lkb-delivery"
+import { DAY_TYPE_LABEL, ddmm, fmtNum, noQTruck, pctTone, transferOf, tripPct, tripTarget, truckDays, type RoundDoc, type TicketLine, type TruckDetail } from "@/lib/lkb-delivery"
 import { STATUS_HEX, TONE_HEX, TONE_TXT } from "./ui"
 
 const KIND: Record<TicketLine["kind"], string> = { trip: "เที่ยว", lump: "บรรทัดเหมา", move_fee: "ค่าโอนย้าย" }
@@ -59,14 +59,14 @@ export function TruckDetailCard({ doc, plate, label, owner, from, to, onClose }:
           ))}
         </div>
         <div className="min-h-0 flex-1 overflow-auto">
-          <TruckDetailPanel plate={plate} from={from} to={to} />
+          <TruckDetailPanel plate={plate} from={from} to={to} mainFleet={d.fleet} />
         </div>
       </div>
     </div>
   )
 }
 
-export function TruckDetailPanel({ plate, from, to }: { plate: string; from: string; to: string }) {
+export function TruckDetailPanel({ plate, from, to, mainFleet }: { plate: string; from: string; to: string; mainFleet?: string | null }) {
   const [data, setData] = useState<TruckDetail | null>(null)
   const [err, setErr] = useState<string | null>(null)
   useEffect(() => {
@@ -84,10 +84,12 @@ export function TruckDetailPanel({ plate, from, to }: { plate: string; from: str
   if (!days.length) return <div className="px-3 py-3 text-[12px] text-slate-500">ไม่มีข้อมูลรายวันของคันนี้ในช่วง {ddmm(from)}–{ddmm(to)}</div>
   const gpm = days.some((d) => d.src === "gpm")
   const lines = data.tickets.length
+  const moved = days.map((d) => transferOf(d, mainFleet))
+  const nMoved = moved.filter((x) => x != null).length
   return (
     <div className="px-3 py-2">
       <div className="mb-1.5 flex flex-wrap items-baseline gap-x-3 text-[12px] text-slate-500">
-        <span>{fmtNum(days.length)} วัน · ตั๋ว {fmtNum(lines)} ใบ</span>
+        <span>{fmtNum(days.length)} วัน · ตั๋ว {fmtNum(lines)} ใบ{nMoved ? ` · โอนย้าย ${fmtNum(nMoved)} วัน` : ""}</span>
         {gpm && <span title="เดือนที่มี GPM ใช้ยอดเดือนจาก GPM แล้วกระจายลงวันตามสัดส่วนตั๋ว">รายได้ / คิว / เที่ยวต่อวัน = GPM กระจายตามตั๋ว · ค่าจัดส่งในตั๋ว = ATMS</span>}
       </div>
       <div className="rounded-lg border border-slate-200 dark:border-white/10">
@@ -105,8 +107,8 @@ export function TruckDetailPanel({ plate, from, to }: { plate: string; from: str
             </tr>
           </thead>
           <tbody>
-            {days.map((d) => (
-              <DayRows key={d.date} d={d} />
+            {days.map((d, i) => (
+              <DayRows key={d.date} d={d} moved={moved[i]} />
             ))}
           </tbody>
         </table>
@@ -115,7 +117,7 @@ export function TruckDetailPanel({ plate, from, to }: { plate: string; from: str
   )
 }
 
-function DayRows({ d }: { d: ReturnType<typeof truckDays>[number] }) {
+function DayRows({ d, moved }: { d: ReturnType<typeof truckDays>[number]; moved: string | null }) {
   return (
     <>
       <tr className="border-t border-slate-200 bg-white dark:border-white/10 dark:bg-[#0d0f18]">
@@ -123,6 +125,12 @@ function DayRows({ d }: { d: ReturnType<typeof truckDays>[number] }) {
         <td className="whitespace-nowrap px-2 py-1">
           <span className="mr-1.5 inline-block size-2 rounded-sm align-middle" style={{ background: STATUS_HEX[TYPE_CODE[d.day_type] ?? "N"] }} />{DAY_TYPE_LABEL[d.day_type]}{d.status ? <span className="ml-1 text-slate-400">{d.status}</span> : null}
           {d.work_frac > 0 && d.work_frac < 1 ? <span className="ml-1 text-slate-400">({d.work_frac} วัน)</span> : null}
+          {moved != null && (
+            <span className="ml-1.5 rounded bg-violet-100 px-1.5 py-px text-[11px] font-medium text-violet-800 dark:bg-violet-500/20 dark:text-violet-200"
+              title={moved ? `วันนี้วิ่งให้ ${moved} (ไม่ใช่ฟลีท/แพล้นท์ประจำ) · ยังนับเป็นวันทำงาน` : "สถานะ ATMS เป็นรถโอน · ยังนับเป็นวันทำงาน"}>
+              โอนย้าย{moved ? ` → ${moved}` : ""}
+            </span>
+          )}
         </td>
         <td className="max-w-[240px] truncate px-2 py-1 text-slate-600 dark:text-slate-400">{d.plant}</td>
         <td /><td />

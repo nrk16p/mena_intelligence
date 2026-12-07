@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { truckDays, allowlist, canSee, fmtCell, flatRows, matrixRows, totalsFor, plantsOf, isStale, pctTone, roundTabs, suggestions, tableRows, rangeTrucks, statusSeries, targetMix, statusStrip, gaugeTotals, budgetGauge, monthShares, tripTarget, tripPct, fillSeq, cutStatus, filteredTrucks, monthsBetween, rangeDays, cleanRows, isJunkPlate, targetBands, fleetOverview, type DailyDoc, type RoundDoc } from "@/lib/lkb-delivery"
+import { truckDays, transferOf, allowlist, canSee, fmtCell, flatRows, matrixRows, totalsFor, plantsOf, isStale, pctTone, roundTabs, suggestions, tableRows, rangeTrucks, statusSeries, targetMix, statusStrip, gaugeTotals, budgetGauge, monthShares, tripTarget, tripPct, fillSeq, cutStatus, filteredTrucks, monthsBetween, rangeDays, cleanRows, isJunkPlate, targetBands, fleetOverview, type DailyDoc, type RoundDoc } from "@/lib/lkb-delivery"
 
 const base = {
   month: "2026-11", round: "r4", start: "2026-11-01", end: "2026-11-30", data_until: "2026-11-30", complete: true, cal_days: 30,
@@ -365,5 +365,21 @@ describe("truck detail", () => {
     const t = (date: string, amount: number) => ({ date, service: "S", plant: "A", weight: 5, amount, kind: "trip" as const, trip: 1, q: 5, rev: amount, unpriced: 0 })
     const out = truckDays({ plate: "P", from: "2026-11-01", to: "2026-11-03", days: [day("2026-11-03"), day("2026-11-01"), day("2026-11-02", "repair")], tickets: [t("2026-11-01", 100), t("2026-11-03", 200), t("2026-11-01", 50)] })
     expect(out.map((d) => [d.date, d.lines.length])).toEqual([["2026-11-01", 2], ["2026-11-02", 0], ["2026-11-03", 1]])
+  })
+})
+
+describe("transferOf (วันโอนย้าย)", () => {
+  const day = (o: Partial<{ status: string; plant: string; fleet: string; trips: number; lines: { plant: string | null }[] }>) =>
+    ({ status: "A", plant: "หนองโดน 2", fleet: "SCCO", trips: 3, lines: [{ plant: "หนองโดน 2" }], ...o })
+  it("is null on a normal day", () => expect(transferOf(day({}), "SCCO")).toBeNull())
+  it("names the other fleet and plant (TH1242 4/11: tickets from เขาสวนกวาง 2 KPAC)", () =>
+    expect(transferOf(day({ fleet: "KPAC", lines: [{ plant: "เขาสวนกวาง 2" }, { plant: "เขาสวนกวาง 2" }] }), "SCCO")).toBe("KPAC · เขาสวนกวาง 2"))
+  it("flags another plant in the same fleet, but not when one line is from the home plant", () => {
+    expect(transferOf(day({ lines: [{ plant: "ราชพฤกษ์" }] }), "SCCO")).toBe("ราชพฤกษ์")
+    expect(transferOf(day({ lines: [{ plant: "ราชพฤกษ์" }, { plant: "หนองโดน 2" }] }), "SCCO")).toBeNull()
+  })
+  it("takes the ATMS code Aอ / Aอส alone, and ignores a fleet carried over on a day without tickets", () => {
+    expect(transferOf(day({ status: "Aอส", lines: [] , trips: 0 }), "SCCO")).toBe("")
+    expect(transferOf(day({ status: "BA", fleet: "KPAC", trips: 0, lines: [] }), "SCCO")).toBeNull()
   })
 })

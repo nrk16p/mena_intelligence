@@ -408,9 +408,9 @@ export const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 // ── one truck's days and tickets (row detail, user 7/12/69: "คลิกแถวแล้วเห็นข้อมูลรายละเอียดจากตั๋วและวันทำงาน") ──
 /** a counted ATMS deliver-result row (analytics.lkb_delivery_ticket, written by the build) */
 export type TicketLine = { date: string; ldt?: string | null; shipto?: string | null; province?: string | null; service: string; plant: string | null; weight: number | null; amount: number; kind: "trip" | "lump" | "move_fee"; trip: number; q: number; rev: number; unpriced: number }
-export type TruckDay = Pick<DailyDoc, "date" | "day_type" | "work_frac" | "plant" | "trips" | "tickets" | "q" | "rev" | "unpriced_trips"> & { status?: string | null; src?: "gpm" | "atms" }
+export type TruckDay = Pick<DailyDoc, "date" | "day_type" | "work_frac" | "plant" | "trips" | "tickets" | "q" | "rev" | "unpriced_trips"> & { status?: string | null; src?: "gpm" | "atms"; fleet?: string | null }
 export type TruckDetail = { plate: string; from: string; to: string; days: TruckDay[]; tickets: TicketLine[] }
-export const TRUCK_DAY_FIELDS = ["date", "day_type", "work_frac", "plant", "trips", "tickets", "q", "rev", "unpriced_trips", "status", "src"] as const
+export const TRUCK_DAY_FIELDS = ["date", "day_type", "work_frac", "plant", "trips", "tickets", "q", "rev", "unpriced_trips", "status", "src", "fleet"] as const
 export const TICKET_FIELDS = ["date", "ldt", "service", "plant", "shipto", "province", "weight", "amount", "kind", "trip", "q", "rev", "unpriced"] as const
 export const DAY_TYPE_LABEL: Record<DailyDoc["day_type"], string> = { work: "วิ่งงาน", repair: "ซ่อม", leave: "ลา", idle: "ว่าง OP", recruit: "รอสรรหา", none: "ไม่ลงสถานะ" }
 
@@ -419,6 +419,21 @@ export function truckDays(d: TruckDetail): (TruckDay & { lines: TicketLine[] })[
   const by = new Map<string, TicketLine[]>()
   for (const t of d.tickets) by.set(t.date, [...(by.get(t.date) ?? []), t])
   return [...d.days].sort((a, b) => a.date.localeCompare(b.date)).map((x) => ({ ...x, lines: by.get(x.date) ?? [] }))
+}
+
+/**
+ * วันโอนย้าย (user 7/12/69: "ขึ้นวันโอนย้ายให้ด้วยเป็นสถานะ"): a day the truck ran for another fleet or plant than its own.
+ * Any of: ATMS code Aอ / Aอส (รถโอน, รถโอนสาย) · the day's tickets are another fleet than the truck's main fleet · every ticket
+ * line that day is from another plant than the status plant. A label on the day only; the day still counts as worked.
+ * null = not a transfer day; otherwise where it went ("KPAC · เขาสวนกวาง 2"), or "" when only the code says so.
+ */
+export function transferOf(d: Pick<TruckDay, "status" | "plant" | "fleet" | "trips"> & { lines: Pick<TicketLine, "plant">[] }, mainFleet?: string | null): string | null {
+  const code = (d.status ?? "").trim().split(/\s+/)[0]
+  const fleetMoved = !!(d.trips && d.fleet && mainFleet && d.fleet !== mainFleet)
+  const plants = [...new Set(d.lines.map((t) => t.plant).filter((x): x is string => !!x))]
+  const plantMoved = !!(d.plant && plants.length && plants.every((x) => x.trim() !== d.plant.trim()))
+  if (!fleetMoved && !plantMoved && code !== "Aอ" && code !== "Aอส") return null
+  return [fleetMoved ? d.fleet : null, plantMoved ? plants.join(", ") : null].filter(Boolean).join(" · ")
 }
 export const RANGE_MAX_DAYS = 62
 
