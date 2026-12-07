@@ -398,11 +398,11 @@ export const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
 // ── one truck's days and tickets (row detail, user 7/12/69: "คลิกแถวแล้วเห็นข้อมูลรายละเอียดจากตั๋วและวันทำงาน") ──
 /** a counted ATMS deliver-result row (analytics.lkb_delivery_ticket, written by the build) */
-export type TicketLine = { date: string; service: string; plant: string | null; weight: number | null; amount: number; kind: "trip" | "lump" | "move_fee"; trip: number; q: number; rev: number; unpriced: number }
+export type TicketLine = { date: string; ldt?: string | null; shipto?: string | null; province?: string | null; service: string; plant: string | null; weight: number | null; amount: number; kind: "trip" | "lump" | "move_fee"; trip: number; q: number; rev: number; unpriced: number }
 export type TruckDay = Pick<DailyDoc, "date" | "day_type" | "work_frac" | "plant" | "trips" | "tickets" | "q" | "rev" | "unpriced_trips"> & { status?: string | null; src?: "gpm" | "atms" }
 export type TruckDetail = { plate: string; from: string; to: string; days: TruckDay[]; tickets: TicketLine[] }
 export const TRUCK_DAY_FIELDS = ["date", "day_type", "work_frac", "plant", "trips", "tickets", "q", "rev", "unpriced_trips", "status", "src"] as const
-export const TICKET_FIELDS = ["date", "service", "plant", "weight", "amount", "kind", "trip", "q", "rev", "unpriced"] as const
+export const TICKET_FIELDS = ["date", "ldt", "service", "plant", "shipto", "province", "weight", "amount", "kind", "trip", "q", "rev", "unpriced"] as const
 export const DAY_TYPE_LABEL: Record<DailyDoc["day_type"], string> = { work: "วิ่งงาน", repair: "ซ่อม", leave: "ลา", idle: "ว่าง OP", recruit: "รอสรรหา", none: "ไม่ลงสถานะ" }
 
 /** days of one truck in [from, to], each with its tickets (sorted by date) */

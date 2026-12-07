@@ -35,7 +35,7 @@ export function TruckDetailCard({ doc, plate, label, owner, from, to, onClose }:
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3 sm:p-6" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <div role="dialog" aria-modal="true" aria-label={`ตั๋วและวันทำงาน ${label}`}
-        className="flex max-h-[88vh] w-full max-w-[760px] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white text-slate-900 shadow-[0_12px_32px_rgba(15,23,42,0.14)] dark:border-white/10 dark:bg-[#14161f] dark:text-slate-100">
+        className="flex max-h-[88vh] w-full max-w-[960px] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white text-slate-900 shadow-[0_12px_32px_rgba(15,23,42,0.14)] dark:border-white/10 dark:bg-[#14161f] dark:text-slate-100">
         <div className="flex items-start gap-3 border-b border-slate-200 px-5 py-4 dark:border-white/10">
           <div className="min-w-0">
             <div className="flex flex-wrap items-baseline gap-x-2">
@@ -97,6 +97,8 @@ export function TruckDetailPanel({ plate, from, to }: { plate: string; from: str
               <th className="px-2 py-1 text-left font-normal">วันที่</th>
               <th className="px-2 py-1 text-left font-normal">สถานะ</th>
               <th className="px-2 py-1 text-left font-normal">แพล้นท์ / บริการ</th>
+              <th className="px-2 py-1 text-left font-normal">LDT</th>
+              <th className="px-2 py-1 text-left font-normal">ปลายทาง</th>
               <th className={`${td} font-normal`}>เที่ยว</th>
               <th className={`${td} font-normal`}>Q</th>
               <th className={`${td} font-normal`}>รายได้ ฿</th>
@@ -123,6 +125,7 @@ function DayRows({ d }: { d: ReturnType<typeof truckDays>[number] }) {
           {d.work_frac > 0 && d.work_frac < 1 ? <span className="ml-1 text-slate-400">({d.work_frac} วัน)</span> : null}
         </td>
         <td className="max-w-[240px] truncate px-2 py-1 text-slate-600 dark:text-slate-400">{d.plant}</td>
+        <td /><td />
         <td className={td}>{d.trips ? fmtNum(d.trips) : ""}</td>
         <td className={td}>{d.q ? fmtNum(d.q, 1) : ""}</td>
         <td className={td}>{d.rev ? fmtNum(d.rev) : ""}{d.unpriced_trips ? <span className="ml-0.5 text-amber-700" title={`รอคิดราคา ${d.unpriced_trips} เที่ยว`}>*</span> : null}</td>
@@ -132,6 +135,8 @@ function DayRows({ d }: { d: ReturnType<typeof truckDays>[number] }) {
           <td />
           <td className="whitespace-nowrap px-2 py-0.5 pl-4 text-[11px]">{KIND[t.kind]}</td>
           <td className="max-w-[240px] truncate px-2 py-0.5 text-[11px]" title={`${t.service} · ${t.plant ?? ""}`}>{t.plant ?? "—"} · {t.service}</td>
+          <td className="whitespace-nowrap px-2 py-0.5 text-[11px]">{t.ldt ?? "—"}</td>
+          <td className="max-w-[220px] truncate px-2 py-0.5 text-[11px]" title={[t.shipto, t.province].filter(Boolean).join(" · ")}>{[t.shipto, t.province].filter(Boolean).join(" · ") || "—"}</td>
           <td className={`${td} py-0.5 text-[11px]`}>{t.trip ? 1 : ""}</td>
           <td className={`${td} py-0.5 text-[11px]`}>{t.q ? fmtNum(t.q, 1) : t.weight && t.kind === "trip" ? <span title="ไม่นับ Q (โม่เล็ก / UMO / เกิน 12)">({fmtNum(t.weight, 1)})</span> : ""}</td>
           <td className={`${td} py-0.5 text-[11px]`}>{t.amount ? fmtNum(t.amount) : t.kind === "trip" ? <span className="text-amber-700">รอคิดราคา</span> : "0"}</td>
