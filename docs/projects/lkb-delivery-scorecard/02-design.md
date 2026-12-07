@@ -30,7 +30,7 @@ ATMS แก้ข้อมูลย้อนหลังได้ จึงต�
 ```
 
 - `lkb_delivery_build` อยู่ใน api-ncac `scripts/lkb_delivery/` ลงทะเบียนใน `routes/pipeline/pipeline_routes.py` + scheduler ใน `main.py` แบบเดียวกับ pipeline อื่น · api-ncac ต่อ MySQL ได้แล้ว (pymysql ใน `pipeline_ld.py`)
-- build เดือนนี้ + เดือนก่อนทุกคืน (เดือนก่อนจนกว่ารอบ 4 ล็อก) · อ่าน `deliverResult` ด้วย filter `_branch/_year/_month` ที่มี index อยู่แล้ว ทีละเดือน
+- build เดือนนี้ + เดือนก่อนทุกคืน  · อ่าน `deliverResult` ด้วย filter `_branch/_year/_month` ที่มี index อยู่แล้ว ทีละเดือน
 - ถ้า `pipeline_runs` คืนนี้ของ deliver_result ไม่ success หรือ `_synced_at` เก่ากว่า 26 ชม. → build สถานะได้ตามปกติ แต่ meta ขึ้น "ผลการจัดส่งไม่อัปเดตตั้งแต่ dd/mm" บนหน้า
 - รายงานสด `/report/excel/index.excel/type/deliver.result` เก็บไว้เป็นทางสำรองเท่านั้น
 
@@ -145,14 +145,14 @@ rounds [{round, end, ready, closed_at, closed_by}], warnings {unknown_status, un
 ```
 
 - 7 วันล่าสุด: API รวมสดจาก daily (≤ 7 × ~300 คัน doc) ไม่ต้องเก็บเพิ่ม
-- ล็อกรอบ: ถึงวันพร้อมและทุก fleet มี `ticket_until` ≥ วันสิ้นรอบ → `closed_by=complete` · ไม่ครบแต่พ้นวันพร้อม 5 วัน → `closed_by=timeout` · รอบที่ล็อกแล้ว build ใหม่ไม่ทับตัวเลข แต่ถ้าต่างเกิน 1% ตั้ง `revised_after_close`
+- ไม่ล็อกรอบ (ผู้ใช้ 7/12): build ใหม่ทับตัวเลขทุกรอบเสมอ · `closed_at`/`closed_by` จดแค่วันที่ข้อมูลรอบครบครั้งแรก (ถึงวันพร้อมและทุก fleet มี `ticket_until` ≥ วันสิ้นรอบ → `complete` · พ้นวันพร้อม 5 วัน → `timeout`) · ไม่มี `revised_after_close` แล้ว
 - Backfill ม.ค.–พ.ย. 2026: รัน `deliver_result --full` (ถ้า `deliverResult` ยังไม่มีเดือนเก่า ตาม T1) แล้วรัน build ทีละเดือน · ม.ค.–ต.ค. อยู่ใน archive ของ ATMS ถ้า batch ไม่มีแล้ว · ทั้งหมดต้องขออนุมัติ prod ก่อน
 
 ## 6. API (ใน mena-intelligence, Next route · อ่านอย่างเดียว)
 
 | route | คืน |
 |---|---|
-| `GET /api/lkb-delivery/rounds?month=2026-12` | meta: รอบ (ช่วงวัน · วันพร้อม · ล็อกแล้ว/ยังไม่ครบ/ยังไม่พร้อม) · `ticket_until` ต่อ fleet · ข้อมูลถึง |
+| `GET /api/lkb-delivery/rounds?month=2026-12` | meta: รอบ (ช่วงวัน · วันพร้อม · ครบแล้ว/ยังไม่ครบ/ยังไม่พร้อม) · `ticket_until` ต่อ fleet · ข้อมูลถึง |
 | `GET /api/lkb-delivery/scorecard?month=&round=r2\|last7&dim=fleet\|plant\|truck&fleet=&plant=&owner=&q=` | `{range, closed, complete, as_of, totals:{MIXB, MIXS, rental}, rows:[round doc]}` · last7 รวมสดจาก daily |
 | `GET /api/lkb-delivery/truck/[plate]?month=` | daily ของคันนั้นทั้งเดือน + round ทั้ง 4 รอบ |
 | `GET /api/lkb-delivery/truck/[plate]/year?year=2026` | month ม.ค.→ปัจจุบัน + move ทั้งปี |
