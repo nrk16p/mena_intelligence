@@ -4,7 +4,7 @@ import { authOptions } from "@/lib/auth"
 import { getUserPermissions } from "@/lib/permissions"
 import type { Filter } from "mongodb"
 import clientPromise from "@/lib/mongo"
-import { COL_BUDGET, COL_DAILY, COL_META, COL_ROUND, DAILY_FIELDS, DB, type BudgetRow, allowlist, canSee, cleanRows, fillSeq, monthsBetween, rangeTrucks, type DailyDoc, type Meta, type OwnerScope, type Round, type RoundDoc, type Scorecard } from "@/lib/lkb-delivery"
+import { COL_BUDGET, COL_DAILY, COL_TICKET, TICKET_FIELDS, TRUCK_DAY_FIELDS, type TicketLine, type TruckDay, type TruckDetail, COL_META, COL_ROUND, DAILY_FIELDS, DB, type BudgetRow, allowlist, canSee, cleanRows, fillSeq, monthsBetween, rangeTrucks, type DailyDoc, type Meta, type OwnerScope, type Round, type RoundDoc, type Scorecard } from "@/lib/lkb-delivery"
 
 /** Local preview without Google sign-in: only when NOT production and LKB_DEV_NOAUTH=1. */
 export const devNoAuth = () => process.env.NODE_ENV !== "production" && process.env.LKB_DEV_NOAUTH === "1"
@@ -118,4 +118,21 @@ export async function readRange(from: string, to: string, owner: OwnerScope): Pr
   if (!meta) return { months, card: null }
   const rows = rangeTrucks(daily, from, to).filter((d) => owner === "all" || d.owner === owner)
   return { months, card: { month: to.slice(0, 7), round: "r4", owner, meta, rows: cleanRows(rows).map(allowlist), range: { from, to }, budget: await readBudget(touched) } }
+}
+
+/**
+ * One truck's days and ticket lines in [from, to] (≤ RANGE_MAX_DAYS, checked by the route) for the row detail.
+ * Read-only and bounded: index (plate, month), projection, maxTimeMS, ≤ 62 days and ≤ 2,000 ticket lines.
+ */
+export async function readTruck(plate: string, from: string, to: string): Promise<TruckDetail> {
+  if (devFile()) return { plate, from, to, days: [], tickets: [] }
+  const db = (await clientPromise).db(DB)
+  const months = monthsBetween(from, to)
+  const q = { plate, month: { $in: months }, date: { $gte: from, $lte: to } }
+  const proj = (ks: readonly string[]) => Object.fromEntries([...ks.map((k) => [k, 1]), ["_id", 0]])
+  const [days, tickets] = await Promise.all([
+    db.collection(COL_DAILY).find(q, { projection: proj(TRUCK_DAY_FIELDS), maxTimeMS: 10000 }).limit(70).toArray(),
+    db.collection(COL_TICKET).find(q, { projection: proj(TICKET_FIELDS), maxTimeMS: 10000 }).sort({ date: 1 }).limit(2000).toArray(),
+  ])
+  return { plate, from, to, days: days as unknown as TruckDay[], tickets: tickets as unknown as TicketLine[] }
 }

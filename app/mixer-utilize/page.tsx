@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useRef, useState } from "react"
+import { Fragment, useEffect, useMemo, useRef, useState } from "react"
 import { ArrowDown, ArrowUp, CalendarDays, ChevronLeft, ChevronRight, Download, Search, X } from "lucide-react"
 import {
   RANGE_MAX_DAYS, ROUND_LABEL, ddmm, filteredTrucks, rangeDays, statusSeries, statusStrip, gaugeTotals, budgetGauge, noQTruck, tripTarget, tripPct, TRIPS_PER_DAY, targetBands, perTruckDay, fleetOverview, fleetsOf, flatRows, fmtDelta, fmtMoney, fmtNum, isStale, monthLabel, pctTone, plantsOf, roundTabs, suggestions,
@@ -14,6 +14,7 @@ import { FleetOverview } from "./fleet-overview"
 import { StatusStrip } from "./status-strip"
 import { FilterCombo } from "./filter-combo"
 import { GaugeCard } from "./gauge-card"
+import { TruckDetailPanel } from "./truck-detail"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 
 /**
@@ -56,7 +57,7 @@ const noQ = noQTruck // โม่เล็ก and UMO (paid per trip) have no Q
 const pct100 = (p: number | null) => (p == null ? null : Math.round(p * 1000) / 10)
 const pctTxt = (p: number | null) => (p == null ? "—" : `${(p * 100).toFixed(1)}%`)
 
-function Row({ r, late }: { r: FlatRow; late?: string }) {
+function Row({ r, late, open, onToggle }: { r: FlatRow; late?: string; open?: boolean; onToggle?: () => void }) {
   const d = r.doc
   const tone = pctTone(d.pct.rev_cum)
   const hasT = d.target.rev_round > 0
@@ -66,6 +67,7 @@ function Row({ r, late }: { r: FlatRow; late?: string }) {
   const name = (
     <>
       <span className="flex min-w-0 items-center gap-1">
+        {onToggle && <ChevronRight aria-hidden className={`size-3 shrink-0 text-gray-400 transition-transform ${open ? "rotate-90" : ""}`} />}
         <span className={`font-medium shrink-0`}>{r.label}</span>
         {r.plate && r.plate !== r.label && <span className="hidden min-w-0 truncate text-[12px] text-gray-500 @6xl:inline">{r.plate}</span>}
         {r.owner && <span className={`shrink-0 rounded border px-1 py-px text-[11px] ${OWNER_TAG[r.owner]}`}>{r.owner}</span>}
@@ -74,7 +76,8 @@ function Row({ r, late }: { r: FlatRow; late?: string }) {
     </>
   )
   return (
-    <tr className="group bg-white hover:bg-blue-50/40 dark:bg-[#0d0f18] dark:hover:bg-white/5">
+    <tr onClick={onToggle} aria-expanded={onToggle ? !!open : undefined} title={onToggle ? (open ? "ซ่อนตั๋วและวันทำงาน" : "ดูตั๋วและวันทำงาน") : undefined}
+      className={`group hover:bg-blue-50/40 dark:hover:bg-white/5 ${onToggle ? "cursor-pointer" : ""} ${open ? "bg-blue-50/60 dark:bg-white/5" : "bg-white dark:bg-[#0d0f18]"}`}>
       <td className="whitespace-nowrap border border-gray-200 dark:border-white/10 px-2.5 py-1.5 text-left text-gray-700 dark:text-gray-300"><span className="block max-w-[88px] truncate @3xl:max-w-[150px]" title={r.fleet}>{r.fleet}</span>
         {late && <span className="mt-0.5 inline-block rounded bg-amber-50 px-1 py-px text-[11px] text-amber-800 dark:bg-amber-950/40 dark:text-amber-300" title="ตั๋ว Fleet นี้ยังมาไม่ครบ % อาจต่ำกว่าจริง">ตั๋วถึง {ddmm(late)}</span>}</td>
       <th scope="row" className="min-w-[104px] max-w-[46vw] border border-gray-200 dark:border-white/10 bg-inherit px-2.5 py-1.5 text-left font-normal @lg:max-w-[280px]">
@@ -182,6 +185,7 @@ export default function Page() {
   const [size, setSize] = useState<TruckSize>("all")
   const [tones, setTones] = useState<string[]>([])
   const [q, setQ] = useState("")
+  const [openPlate, setOpenPlate] = useState<string | null>(null)
   const [sort, setSort] = useState<{ k: SortKey; dir: 1 | -1 }>({ k: "delta", dir: 1 })
   const [res, setRes] = useState<Api | null>(null)
   const [err, setErr] = useState<string | null>(null)
@@ -447,7 +451,19 @@ export default function Page() {
             <tbody>
               {shownRows.map((r) => {
                 const lt = card.meta?.fleet_ticket_until?.[r.fleet]
-                return <Row key={r.id} r={r} late={lt && card.meta && lt < card.meta.ticket_until ? lt : undefined} />
+                const can = r.level === "truck" && !!r.plate && !!period
+                const isOpen = can && openPlate === r.plate
+                return (
+                  <Fragment key={r.id}>
+                    <Row r={r} late={lt && card.meta && lt < card.meta.ticket_until ? lt : undefined} open={isOpen}
+                      onToggle={can ? () => setOpenPlate(isOpen ? null : r.plate!) : undefined} />
+                    {isOpen && period && (
+                      <tr><td colSpan={6 + DAYS.length} className="border border-gray-200 bg-gray-50/50 p-0 dark:border-white/10 dark:bg-white/[0.02]">
+                        <TruckDetailPanel plate={r.plate!} from={period.from} to={period.to} />
+                      </td></tr>
+                    )}
+                  </Fragment>
+                )
               })}
               {!rows.length && (
                 <tr><td colSpan={12} className="border border-gray-200 p-6 text-center text-gray-500 dark:border-white/10">

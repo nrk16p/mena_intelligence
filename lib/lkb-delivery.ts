@@ -10,6 +10,7 @@ export const COL_META = "lkb_delivery_meta"
 export const COL_DAILY = "lkb_delivery_daily"
 /** the budget sheet's monthly row totals (load_target.py) — the page's overall target follows these, user 6/12/69 */
 export const COL_BUDGET = "lkb_delivery_budget"
+export const COL_TICKET = "lkb_delivery_ticket"
 /** staff see the scorecard; `budget` (managers) too */
 export const LKB_PERMS = ["lkb_delivery", "budget"]
 export const canSee = (groups: string[]) => LKB_PERMS.some((g) => groups.includes(g))
@@ -392,6 +393,22 @@ export type DailyDoc = {
 export const DAILY_FIELDS = ["plate", "date", "month", "day_type", "work_frac", "fleet", "truck_type", "plant", "owner", "truck_no", "trips",
   "tickets", "q", "rev", "unpriced_trips", "tgt_rev_cal", "tgt_rev_work", "tgt_q_cal", "tgt_q_work"] as const
 export const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+
+// ── one truck's days and tickets (row detail, user 7/12/69: "คลิกแถวแล้วเห็นข้อมูลรายละเอียดจากตั๋วและวันทำงาน") ──
+/** a counted ATMS deliver-result row (analytics.lkb_delivery_ticket, written by the build) */
+export type TicketLine = { date: string; service: string; plant: string | null; weight: number | null; amount: number; kind: "trip" | "lump" | "move_fee"; trip: number; q: number; rev: number; unpriced: number }
+export type TruckDay = Pick<DailyDoc, "date" | "day_type" | "work_frac" | "plant" | "trips" | "tickets" | "q" | "rev" | "unpriced_trips"> & { status?: string | null; src?: "gpm" | "atms" }
+export type TruckDetail = { plate: string; from: string; to: string; days: TruckDay[]; tickets: TicketLine[] }
+export const TRUCK_DAY_FIELDS = ["date", "day_type", "work_frac", "plant", "trips", "tickets", "q", "rev", "unpriced_trips", "status", "src"] as const
+export const TICKET_FIELDS = ["date", "service", "plant", "weight", "amount", "kind", "trip", "q", "rev", "unpriced"] as const
+export const DAY_TYPE_LABEL: Record<DailyDoc["day_type"], string> = { work: "วิ่งงาน", repair: "ซ่อม", leave: "ลา", idle: "ว่าง OP", recruit: "รอสรรหา", none: "ไม่ลงสถานะ" }
+
+/** days of one truck in [from, to], each with its tickets (sorted by date) */
+export function truckDays(d: TruckDetail): (TruckDay & { lines: TicketLine[] })[] {
+  const by = new Map<string, TicketLine[]>()
+  for (const t of d.tickets) by.set(t.date, [...(by.get(t.date) ?? []), t])
+  return [...d.days].sort((a, b) => a.date.localeCompare(b.date)).map((x) => ({ ...x, lines: by.get(x.date) ?? [] }))
+}
 export const RANGE_MAX_DAYS = 62
 
 /** days in [from, to] inclusive; NaN when a date is bad */

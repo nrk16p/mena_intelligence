@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { allowlist, canSee, fmtCell, flatRows, matrixRows, totalsFor, plantsOf, isStale, pctTone, roundTabs, suggestions, tableRows, rangeTrucks, statusSeries, targetMix, statusStrip, gaugeTotals, budgetGauge, monthShares, tripTarget, tripPct, fillSeq, filteredTrucks, monthsBetween, rangeDays, cleanRows, isJunkPlate, targetBands, fleetOverview, type DailyDoc, type RoundDoc } from "@/lib/lkb-delivery"
+import { truckDays, allowlist, canSee, fmtCell, flatRows, matrixRows, totalsFor, plantsOf, isStale, pctTone, roundTabs, suggestions, tableRows, rangeTrucks, statusSeries, targetMix, statusStrip, gaugeTotals, budgetGauge, monthShares, tripTarget, tripPct, fillSeq, filteredTrucks, monthsBetween, rangeDays, cleanRows, isJunkPlate, targetBands, fleetOverview, type DailyDoc, type RoundDoc } from "@/lib/lkb-delivery"
 
 const base = {
   month: "2026-11", round: "r4", start: "2026-11-01", end: "2026-11-30", data_until: "2026-11-30", complete: true, cal_days: 30,
@@ -313,5 +313,15 @@ describe("fleetOverview plants (user 6/12/69: ดูรายแพล้นท�
   it("plant rows add up to the fleet row", () => {
     const sum = (k: "rev" | "revT" | "trucks") => asia.plants!.reduce((a, p) => a + p[k], 0)
     expect([sum("rev"), sum("revT"), sum("trucks")]).toEqual([asia.rev, asia.revT, asia.trucks])
+  })
+})
+
+
+describe("truck detail", () => {
+  it("puts each ticket line under its day, days in date order", () => {
+    const day = (date: string, day_type: "work" | "repair" = "work") => ({ date, day_type, work_frac: day_type === "work" ? 1 : 0, plant: "A", trips: 0, tickets: 0, q: 0, rev: 0, unpriced_trips: 0 })
+    const t = (date: string, amount: number) => ({ date, service: "S", plant: "A", weight: 5, amount, kind: "trip" as const, trip: 1, q: 5, rev: amount, unpriced: 0 })
+    const out = truckDays({ plate: "P", from: "2026-11-01", to: "2026-11-03", days: [day("2026-11-03"), day("2026-11-01"), day("2026-11-02", "repair")], tickets: [t("2026-11-01", 100), t("2026-11-03", 200), t("2026-11-01", 50)] })
+    expect(out.map((d) => [d.date, d.lines.length])).toEqual([["2026-11-01", 2], ["2026-11-02", 0], ["2026-11-03", 1]])
   })
 })
