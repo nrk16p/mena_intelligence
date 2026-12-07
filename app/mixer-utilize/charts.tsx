@@ -1,87 +1,11 @@
 "use client"
 
-// The two chart rows of the design canvas (7/12/69): trucks per day stacked by status + how trucks spread against target,
+// The two chart rows of the design canvas (7/12/69): how trucks spread against target (beside the earlier status chart),
 // then target vs actual per fleet + why trucks did not run. Built from the same docs as the table below.
 import { useState } from "react"
 import { STATUS_LINES, ddmm, fmtMoney, fmtNum, pctTone, type BandsResult, type FleetGroup, type PerDay, type StatusPoint } from "@/lib/lkb-delivery"
 import { dayTotal, type StatusStat } from "@/lib/lkb-delivery-view"
 import { Card, CardHead, MUTED, NUM, Seg, STATUS_HEX, TONE_HEX, TONE_TXT, pctTxt } from "./ui"
-
-const nice = (v: number) => { const e = 10 ** Math.floor(Math.log10(Math.max(v, 1))); const f = v / e; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * e }
-
-/** จำนวนรถรายวัน แยกตามสถานะ: one stacked bar a day, คัน or % of the day's trucks, hover for the day's numbers */
-export function DailyStatus({ points, stats }: { points: StatusPoint[]; stats: StatusStat[] }) {
-  const [unit, setUnit] = useState<"n" | "p">("n")
-  const [hover, setHover] = useState<number | null>(null)
-  const totals = points.map(dayTotal)
-  const avgTotal = totals.length ? totals.reduce((a, b) => a + b, 0) / totals.length : 0
-  const top = unit === "p" ? 1 : nice(Math.max(1, ...totals))
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * top)
-  const H = 240
-  const val = (p: StatusPoint, k: string, i: number) => (unit === "p" ? (totals[i] ? (p[k] ?? 0) / totals[i] : 0) : p[k] ?? 0)
-  const fmtT = (v: number) => (unit === "p" ? `${Math.round(v * 100)}%` : fmtNum(v))
-  const h = hover != null ? points[hover] : null
-  const few = points.length <= 10
-  return (
-    <Card aria-labelledby="t-trend" className="flex min-w-0 flex-[2_1_560px] flex-col gap-4 p-5">
-      <CardHead id="t-trend" title="จำนวนรถรายวัน แยกตามสถานะ"
-        sub={points.length ? `เฉลี่ย ${fmtNum(avgTotal, 0)} คันต่อวัน · ${ddmm(points[0].date)}–${ddmm(points[points.length - 1].date)}` : undefined}
-        right={<Seg label="หน่วยแกน" size="sm" value={unit} set={setUnit} items={[["n", "คัน"], ["p", "%"]]} />} />
-      <div className="flex flex-wrap items-start gap-5">
-        <div className="flex min-w-0 flex-[1_1_300px] gap-2 pt-5">
-          <div aria-hidden className="relative w-[34px] shrink-0" style={{ height: H }}>
-            {ticks.map((t) => <span key={t} className={`absolute right-0 translate-y-1/2 text-[11px] ${MUTED}`} style={{ bottom: (t / top) * H, ...NUM }}>{fmtT(t)}</span>)}
-          </div>
-          <div className="relative min-w-0 flex-1 border-b border-slate-300 dark:border-white/20" style={{ height: H }} onMouseLeave={() => setHover(null)}>
-            {ticks.slice(1).map((t) => <div key={t} className="absolute inset-x-0 border-t border-dashed border-slate-200 dark:border-white/10" style={{ bottom: (t / top) * H }} />)}
-            <div className="absolute inset-0 flex">
-              {points.map((p, i) => {
-                let acc = 0
-                return (
-                  <div key={p.date} className={`relative flex h-full min-w-0 flex-1 cursor-default items-end justify-center ${hover === i ? "bg-slate-100/70 dark:bg-white/5" : ""}`}
-                    onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} tabIndex={0} aria-label={`${ddmm(p.date)} ${STATUS_LINES.map((s) => `${s.label} ${p[s.k] ?? 0}`).join(" ")}`}>
-                    {few && <span className="absolute inset-x-0 text-center text-[12px] font-semibold" style={{ bottom: ((unit === "p" ? 1 : totals[i]) / top) * H + 2, ...NUM }}>{unit === "p" ? "100%" : fmtNum(totals[i])}</span>}
-                    <div className="relative w-[70%] max-w-[44px]" style={{ height: H }}>
-                      {STATUS_LINES.map((s) => {
-                        const v = val(p, s.k, i)
-                        const b = acc; acc += v
-                        return v > 0 ? <span key={s.k} className="absolute inset-x-0" style={{ bottom: (b / top) * H, height: Math.max(0.5, (v / top) * H), background: STATUS_HEX[s.k] }} /> : null
-                      })}
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-            {h && hover != null && (
-              <div className="pointer-events-none absolute top-2 z-10 w-[170px] rounded-lg bg-slate-900 px-3 py-2 text-[12px] text-white shadow-lg"
-                style={{ left: `clamp(0px, calc(${((hover + 0.5) / points.length) * 100}% - 85px), calc(100% - 170px))`, ...NUM }}>
-                <div className="mb-1 flex justify-between font-semibold"><span>{ddmm(h.date)}</span><span>{fmtNum(totals[hover])} คัน</span></div>
-                {STATUS_LINES.map((s) => (
-                  <div key={s.k} className="flex items-center gap-1.5"><span className="size-2 rounded-sm" style={{ background: STATUS_HEX[s.k] }} />{s.label}<span className="ml-auto">{fmtNum(h[s.k] ?? 0)}</span></div>
-                ))}
-              </div>
-            )}
-            <div className={`absolute inset-x-0 -bottom-5 flex text-[11px] ${MUTED}`}>
-              {points.map((p, i) => <span key={p.date} className="min-w-0 flex-1 text-center" style={NUM}>{few || i % Math.ceil(points.length / 8) === 0 ? ddmm(p.date).split("/")[0] : ""}</span>)}
-            </div>
-          </div>
-        </div>
-        <table className="w-full max-w-[300px] flex-[1_1_220px] border-collapse text-[13px]" style={NUM}>
-          <thead><tr className={`text-[12px] ${MUTED}`}><th className="pb-1.5 text-left font-medium">สถานะ</th><th className="pb-1.5 text-right font-medium">เฉลี่ย</th><th className="pb-1.5 text-right font-medium">ต่ำ–สูง</th></tr></thead>
-          <tbody>
-            {stats.map((s) => (
-              <tr key={s.k} className="border-t border-slate-100 dark:border-white/5">
-                <td className="py-1.5"><span className="inline-flex items-center gap-2"><span className="size-2.5 rounded-sm" style={{ background: STATUS_HEX[s.k] }} />{s.label}</span></td>
-                <td className="py-1.5 text-right font-semibold">{fmtNum(s.avg, 1)}</td>
-                <td className={`py-1.5 text-right ${MUTED}`}>{fmtNum(s.min)}–{fmtNum(s.max)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </Card>
-  )
-}
 
 type Metric = "rev" | "q" | "days"
 /** การกระจายผลงานรายคัน: the five ranges of targetBands, three that miss and two that pass, as horizontal bars */

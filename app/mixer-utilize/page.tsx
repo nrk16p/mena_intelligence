@@ -12,7 +12,8 @@ import { FleetOverview } from "./fleet-overview"
 import { FilterCombo } from "./filter-combo"
 import { TruckDetailCard } from "./truck-detail"
 import { AlertsCard, KpiCards } from "./overview"
-import { Causes, DailyStatus, Distribution, FleetTarget, Productivity } from "./charts"
+import { Causes, Distribution, FleetTarget, Productivity } from "./charts"
+import { StatusChart } from "./status-chart"
 import { CARD, Field, MUTED, NUM, Seg, TONE_HEX, TONE_ICON, TONE_TXT, pctTxt, type Tone } from "./ui"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 
@@ -386,7 +387,8 @@ export default function Page() {
               <p className={`text-[12px] ${MUTED}`}>% = จริง ÷ เป้าสะสม{period ? `ถึง ${ddmm(period.to)}` : ""}{fromBudget ? " ตามงบ" : ""} · ลูกศร = วันล่าสุดเทียบวันก่อนหน้า · คัน/วัน = เฉลี่ยในช่วง</p>
             </section>
             <div className="flex flex-wrap items-stretch gap-4">
-              <DailyStatus points={series.points} stats={stats} />
+              {/* trucks per day by status: the earlier two-panel chart, kept as it was (user 7/12/69) */}
+              <div className="min-w-0 flex-[2_1_560px]"><StatusChart points={series.points} avg={series.avg} /></div>
               <Distribution bands={bands} />
             </div>
             <div className="flex flex-wrap items-stretch gap-4">
