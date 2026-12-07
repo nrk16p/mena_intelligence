@@ -440,7 +440,8 @@ export function rangeTrucks(daily: DailyDoc[], from: string, to: string): RoundD
     const work = sum("work_frac"), lost = g.length - work
     const days: Days = { work: r2(work), lost: r2(lost), repair: n("repair"), leave: n("leave"), idle: n("idle"), recruit: n("recruit"), no_status: n("none") }
     const cause = CAUSES.reduce((a, c) => (days[c[0]] > days[a[0]] ? c : a))
-    const rev = sum("rev"), q = sum("q"), tr = sum("tgt_rev_cal"), tq = sum("tgt_q_cal"), trw = sum("tgt_rev_work"), tqw = sum("tgt_q_work")
+    // round target = monthly ÷ 27 × days actually worked (user 7/12/69), same as the build job
+    const rev = sum("rev"), q = sum("q"), trw = sum("tgt_rev_work"), tqw = sum("tgt_q_work"), tr = trw, tq = tqw
     const types = g.map((d) => d.truck_type).filter(Boolean) as string[]
     out.push({
       _id: `range|${from}|${to}|${plate}`, month: to.slice(0, 7), round: "r4", level: "truck", owner_scope: "all", key: plate,
@@ -521,7 +522,7 @@ export function targetMix(trucks: RoundDoc[], metric: MixMetric = "rev"): { coun
 }
 
 // ── trucks by % of target, in ranges (user 6/12/69: "แสดงเป็นช่วงคันที่ ผ่านและไม่ผ่าน") ──
-// target is the round's target counted up to the data day (rev_round / q_round are already summed per calendar day; days via workDayTarget).
+// target is the round's target counted up to the data day (rev_round / q_round = monthly ÷ 27 × work days; days via workDayTarget).
 // ผ่าน = ≥ 95% for รายได้ / คิว (same as ถึงเป้า), ≥ 100% for วันทำงาน (user: "ถึง 27 / ไม่ถึง 27")
 export type Band = { k: string; label: string; pass: boolean; color: string; count: number; byCause: Record<string, number> }
 export const passLine = (m: MixMetric) => (m === "days" ? 1 : 0.95)

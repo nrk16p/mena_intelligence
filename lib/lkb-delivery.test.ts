@@ -141,8 +141,9 @@ describe("date range", () => {
     const [t] = rangeTrucks(daily, "2026-11-30", "2026-12-02")
     expect(rangeTrucks(daily, "2026-11-30", "2026-12-02")).toHaveLength(1)
     expect(t.actual.rev).toBe(2000)
-    expect(t.target.rev_round).toBe(2700)
-    expect(t.pct.rev_cum).toBeCloseTo(2000 / 2700)
+    // target counts work days only (÷ 27 base, user 7/12/69): the repair day on 30/11 adds none
+    expect(t.target.rev_round).toBe(1800)
+    expect(t.pct.rev_cum).toBeCloseTo(2000 / 1800)
     expect(t.days).toMatchObject({ work: 2, repair: 1, lost: 1 })
     expect(t.main_cause).toBe("ซ่อม")
     expect(t.plant).toBe("B") // worked most there
