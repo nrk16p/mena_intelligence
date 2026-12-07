@@ -1,11 +1,10 @@
 "use client"
 
 // The two chart rows of the design canvas (7/12/69): how trucks spread against target (beside the earlier status chart),
-// then target vs actual per fleet + why trucks did not run. Built from the same docs as the table below.
+// then target vs actual per fleet (the reasons card was taken off, user 7/12/69). Built from the same docs as the table below.
 import { useState } from "react"
-import { STATUS_LINES, ddmm, fmtMoney, fmtNum, pctTone, type BandsResult, type FleetGroup, type PerDay, type StatusPoint } from "@/lib/lkb-delivery"
-import { dayTotal, type StatusStat } from "@/lib/lkb-delivery-view"
-import { Card, CardHead, MUTED, NUM, Seg, STATUS_HEX, TONE_HEX, TONE_TXT, pctTxt } from "./ui"
+import { fmtMoney, fmtNum, pctTone, type BandsResult, type FleetGroup, type PerDay } from "@/lib/lkb-delivery"
+import { Card, CardHead, MUTED, NUM, Seg, TONE_HEX, TONE_TXT, pctTxt } from "./ui"
 
 type Metric = "rev" | "q" | "days"
 /** การกระจายผลงานรายคัน: the five ranges of targetBands, three that miss and two that pass, as horizontal bars */
@@ -58,6 +57,8 @@ export function FleetTarget({ groups }: { groups: FleetGroup[] }) {
   if (!g) return null
   const metric = g.size === "MS" ? "rev" : m
   const p = (r: { rev: number; revT: number; q: number; qT: number }) => (metric === "rev" ? (r.revT ? r.rev / r.revT : null) : r.qT ? r.q / r.qT : null)
+  // revenue not in yet: no tickets, or every trip still waiting for a price (same words as the fleet table)
+  const wait = (r: { trips: number; unpriced: number }) => (!r.trips ? "ตั๋วยังไม่เข้า" : metric === "rev" && r.unpriced >= r.trips ? "รอคิดราคา" : null)
   const rows = g.rows.filter((r) => (metric === "rev" ? r.revT : r.qT) > 0)
   return (
     <Card aria-labelledby="t-fleet" className="flex min-w-0 flex-[1_1_420px] flex-col gap-4 p-5">
@@ -76,52 +77,12 @@ export function FleetTarget({ groups }: { groups: FleetGroup[] }) {
         {rows.map((r) => (
           <div key={r.fleet} className="grid grid-cols-[minmax(70px,120px)_minmax(0,1fr)_56px] items-center gap-3 text-[13px]">
             <span className="truncate" title={r.fleet}>{r.fleet.replace(/^\(Mixer S\)\s*/, "")} <span className={`text-[11px] ${MUTED}`}>{fmtNum(r.trucks)}</span></span>
-            <Bullet v={p(r)} />
-            <span className={`text-right font-semibold ${TONE_TXT[pctTone(p(r))]}`}>{pctTxt(p(r))}</span>
+            {/* no tickets yet: the fleet's data isn't in, not 0% (same as the fleet table) */}
+            {wait(r) ? <span className={`text-[12px] ${MUTED}`}>{wait(r)}</span> : <Bullet v={p(r)} />}
+            <span className={`text-right font-semibold ${wait(r) ? MUTED : TONE_TXT[pctTone(p(r))]}`}>{wait(r) ? "—" : pctTxt(p(r))}</span>
           </div>
         ))}
       </div>
-    </Card>
-  )
-}
-
-/** สาเหตุที่รถไม่ได้วิ่ง: the last day's split as one share bar, then each reason's average, range and last day vs the day before */
-export function Causes({ points, stats }: { points: StatusPoint[]; stats: StatusStat[] }) {
-  const last = points[points.length - 1]
-  if (!last) return null
-  const total = dayTotal(last)
-  const off = stats.filter((s) => s.k !== "W")
-  const max = Math.max(1, ...off.map((s) => s.max))
-  const top = [...off].sort((a, b) => b.avg - a.avg)[0]
-  return (
-    <Card aria-labelledby="t-cause" className="flex min-w-0 flex-[1_1_420px] flex-col gap-4 p-5">
-      <CardHead id="t-cause" title="สาเหตุที่รถไม่ได้วิ่ง" sub={`วันล่าสุด ${ddmm(last.date)} · วิ่งงาน ${fmtNum(last.W ?? 0)} / ${fmtNum(total)} คัน`} />
-      <div className="flex h-3 overflow-hidden rounded-full bg-slate-100 dark:bg-white/10" role="img" aria-label="สัดส่วนสถานะวันล่าสุด">
-        {STATUS_LINES.map((s) => (last[s.k] ?? 0) > 0 && <span key={s.k} title={`${s.label} ${last[s.k]}`} style={{ width: `${(last[s.k] / Math.max(total, 1)) * 100}%`, background: STATUS_HEX[s.k] }} />)}
-      </div>
-      <table className="w-full border-collapse text-[13px]" style={NUM}>
-        <thead><tr className={`text-[12px] ${MUTED}`}>
-          <th className="pb-1.5 text-left font-medium">สาเหตุ</th><th className="pb-1.5 font-medium" /><th className="pb-1.5 text-right font-medium">เฉลี่ย</th>
-          <th className="pb-1.5 text-right font-medium">ต่ำ–สูง</th><th className="pb-1.5 text-right font-medium">ล่าสุด</th>
-        </tr></thead>
-        <tbody>
-          {off.map((s) => {
-            const d = s.prev == null ? null : s.latest - s.prev
-            return (
-              <tr key={s.k} className="border-t border-slate-100 dark:border-white/5">
-                <td className="whitespace-nowrap py-2 pr-2"><span className="inline-flex items-center gap-2"><span className="size-2.5 rounded-sm" style={{ background: STATUS_HEX[s.k] }} />{s.label}</span></td>
-                <td className="w-[35%] py-2"><span className="block h-2 rounded bg-slate-100 dark:bg-white/10"><span className="block h-2 rounded" style={{ width: `${(s.avg / max) * 100}%`, background: STATUS_HEX[s.k] }} /></span></td>
-                <td className="py-2 pl-2 text-right font-semibold">{fmtNum(s.avg, 1)}</td>
-                <td className={`py-2 pl-2 text-right ${MUTED}`}>{fmtNum(s.min)}–{fmtNum(s.max)}</td>
-                <td className="whitespace-nowrap py-2 pl-2 text-right">{fmtNum(s.latest)}
-                  {d != null && d !== 0 && <span className={`ml-1 text-[11px] font-semibold ${d > 0 ? "text-red-700 dark:text-red-400" : "text-green-700 dark:text-green-400"}`}>{d > 0 ? "▲" : "▼"}{fmtNum(Math.abs(d))}</span>}
-                </td>
-              </tr>
-            )
-          })}
-        </tbody>
-      </table>
-      {top && top.avg > 0 && <p className={`mt-auto text-[12px] ${MUTED}`}>มากสุด: {top.label} เฉลี่ย {fmtNum(top.avg, 1)} คัน/วัน</p>}
     </Card>
   )
 }

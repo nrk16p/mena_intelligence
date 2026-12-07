@@ -13,7 +13,7 @@ import { FleetOverview } from "./fleet-overview"
 import { FilterCombo } from "./filter-combo"
 import { TruckDetailCard } from "./truck-detail"
 import { AlertsCard, KpiCards } from "./overview"
-import { Causes, Distribution, FleetTarget, Productivity } from "./charts"
+import { Distribution, FleetTarget, Productivity } from "./charts"
 import { StatusChart } from "./status-chart"
 import { CARD, Field, MUTED, NUM, Seg, STATUS_HEX, TONE_HEX, TONE_ICON, TONE_TXT, pctTxt, type Tone } from "./ui"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -410,7 +410,6 @@ export default function Page() {
             </div>
             <div className="flex flex-wrap items-stretch gap-4">
               <FleetTarget groups={fleetGroups} />
-              <Causes points={series.points} stats={stats} />
             </div>
             <section aria-labelledby="t-ops" className="flex flex-col gap-4">
               <h2 id="t-ops" className="text-[18px] font-semibold">ติดตามการปฏิบัติงาน</h2>
