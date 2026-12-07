@@ -5,9 +5,10 @@ import { ArrowDown, ArrowUp, CalendarDays, ChevronLeft, ChevronRight, Clock, Dow
 import {
   RANGE_MAX_DAYS, ROUND_LABEL, ddmm, filteredTrucks, rangeDays, statusSeries, gaugeTotals, budgetGauge, noQTruck, tripTarget, tripPct, TRIPS_PER_DAY, targetBands, perTruckDay, fleetOverview, fleetsOf, flatRows, fmtNum, isStale, monthLabel, pctTone, plantsOf, roundTabs, suggestions,
   type Filters, type FlatRow, type TruckSize, type Level, type OwnerScope, type Round, type RoundDoc, type Scorecard, type Suggest,
-  moneyWork,
+  moneyWork, STATUS_LINES,
 } from "@/lib/lkb-delivery"
 import { FOCUS_LABEL, alerts, inFocus, latestStatus, statusStats, type Focus } from "@/lib/lkb-delivery-view"
+import { liveOf, type LiveStatus, type LiveStatusResult } from "@/lib/lkb-live-status"
 import { downloadXlsx } from "@/app/loss-making-truck/excel"
 import { FleetOverview } from "./fleet-overview"
 import { FilterCombo } from "./filter-combo"
@@ -72,9 +73,25 @@ function PctCell({ p, target, actual, dec = 0, star }: { p: number | null; targe
   )
 }
 
-function Row({ r, late, open, onOpen }: { r: FlatRow; late?: string; open?: boolean; onOpen?: () => void }) {
+const STATUS_LABEL: Record<string, string> = Object.fromEntries(STATUS_LINES.map((s) => [s.k, s.label]))
+type NowStatus = { k: string; label: string; sub: string; title: string; live: boolean }
+/**
+ * สถานะล่าสุด (user 7/12/69: "ดึงสถานะจาก atms ล่าสุดมา"): the truck's status right now from the ATMS fleet API, so this one
+ * column runs past the filter's last day on purpose. When ATMS has no answer for the truck, the last day with a daily status.
+ */
+function nowStatus(d: RoundDoc, live: LiveStatus | null): NowStatus | null {
+  if (live) {
+    const since = live.since ? ddmm(live.since) : ""
+    return { k: live.k, label: `${STATUS_LABEL[live.k]}${live.code ? ` · ${live.code}` : ""}`, sub: since ? `ATMS ตอนนี้ · ตั้งแต่ ${since}` : "ATMS ตอนนี้",
+      title: `ATMS ตอนนี้: ${live.name} ${live.code}${since ? ` ตั้งแต่ ${since} (${fmtNum(live.days)} วัน)` : ""}`, live: true }
+  }
+  const last = latestStatus(d)
+  return last ? { k: last.k, label: last.label, sub: ddmm(last.date), title: `สถานะรายวัน ${last.label} วันที่ ${ddmm(last.date)} (ATMS ไม่มีข้อมูลรถคันนี้ตอนนี้)`, live: false } : null
+}
+
+function Row({ r, late, open, onOpen, live }: { r: FlatRow; late?: string; open?: boolean; onOpen?: () => void; live: LiveStatus | null }) {
   const d = r.doc
-  const last = latestStatus(d) // status on the last day with one (user 7/12/69: "มีสถานะล่าสุดด้วย")
+  const last = nowStatus(d, live)
   const td = "whitespace-nowrap border-b border-slate-100 px-2 py-2.5 align-top sm:px-3 dark:border-white/5"
   return (
     <tr onClick={onOpen} aria-haspopup={onOpen ? "dialog" : undefined}
@@ -94,10 +111,10 @@ function Row({ r, late, open, onOpen }: { r: FlatRow; late?: string; open?: bool
       <td className={td}><PctCell p={d.pct.rev_cum} target={d.target.rev_round} actual={d.actual.rev} star={d.actual.unpriced_trips} /></td>
       <td className={`hidden ${SHOW.q} ${td}`}>{noQ(d) ? <span className={MUTED}>—</span> : <PctCell p={d.pct.q_cum} target={d.target.q_round} actual={d.actual.q} />}</td>
       <td className={`hidden ${SHOW.trips} ${td}`}><PctCell p={tripPct(d)} target={tripTarget(d)} actual={d.actual.trips} /></td>
-      <td className={`hidden ${SHOW.trips} ${td} !px-2`} title={last ? `สถานะล่าสุด ${last.label} วันที่ ${ddmm(last.date)}` : "ยังไม่มีสถานะ"}>
+      <td className={`hidden ${SHOW.trips} ${td} !px-2`} title={last ? last.title : "ยังไม่มีสถานะ"}>
         {last ? <>
           <span className="flex items-center gap-1.5 font-medium"><span className="size-2 shrink-0 rounded-full" style={{ background: STATUS_HEX[last.k] }} />{last.label}</span>
-          <span className={`block text-[11px] ${MUTED}`} style={NUM}>{ddmm(last.date)}</span>
+          <span className={`block text-[11px] ${MUTED}`} style={NUM}>{last.sub}</span>
         </> : <span className={MUTED}>—</span>}
       </td>
       {DAYS.map((c, i) => {
@@ -199,6 +216,17 @@ export default function Page() {
     return () => ac.abort()
   }, [key, month, round, owner, range])
   const loading = doneKey !== key
+  // สถานะตอนนี้จาก ATMS: once on open and on รีเฟรช; the server caches it 5 minutes
+  const [atms, setAtms] = useState<LiveStatusResult | null>(null)
+  useEffect(() => {
+    const ac = new AbortController()
+    fetch("/api/lkb-delivery/live", { signal: ac.signal, cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (j?.success) setAtms(j.data) })
+      .catch(() => {})
+    return () => ac.abort()
+  }, [nonce])
+  const liveTrucks = useMemo(() => atms?.trucks ?? {}, [atms])
 
   const card = res?.data ?? null
   const all = useMemo(() => card?.rows ?? [], [card])
@@ -233,12 +261,12 @@ export default function Page() {
   }, [base])
   const rows = useMemo(() => {
     const list = base.filter((r) => (!tones.length || tones.includes(pctTone(r.doc.pct.rev_cum))) && (!focus || inFocus(r.doc, focus)) && (!causes.length || causes.some((k) => r.doc.days[k] > 0)))
-    const by = SORTERS[sort.k]
+    const by = sort.k === "latest" ? (r: FlatRow) => { const k = nowStatus(r.doc, liveOf(liveTrucks, r.doc.plate))?.k; return k ? "WRLISN".indexOf(k) : 9 } : SORTERS[sort.k]
     return list.sort((a, b) => {
       const x = by(a), y = by(b)
       return (typeof x === "string" ? x.localeCompare(String(y), "th") : x - (y as number)) * sort.dir
     })
-  }, [base, tones, focus, causes, sort])
+  }, [base, tones, focus, causes, sort, liveTrucks])
   const filtered = !!(fl || pl || owner !== "all" || size !== "all")
   // charts and cards: the trucks the page filters leave (search and table chips stay with the table)
   const onScreen = useMemo(() => (card ? filteredTrucks(card.rows, { ...f, q: "", tones: [] }) : []),
@@ -325,12 +353,12 @@ export default function Page() {
   const exportXlsx = () => {
     if (!card) return
     const head = ["Fleet", "แพล้นท์", "เลขรถ", "ทะเบียน", "บริษัท/ร่วม", "รายได้ เป้า (฿)", "รายได้ จริง (฿)", "% รายได้", "ขาด/เกิน (฿)",
-      "Q เป้า", "Q จริง", "% Q", ...DAYS.map((c) => c.h), "เที่ยวงาน เป้า", "เที่ยวงาน จริง", "% เที่ยว", "สถานะล่าสุด", "วันที่สถานะล่าสุด"]
+      "Q เป้า", "Q จริง", "% Q", ...DAYS.map((c) => c.h), "เที่ยวงาน เป้า", "เที่ยวงาน จริง", "% เที่ยว", "สถานะล่าสุด", "ที่มา / ตั้งแต่"]
     const body = rows.map((r) => {
       const d = r.doc
       return [d.fleet ?? "", d.plant ?? "", d.truck_no ?? "", d.plate ?? "", r.owner ?? "",
         d.target.rev_round || null, d.actual.rev, pct100(d.pct.rev_cum), d.target.rev_round ? d.actual.rev - d.target.rev_round : null,
-        noQ(d) ? null : d.target.q_round || null, noQ(d) ? null : d.actual.q, noQ(d) ? null : pct100(d.pct.q_cum), ...DAYS.map((c) => d.days[c.k]), tripTarget(d) || null, d.actual.trips, pct100(tripPct(d)), latestStatus(d)?.label ?? "", latestStatus(d)?.date ?? ""]
+        noQ(d) ? null : d.target.q_round || null, noQ(d) ? null : d.actual.q, noQ(d) ? null : pct100(d.pct.q_cum), ...DAYS.map((c) => d.days[c.k]), tripTarget(d) || null, d.actual.trips, pct100(tripPct(d)), nowStatus(d, liveOf(liveTrucks, d.plate))?.label ?? "", nowStatus(d, liveOf(liveTrucks, d.plate))?.sub ?? ""]
     })
     const per = card.range ? `${card.range.from}_${card.range.to}` : `${card.month}_${card.round}`
     const tag = [per, f.owner, size === "all" ? "" : size, fl, pl].filter(Boolean).join("_")
@@ -482,7 +510,7 @@ export default function Page() {
                     <th rowSpan={2} scope="col" aria-sort={ariaSort("pct")} className={th} title="รายได้สะสมในช่วง · % = จริง ÷ เป้า · ล่าง = เป้า / จริง บาท">{sortBtn("pct", "รายได้ % เป้า")}</th>
                     <th rowSpan={2} scope="col" aria-sort={ariaSort("q")} className={`hidden ${SHOW.q} ${th}`} title="คิว โม่ใหญ่ (โม่เล็กกับ UMO ไม่นับ Q)">{sortBtn("q", "Q % เป้า")}</th>
                     <th rowSpan={2} scope="col" aria-sort={ariaSort("trips")} className={`hidden ${SHOW.trips} ${th}`} title={`เป้า ${TRIPS_PER_DAY} เที่ยวต่อวัน × วันในช่วง (วันซ่อมก็นับ) · นับตั๋วปกติที่เป็นงานวิ่ง`}>{sortBtn("trips", "เที่ยว % เป้า")}</th>
-                    <th rowSpan={2} scope="col" aria-sort={ariaSort("latest")} className={`hidden ${SHOW.trips} ${th} !px-2`} title="สถานะของวันล่าสุดที่มีสถานะ">{sortBtn("latest", "สถานะล่าสุด")}</th>
+                    <th rowSpan={2} scope="col" aria-sort={ariaSort("latest")} className={`hidden ${SHOW.trips} ${th} !px-2`} title={atms?.at ? `สถานะตอนนี้จาก ATMS ณ ${ddmm(atms.at)}` : "สถานะของวันล่าสุดที่มีสถานะ"}>{sortBtn("latest", "สถานะล่าสุด")}</th>
                     <th colSpan={DAYS.length} scope="colgroup" className={`hidden ${SHOW.days} ${th} !pb-1 text-center`}>สถานะวันทำงาน · คัน·วัน</th>
                     <th rowSpan={2} scope="col" className={th}><span className="sr-only">ดูรายละเอียด</span></th>
                   </tr>
@@ -496,7 +524,7 @@ export default function Page() {
                   {shownRows.map((r) => {
                     const lt = card.meta?.fleet_ticket_until?.[r.fleet]
                     const can = !!r.plate && !!period
-                    return <Row key={r.id} r={r} late={lt && card.meta && lt < card.meta.ticket_until ? lt : undefined} open={can && openRow?.id === r.id} onOpen={can ? () => setOpenRow(r) : undefined} />
+                    return <Row key={r.id} r={r} late={lt && card.meta && lt < card.meta.ticket_until ? lt : undefined} open={can && openRow?.id === r.id} onOpen={can ? () => setOpenRow(r) : undefined} live={liveOf(liveTrucks, r.plate ?? r.doc.plate)} />
                   })}
                   {!rows.length && (
                     <tr><td colSpan={13} className={`p-10 text-center ${MUTED}`}>
