@@ -133,7 +133,7 @@ describe("flat table", () => {
 describe("date range", () => {
   const day = (date: string, o: Partial<DailyDoc> = {}): DailyDoc => ({ plate: "P1", date, month: date.slice(0, 7), day_type: "work", work_frac: 1,
     fleet: "SCCO", truck_type: "MIXB", plant: "A", owner: "company", truck_no: "T1", trips: 2, tickets: 2, q: 10, rev: 1000, unpriced_trips: 0,
-    tgt_rev_cal: 900, tgt_rev_work: 900, tgt_q_cal: 9, tgt_q_work: 9, ...o })
+    tgt_rev_cal: 900, tgt_rev_work: 900, tgt_q_cal: 9, tgt_q_work: 9, tgt_rev_day: 900, tgt_q_day: 9, ...o })
   const daily = [day("2026-11-29"), day("2026-11-30", { day_type: "repair", work_frac: 0, trips: 0, tickets: 0, q: 0, rev: 0, plant: "B", tgt_rev_work: 0, tgt_q_work: 0 }),
     day("2026-12-01", { plant: "B" }), day("2026-12-02", { plant: "B" }), day("2026-12-05", { plate: "P2", owner: "partner" })]
 
@@ -141,13 +141,19 @@ describe("date range", () => {
     const [t] = rangeTrucks(daily, "2026-11-30", "2026-12-02")
     expect(rangeTrucks(daily, "2026-11-30", "2026-12-02")).toHaveLength(1)
     expect(t.actual.rev).toBe(2000)
-    // target counts work days only (÷ 27 base, user 7/12/69): the repair day on 30/11 adds none
-    expect(t.target.rev_round).toBe(1800)
-    expect(t.pct.rev_cum).toBeCloseTo(2000 / 1800)
+    // target counts every day in the range, the repair day on 30/11 too (user 7/12/69: "วันซ่อมนับเป้าด้วย")
+    expect(t.target.rev_round).toBe(2700)
+    expect(t.target.rev_work).toBe(1800)
+    expect(t.pct.rev_cum).toBeCloseTo(2000 / 2700)
+    expect(tripTarget(t)).toBe(12)
     expect(t.days).toMatchObject({ work: 2, repair: 1, lost: 1 })
     expect(t.main_cause).toBe("ซ่อม")
     expect(t.plant).toBe("B") // worked most there
     expect(t.data_until).toBe("2026-12-02")
+  })
+  it("falls back to the work-day target on days built before 7/12", () => {
+    const old = daily.map(({ tgt_rev_day, tgt_q_day, ...d }) => d as DailyDoc)
+    expect(rangeTrucks(old, "2026-11-30", "2026-12-02")[0].target.rev_round).toBe(1800)
   })
   it("marks a range that runs past the data as not complete", () => {
     const [t] = rangeTrucks(daily.filter((d) => d.plate === "P1"), "2026-12-01", "2026-12-04")
@@ -235,11 +241,11 @@ describe("fillSeq", () => {
 })
 
 describe("trip target", () => {
-  it("4 trips per working day", () => {
-    const d = { days: { work: 2.5 }, actual: { trips: 8 } } as unknown as RoundDoc
-    expect(tripTarget(d)).toBe(10)
-    expect(tripPct(d)).toBeCloseTo(0.8)
-    expect(tripPct({ days: { work: 0 }, actual: { trips: 3 } } as unknown as RoundDoc)).toBeNull()
+  it("4 trips a day × every day in the period, repair days too (user 7/12/69)", () => {
+    const d = { cal_days: 7, days: { work: 5, repair: 2 }, actual: { trips: 14 } } as unknown as RoundDoc
+    expect(tripTarget(d)).toBe(28)
+    expect(tripPct(d)).toBeCloseTo(0.5)
+    expect(tripPct({ cal_days: 0, days: { work: 0 }, actual: { trips: 3 } } as unknown as RoundDoc)).toBeNull()
   })
 })
 

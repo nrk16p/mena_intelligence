@@ -95,7 +95,7 @@ function Row({ r, late, open, onToggle }: { r: FlatRow; late?: string; open?: bo
       <td className={`hidden ${SHOW.q} ${td}`}>
         {noQ(d) ? "" : <><span className="text-gray-500">{d.target.q_round ? fmtNum(d.target.q_round) : "—"} / </span>{fmtNum(d.actual.q)} <span className={TONE_TXT[pctTone(d.pct.q_cum)]}>({pctTxt(d.pct.q_cum)})</span></>}
       </td>
-      <td className={`hidden ${SHOW.days} ${td}`} title={`เป้า ${TRIPS_PER_DAY} เที่ยวต่อวันทำงาน · นับตั๋วปกติที่เป็นงานวิ่ง`}>
+      <td className={`hidden ${SHOW.days} ${td}`} title={`เป้า ${TRIPS_PER_DAY} เที่ยวต่อวัน × วันในช่วง (วันซ่อมก็นับ) · นับตั๋วปกติที่เป็นงานวิ่ง`}>
         {tripTarget(d) || d.actual.trips ? <><span className="text-gray-500">{fmtNum(tripTarget(d))} / </span>{fmtNum(d.actual.trips)} <span className={TONE_TXT[pctTone(tripPct(d))]}>({pctTxt(tripPct(d))})</span></> : ""}
       </td>
       {DAYS.map((c, i) => {
@@ -438,7 +438,7 @@ export default function Page() {
                 <th rowSpan={2} scope="col" aria-sort={ariaSort("pct")} className={`w-[190px] ${th}`} title="รายได้สะสมในรอบ · % = จริง ÷ เป้า">{sortBtn("pct", "รายได้ เป้า / จริง (%)")}</th>
                 <th rowSpan={2} scope="col" aria-sort={ariaSort("delta")} className={`hidden ${SHOW.delta} w-[110px] ${th}`} title="ยอดจริง − เป้า">{sortBtn("delta", "ขาด/เกิน ฿")}</th>
                 <th rowSpan={2} scope="col" aria-sort={ariaSort("q")} className={`hidden ${SHOW.q} w-[160px] ${th}`} title="คิว โม่ใหญ่ (โม่เล็กกับ UMO ไม่นับ Q)">{sortBtn("q", "Q เป้า / จริง (%)")}</th>
-                <th rowSpan={2} scope="col" aria-sort={ariaSort("trips")} className={`hidden ${SHOW.days} w-[150px] ${th}`} title={`เป้า ${TRIPS_PER_DAY} เที่ยวต่อวันทำงาน · นับตั๋วสถานะปกติที่เป็นงานวิ่ง (ไม่นับค่าโอนย้าย ชดเชยเชื้อเพลิง บรรทัดเหมา)`}>{sortBtn("trips", "เที่ยว เป้า / จริง (%)")}</th>
+                <th rowSpan={2} scope="col" aria-sort={ariaSort("trips")} className={`hidden ${SHOW.days} w-[150px] ${th}`} title={`เป้า ${TRIPS_PER_DAY} เที่ยวต่อวัน × วันในช่วง (วันซ่อมก็นับ) · นับตั๋วสถานะปกติที่เป็นงานวิ่ง (ไม่นับค่าโอนย้าย ชดเชยเชื้อเพลิง บรรทัดเหมา)`}>{sortBtn("trips", "เที่ยว เป้า / จริง (%)")}</th>
                 <th colSpan={DAYS.length} scope="colgroup" className={`hidden ${SHOW.days} border border-gray-200 dark:border-white/10 px-2 pt-1.5 pb-1 text-center font-medium`}>สถานะวันทำงาน</th>
               </tr>
               <tr>

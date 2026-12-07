@@ -389,9 +389,11 @@ export type DailyDoc = {
   fleet: string; truck_type?: string | null; plant: string; owner?: "company" | "partner"; truck_no?: string | null
   trips: number; tickets: number; q: number; rev: number; unpriced_trips: number
   tgt_rev_cal: number; tgt_rev_work: number; tgt_q_cal: number; tgt_q_work: number
+  /** monthly ÷ 27 on every day the truck is in, worked or not (user 7/12/69: "วันซ่อมนับเป้าด้วย") · absent before the 7/12 rebuild */
+  tgt_rev_day?: number; tgt_q_day?: number
 }
 export const DAILY_FIELDS = ["plate", "date", "month", "day_type", "work_frac", "fleet", "truck_type", "plant", "owner", "truck_no", "trips",
-  "tickets", "q", "rev", "unpriced_trips", "tgt_rev_cal", "tgt_rev_work", "tgt_q_cal", "tgt_q_work"] as const
+  "tickets", "q", "rev", "unpriced_trips", "tgt_rev_cal", "tgt_rev_work", "tgt_q_cal", "tgt_q_work", "tgt_rev_day", "tgt_q_day"] as const
 export const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
 // ── one truck's days and tickets (row detail, user 7/12/69: "คลิกแถวแล้วเห็นข้อมูลรายละเอียดจากตั๋วและวันทำงาน") ──
@@ -457,8 +459,10 @@ export function rangeTrucks(daily: DailyDoc[], from: string, to: string): RoundD
     const work = sum("work_frac"), lost = g.length - work
     const days: Days = { work: r2(work), lost: r2(lost), repair: n("repair"), leave: n("leave"), idle: n("idle"), recruit: n("recruit"), no_status: n("none") }
     const cause = CAUSES.reduce((a, c) => (days[c[0]] > days[a[0]] ? c : a))
-    // round target = monthly ÷ 27 × days actually worked (user 7/12/69), same as the build job
-    const rev = sum("rev"), q = sum("q"), trw = sum("tgt_rev_work"), tqw = sum("tgt_q_work"), tr = trw, tq = tqw
+    // round target = monthly ÷ 27 × every day in the range, repair days too (user 7/12/69), same as the build job
+    const rev = sum("rev"), q = sum("q"), trw = sum("tgt_rev_work"), tqw = sum("tgt_q_work")
+    const hasDay = g.some((d) => d.tgt_rev_day != null)
+    const tr = hasDay ? sum("tgt_rev_day") : trw, tq = hasDay ? sum("tgt_q_day") : tqw
     const types = g.map((d) => d.truck_type).filter(Boolean) as string[]
     out.push({
       _id: `range|${from}|${to}|${plate}`, month: to.slice(0, 7), round: "r4", level: "truck", owner_scope: "all", key: plate,
@@ -539,7 +543,7 @@ export function targetMix(trucks: RoundDoc[], metric: MixMetric = "rev"): { coun
 }
 
 // ── trucks by % of target, in ranges (user 6/12/69: "แสดงเป็นช่วงคันที่ ผ่านและไม่ผ่าน") ──
-// target is the round's target counted up to the data day (rev_round / q_round = monthly ÷ 27 × work days; days via workDayTarget).
+// target is the round's target counted up to the data day (rev_round / q_round = monthly ÷ 27 × every day in the period; days via workDayTarget).
 // ผ่าน = ≥ 95% for รายได้ / คิว (same as ถึงเป้า), ≥ 100% for วันทำงาน (user: "ถึง 27 / ไม่ถึง 27")
 export type Band = { k: string; label: string; pass: boolean; color: string; count: number; byCause: Record<string, number> }
 export const passLine = (m: MixMetric) => (m === "days" ? 1 : 0.95)
@@ -712,8 +716,9 @@ export function fillSeq(rows: RoundDoc[], daily: Pick<DailyDoc, "plate" | "date"
 
 // ── trip target (user 6/12/69: "เพิ่มเป้า เที่ยวงาน วันละ 4 เที่ยว") — per working day, so repair / leave days don't count ──
 export const TRIPS_PER_DAY = 4
-export const tripTarget = (d: Pick<RoundDoc, "days">) => (d.days.work ?? 0) * TRIPS_PER_DAY
-export const tripPct = (d: Pick<RoundDoc, "days" | "actual">) => { const t = tripTarget(d); return t > 0 ? d.actual.trips / t : null }
+// trips target = 4 a day × every day in the period, like revenue and Q (user 7/12/69: "คิว และเที่ยวงานคิดตามนี้")
+export const tripTarget = (d: Pick<RoundDoc, "cal_days">) => (d.cal_days ?? 0) * TRIPS_PER_DAY
+export const tripPct = (d: Pick<RoundDoc, "cal_days" | "actual">) => { const t = tripTarget(d); return t > 0 ? d.actual.trips / t : null }
 
 
 // ── overall target from the budget sheet (user 6/12/69: "ตัวเลขต้องโชว์ อิงจาก target ตรงนี้เป็นหลักเสมอ") ──
