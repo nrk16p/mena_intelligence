@@ -14,7 +14,7 @@ import { TruckDetailCard } from "./truck-detail"
 import { AlertsCard, KpiCards } from "./overview"
 import { Causes, Distribution, FleetTarget, Productivity } from "./charts"
 import { StatusChart } from "./status-chart"
-import { CARD, Field, MUTED, NUM, Seg, TONE_HEX, TONE_ICON, TONE_TXT, pctTxt, type Tone } from "./ui"
+import { CARD, Field, MUTED, NUM, Seg, STATUS_HEX, TONE_HEX, TONE_ICON, TONE_TXT, pctTxt, type Tone } from "./ui"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 
 /**
@@ -166,6 +166,8 @@ export default function Page() {
   const [size, setSize] = useState<TruckSize>("all")
   const [tones, setTones] = useState<string[]>([])
   const [focus, setFocus] = useState<Focus | null>(null)
+  // trucks with at least one day of a reason (user 7/12/69: "Filter ตามสาเหตุ เช่น วันลา วันว่าง OP วันซ่อม"); several = any of them
+  const [causes, setCauses] = useState<DayKey[]>([])
   const [q, setQ] = useState("")
   const [openRow, setOpenRow] = useState<FlatRow | null>(null)
   const closeCard = useCallback(() => setOpenRow(null), [])
@@ -201,19 +203,33 @@ export default function Page() {
   const base = useMemo(() => (card ? flatRows(card.rows, { ...f, tones: [] }) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [card, f.owner, fl, pl, q, size])
+  // how many trucks the table would show for each reason, after the other table filters
+  const causeCount = useMemo(() => {
+    const n = {} as Record<string, number>
+    for (const r of base) {
+      if ((tones.length && !tones.includes(pctTone(r.doc.pct.rev_cum))) || (focus && !inFocus(r.doc, focus))) continue
+      for (const c of DAYS) if (c.cause && r.doc.days[c.k] > 0) n[c.k] = (n[c.k] ?? 0) + 1
+    }
+    return n
+  }, [base, tones, focus])
+  const toggleCause = (k: DayKey) => setCauses((x) => {
+    const next = x.includes(k) ? x.filter((y) => y !== k) : [...x, k]
+    if (next.length === 1) setSort({ k: next[0], dir: -1 }) // most days of that reason first
+    return next
+  })
   const tierCount = useMemo(() => {
     const n = { bad: 0, warn: 0, good: 0 } as Record<string, number>
     for (const r of base) { const t = pctTone(r.doc.pct.rev_cum); if (t in n) n[t]++ }
     return n
   }, [base])
   const rows = useMemo(() => {
-    const list = base.filter((r) => (!tones.length || tones.includes(pctTone(r.doc.pct.rev_cum))) && (!focus || inFocus(r.doc, focus)))
+    const list = base.filter((r) => (!tones.length || tones.includes(pctTone(r.doc.pct.rev_cum))) && (!focus || inFocus(r.doc, focus)) && (!causes.length || causes.some((k) => r.doc.days[k] > 0)))
     const by = SORTERS[sort.k]
     return list.sort((a, b) => {
       const x = by(a), y = by(b)
       return (typeof x === "string" ? x.localeCompare(String(y), "th") : x - (y as number)) * sort.dir
     })
-  }, [base, tones, focus, sort])
+  }, [base, tones, focus, causes, sort])
   const filtered = !!(fl || pl || owner !== "all" || size !== "all")
   // charts and cards: the trucks the page filters leave (search and table chips stay with the table)
   const onScreen = useMemo(() => (card ? filteredTrucks(card.rows, { ...f, q: "", tones: [] }) : []),
@@ -252,7 +268,7 @@ export default function Page() {
     return () => ro.disconnect()
   }, [card])
   const perPage = pageSize === "fit" ? fitRows : Number(pageSize)
-  const pageKey = JSON.stringify([card?.month, card?.round, card?.range, f.owner, fl, pl, tones, focus, q, size, sort, perPage])
+  const pageKey = JSON.stringify([card?.month, card?.round, card?.range, f.owner, fl, pl, tones, focus, causes, q, size, sort, perPage])
   const [pg, setPg] = useState({ k: "", n: 0 })
   const pages = Math.max(1, Math.ceil(rows.length / perPage))
   const page = pg.k === pageKey ? Math.min(pg.n, pages - 1) : 0
@@ -266,7 +282,7 @@ export default function Page() {
     else setQ(s.value)
   }
   const clearAll = () => { setFleet(""); setPlant(""); setOwner("all"); setSize("all") }
-  const clearTable = () => { setTones([]); setQ(""); setFocus(null) }
+  const clearTable = () => { setTones([]); setQ(""); setFocus(null); setCauses([]) }
   const pickFocus = (x: Focus) => {
     setFocus(x); setTones([]); setQ(""); setSort(FOCUS_SORT[x])
     requestAnimationFrame(() => document.getElementById("vehicles")?.scrollIntoView({ behavior: "smooth", block: "start" }))
@@ -432,7 +448,20 @@ export default function Page() {
                     <button type="button" aria-label="เลิกกรองเรื่องนี้" onClick={() => setFocus(null)} className="rounded-full p-0.5 hover:bg-blue-100 dark:hover:bg-white/10"><X className="size-3.5" /></button>
                   </span>
                 )}
-                {(tones.length > 0 || focus || q) && <button type="button" onClick={clearTable} className="h-8 px-2 text-[13px] font-semibold text-blue-700 hover:underline dark:text-blue-300">ล้างทั้งหมด</button>}
+                {(tones.length > 0 || focus || q || causes.length > 0) && <button type="button" onClick={clearTable} className="h-8 px-2 text-[13px] font-semibold text-blue-700 hover:underline dark:text-blue-300">ล้างทั้งหมด</button>}
+              </div>
+              <div className="flex flex-wrap items-center gap-2" role="group" aria-label="สาเหตุที่รถไม่ได้วิ่ง">
+                <span className={`text-[12px] font-medium ${MUTED}`}>สาเหตุ</span>
+                {DAYS.filter((c) => c.cause).map((c) => {
+                  const on = causes.includes(c.k)
+                  const code = { repair: "R", leave: "L", idle: "I", recruit: "S", no_status: "N" }[c.k as string] ?? "N"
+                  return (
+                    <button key={c.k} type="button" aria-pressed={on} onClick={() => toggleCause(c.k)} title={`รถที่มี${c.h}อย่างน้อย 1 วัน`}
+                      className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[13px] ${on ? "border-slate-900 bg-slate-900 text-white dark:border-white dark:bg-white dark:text-slate-900" : "border-slate-200 hover:bg-slate-50 dark:border-white/10 dark:hover:bg-white/5"}`}>
+                      <span className="size-2 rounded-sm" style={{ background: STATUS_HEX[code] }} />{c.h} <span className="opacity-70" style={NUM}>{fmtNum(causeCount[c.k] ?? 0)}</span>
+                    </button>
+                  )
+                })}
               </div>
             </div>
             <div ref={tableBox} className={`overflow-x-auto border-t border-slate-200 dark:border-white/10 ${loading ? "opacity-60" : ""}`}>
