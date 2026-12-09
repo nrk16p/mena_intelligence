@@ -8,6 +8,7 @@ import { ChevronLeft, ChevronRight, RefreshCw } from "lucide-react"
 import AgeSplitTab from "./AgeSplitTab"
 import CheckTab from "./CheckTab"
 import FleetBudgetTab from "./FleetBudgetTab"
+import TirePmTab from "./TirePmTab"
 import fleetBudget from "./fleet-budget-2569.json"
 import { ClosedMonth, FragmentRows, PivotHead, PivotLine, sumCell, type Cell } from "./PivotLine"
 import { TIER, TierLegend } from "./UsageMeter"
@@ -92,7 +93,7 @@ export default function BudgetControlPage() {
   const [data, setData] = useState<Snapshot | null>(null)
   const [state, setState] = useState<"loading" | "ok" | "error">("loading")
   const [error, setError] = useState("")
-  const [tab, setTab] = useState<"overview" | "prs" | "check" | "age" | "fleet">("overview")
+  const [tab, setTab] = useState<"overview" | "tirepm" | "prs" | "check" | "age" | "fleet">("overview")
   const [view, setView] = useState<"group" | "fleet" | "vs">("group")
   const { data: session } = useSession()
   const bi = isBiUser(session?.user?.email) // BI preview: new views only for the BI team until opened to everyone
@@ -215,7 +216,7 @@ export default function BudgetControlPage() {
           <nav aria-label="มุมมอง" className="overflow-x-auto border-b border-gray-200 dark:border-white/10">
             <div role="tablist" className="flex min-w-max items-end gap-6 px-1">
               {([
-                ["ภาพรวม", [["overview", "งบคงเหลือ", null], ["prs", "รายการ PR", null]]],
+                ["ภาพรวม", [["overview", "งบคงเหลือ", null], ["tirepm", "ยาง / PM", null], ["prs", "รายการ PR", null]]],
                 ["ขาซื้อ · PR", [["check", "เช็กงบจากเลข PR", "check"]]],
                 ["ตั้งงบ", [["age", "ปันตามอายุรถ", null], ["fleet", "งบรายฟลีท", "bi"]]],
               ] as const).map(([cap, all], gi) => [cap, all.filter((it) => (it[2] === "bi" ? bi : it[2] === "check" ? canCheck : true)), gi] as const).filter(([, items]) => items.length).map(([cap, items, gi]) => (
@@ -252,6 +253,9 @@ export default function BudgetControlPage() {
               lines={{ wd: data.wd_lines, dd: data.dd_open_lines, approved: data.approved_prs, pending: data.pending_prs }} />
           )}
           {tab === "overview" && <TierLegend />}
+          {tab === "tirepm" && <TirePmTab rows={data.rows} groupIds={BRANCH_GROUPS[data.branch] ?? ["ML", "MS"]} groupName={(g) => TRAILER_NAME[g] ?? g}
+            pending={data.pending_prs} approved={data.approved_prs} next={closedNext} />}
+          {tab === "tirepm" && <TierLegend />}
           {tab === "prs" && <PrListTab pending={data.pending_prs} approved={data.approved_prs} groupLabel={(g) => GROUP_LABEL[g] ?? g} next={closedNext} />}
           {tab === "check" && canCheck && <CheckTab />}
           {tab === "age" && <AgeSplitTab branch={data.branch} />}
