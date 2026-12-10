@@ -27,9 +27,9 @@ export function TruckDetailCard({ doc, plate, label, owner, from, to, onClose }:
   }, [onClose])
   const d = doc
   const stats: [string, string, number | null, string?][] = [
-    ["รายได้", `จริง ${fmtNum(d.actual.rev)} / เป้า ${fmtNum(d.target.rev_round)}`, d.pct.rev_cum],
-    ...(noQTruck(d) ? [] : [["Q", `จริง ${fmtNum(d.actual.q, 1)} / เป้า ${fmtNum(d.target.q_round)}`, d.pct.q_cum] as [string, string, number | null]]),
-    ["เที่ยว", `จริง ${fmtNum(d.actual.trips)} / เป้า ${fmtNum(tripTarget(d))}`, tripPct(d)],
+    ["รายได้", `ทำได้ ${fmtNum(d.actual.rev)} / เป้า ${fmtNum(d.target.rev_round)}`, d.pct.rev_cum],
+    ...(noQTruck(d) ? [] : [["Q", `ทำได้ ${fmtNum(d.actual.q, 1)} / เป้า ${fmtNum(d.target.q_round)}`, d.pct.q_cum] as [string, string, number | null]]),
+    ["เที่ยว", `ทำได้ ${fmtNum(d.actual.trips)} / เป้า ${fmtNum(tripTarget(d))}`, tripPct(d)],
     ["วันทำงาน", fmtNum(d.days.work, d.days.work % 1 ? 1 : 0), null, `เสีย ${fmtNum(d.days.lost, d.days.lost % 1 ? 1 : 0)} วัน`],
   ]
   return (

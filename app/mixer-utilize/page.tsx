@@ -70,7 +70,7 @@ function PctCell({ p, target, actual, dec = 0, star }: { p: number | null; targe
       </div>
       <span className="block h-1 rounded-full bg-slate-100 dark:bg-white/10"><span className="block h-1 rounded-full" style={{ width: `${Math.min(1, p ?? 0) * 100}%`, background: TONE_HEX[tone] }} /></span>
       {/* which number is which, spelled out (user 10/12/69: "ระบุให้ชัดว่าตรงไหนเป้า อันไหนตัวเลขจริง") */}
-      <span className="text-[11px] leading-tight"><span className={MUTED}>จริง</span> <b className="font-semibold">{fmtNum(actual, dec)}</b></span>
+      <span className="text-[11px] leading-tight"><span className={MUTED}>ทำได้</span> <b className="font-semibold">{fmtNum(actual, dec)}</b></span>
       <span className={`text-[11px] leading-tight ${MUTED}`}>เป้า {target ? fmtNum(target, dec) : "—"}</span>
     </div>
   )
@@ -384,8 +384,8 @@ export default function Page() {
 
   const exportXlsx = () => {
     if (!card) return
-    const head = ["Fleet", "แพล้นท์", "เลขรถ", "ทะเบียน", "บริษัท/ร่วม", "รายได้ เป้า (฿)", "รายได้ จริง (฿)", "% รายได้", "ขาด/เกิน (฿)",
-      "Q เป้า", "Q จริง", "% Q", ...DAYS.map((c) => c.h), "เที่ยวงาน เป้า", "เที่ยวงาน จริง", "% เที่ยว", "สถานะล่าสุด", "ที่มา / ตั้งแต่"]
+    const head = ["Fleet", "แพล้นท์", "เลขรถ", "ทะเบียน", "บริษัท/ร่วม", "รายได้ เป้า (฿)", "รายได้ ทำได้ (฿)", "% รายได้", "ขาด/เกิน (฿)",
+      "Q เป้า", "Q ทำได้", "% Q", ...DAYS.map((c) => c.h), "เที่ยวงาน เป้า", "เที่ยวงาน ทำได้", "% เที่ยว", "สถานะล่าสุด", "ที่มา / ตั้งแต่"]
     const body = rows.map((r) => {
       const d = r.doc
       return [d.fleet ?? "", d.plant ?? "", d.truck_no ?? "", d.plate ?? "", r.owner ?? "",
@@ -544,10 +544,10 @@ export default function Page() {
                     <th rowSpan={2} scope="col" className={th}><span className="sr-only">ดูรายละเอียด</span></th>
                   </tr>
                   <tr>
-                    <th scope="col" aria-sort={ariaSort("pct")} className={th} title="รายได้สะสมในช่วง · % = จริง ÷ เป้า">{sortBtn("pct", "รายได้ % เป้า")}</th>
+                    <th scope="col" aria-sort={ariaSort("pct")} className={th} title="รายได้สะสมในช่วง · % = ทำได้ ÷ เป้า">{sortBtn("pct", "รายได้ % เป้า")}</th>
                     <th scope="col" aria-sort={ariaSort("q")} className={`hidden ${SHOW.q} ${th}`} title="คิว โม่ใหญ่ (โม่เล็กกับ UMO ไม่นับ Q)">{sortBtn("q", "Q % เป้า")}</th>
                     <th scope="col" aria-sort={ariaSort("trips")} className={`hidden ${SHOW.trips} ${th}`} title={`เป้า ${TRIPS_PER_DAY} เที่ยวต่อวัน × วันในช่วง (วันซ่อมก็นับ) · นับตั๋วปกติที่เป็นงานวิ่ง`}>{sortBtn("trips", "เที่ยว % เป้า")}</th>
-                    <th scope="col" aria-sort={ariaSort("work")} className={`hidden ${SHOW.trips} ${th}`} title="วันทำงานในช่วง เทียบเป้าวันทำงาน · % = จริง ÷ เป้า">{sortBtn("work", "วันทำงาน % เป้า")}</th>
+                    <th scope="col" aria-sort={ariaSort("work")} className={`hidden ${SHOW.trips} ${th}`} title="วันทำงานในช่วง เทียบเป้าวันทำงาน · % = ทำได้ ÷ เป้า">{sortBtn("work", "วันทำงาน % เป้า")}</th>
                     <th scope="col" aria-sort={ariaSort("latest")} className={`hidden ${SHOW.trips} ${th} !px-2`} title={atms?.at ? `สถานะตอนนี้จาก ATMS ณ ${ddmm(atms.at)}` : "สถานะของวันล่าสุดที่มีสถานะ"}>{sortBtn("latest", "สถานะล่าสุด")}</th>
                     {LOST_DAYS.map((c) => (
                       <th key={c.k} scope="col" aria-sort={ariaSort(c.k)} className={`hidden ${SHOW.days} ${th} w-[58px] !whitespace-normal !px-2 !pt-1 text-right text-[11px] leading-tight`}>{sortBtn(c.k, c.h)}</th>

@@ -142,15 +142,15 @@ export function TargetCards({ rev, q, groups, perDay, budget, onFocus, prev }: {
   const pd = Object.fromEntries(perDay.map((x) => [x.k, x]))
   const div = (a: number, b: number) => (b > 0 ? a / b : null)
   const trips = sum((t) => t.trips), tripT = sum((t) => t.tripT), work = sum((t) => t.workDays), workT = sum((t) => t.workT), trucks = sum((t) => t.trucks)
-  const perTxt = (x: PerDay | undefined, dec: number, unit: string) => (x?.value == null ? "—" : `จริง ${fmtNum(x.value, dec)} / เป้า ${x.target == null ? "—" : fmtNum(x.target, dec)} ${unit}`)
+  const perTxt = (x: PerDay | undefined, dec: number, unit: string) => (x?.value == null ? "—" : `ทำได้ ${fmtNum(x.value, dec)} / เป้า ${x.target == null ? "—" : fmtNum(x.target, dec)} ${unit}`)
   const cards: TargetCardData[] = [
-    { k: "rev", label: "รายได้", p: div(rev.actual, rev.target), gap: rev.target - rev.actual, gapTxt: (v) => `${fmtMoney(v)} บาท`, main: `จริง ${fmtMoney(rev.actual)} / เป้า${budget ? "งบ" : ""} ${fmtMoney(rev.target)} บาท`,
+    { k: "rev", label: "รายได้", p: div(rev.actual, rev.target), gap: rev.target - rev.actual, gapTxt: (v) => `${fmtMoney(v)} บาท`, main: `ทำได้ ${fmtMoney(rev.actual)} / เป้า${budget ? "งบ" : ""} ${fmtMoney(rev.target)} บาท`,
       per: `${perTxt(pd.rev, 0, "บาท")} ต่อคันต่อวันวิ่ง`, pass: pass("rev"), now: rev.actual, was: prev?.rev, fmt: fmtMoney },
-    { k: "q", label: "คิว", p: div(q.actual, q.target), gap: q.target - q.actual, gapTxt: (v) => `${fmtNum(v)} คิว`, main: `จริง ${fmtNum(q.actual)} / เป้า ${fmtNum(q.target)} คิว`, per: `${perTxt(pd.q, 1, "คิว")} ต่อคันต่อวันวิ่ง`, pass: pass("q"), now: q.actual, was: prev?.q, fmt: (v) => fmtNum(v) },
-    { k: "trips", label: "เที่ยว", p: div(trips, tripT), gap: tripT - trips, gapTxt: (v) => `${fmtNum(v)} เที่ยว`, main: `จริง ${fmtNum(trips)} / เป้า ${fmtNum(tripT)} เที่ยว`,
-      per: `จริง ${pd.trips?.value == null ? "—" : fmtNum(pd.trips.value, 1)} / เป้า ${fmtNum(TRIPS_PER_DAY, 1)} เที่ยว ต่อคันต่อวันวิ่ง`, pass: pass("trips"), link: { label: "ดูรถเที่ยวต่ำ", focus: "lowtrips" }, now: trips, was: prev?.trips, fmt: (v) => fmtNum(v) },
-    { k: "days", label: "วันทำงาน", p: div(work, workT), gap: workT - work, gapTxt: (v) => `${fmtNum(v, 1)} คัน·วัน`, main: `จริง ${fmtNum(work, 1)} / เป้า ${fmtNum(workT, 1)} คัน·วัน`,
-      per: `จริง ${trucks ? fmtNum(work / trucks, 1) : "—"} / เป้า ${trucks ? fmtNum(workT / trucks, 1) : "—"} วัน ต่อคัน`, pass: pass("days"), link: { label: "ดูรถวันทำงานต่ำ", focus: "lowwork" }, now: work, was: prev?.work, fmt: (v) => fmtNum(v, 1) },
+    { k: "q", label: "คิว", p: div(q.actual, q.target), gap: q.target - q.actual, gapTxt: (v) => `${fmtNum(v)} คิว`, main: `ทำได้ ${fmtNum(q.actual)} / เป้า ${fmtNum(q.target)} คิว`, per: `${perTxt(pd.q, 1, "คิว")} ต่อคันต่อวันวิ่ง`, pass: pass("q"), now: q.actual, was: prev?.q, fmt: (v) => fmtNum(v) },
+    { k: "trips", label: "เที่ยว", p: div(trips, tripT), gap: tripT - trips, gapTxt: (v) => `${fmtNum(v)} เที่ยว`, main: `ทำได้ ${fmtNum(trips)} / เป้า ${fmtNum(tripT)} เที่ยว`,
+      per: `ทำได้ ${pd.trips?.value == null ? "—" : fmtNum(pd.trips.value, 1)} / เป้า ${fmtNum(TRIPS_PER_DAY, 1)} เที่ยว ต่อคันต่อวันวิ่ง`, pass: pass("trips"), link: { label: "ดูรถเที่ยวต่ำ", focus: "lowtrips" }, now: trips, was: prev?.trips, fmt: (v) => fmtNum(v) },
+    { k: "days", label: "วันทำงาน", p: div(work, workT), gap: workT - work, gapTxt: (v) => `${fmtNum(v, 1)} คัน·วัน`, main: `ทำได้ ${fmtNum(work, 1)} / เป้า ${fmtNum(workT, 1)} คัน·วัน`,
+      per: `ทำได้ ${trucks ? fmtNum(work / trucks, 1) : "—"} / เป้า ${trucks ? fmtNum(workT / trucks, 1) : "—"} วัน ต่อคัน`, pass: pass("days"), link: { label: "ดูรถวันทำงานต่ำ", focus: "lowwork" }, now: work, was: prev?.work, fmt: (v) => fmtNum(v, 1) },
   ]
   return (
     <div className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr))]">
