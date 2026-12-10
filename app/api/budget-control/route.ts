@@ -5,6 +5,8 @@ import { getUserPermissions } from "@/lib/permissions"
 import clientPromise from "@/lib/mongo"
 import { budgetBranches, budgetScope, canCheckPr, resolveBranch, snapshotForViewer } from "@/lib/budget-access"
 import { isBiUser } from "@/lib/bi"
+import { isClosedMonth } from "@/lib/budget-check"
+import { ytdRows } from "@/lib/budget-ytd"
 
 // ควบคุมงบประมาณ: reads the snapshot the mena-backend-services job `budget-control` writes every hour
 // (analytics.budget_control_snapshots, one doc per branch × month). Nothing is computed here.
@@ -33,7 +35,16 @@ export async function GET(req: NextRequest) {
     // non-BI users get only what their view shows (see snapshotForViewer)
     const bi = isBiUser(session.user?.email)
     const data = snapshotForViewer(doc, bi)
-    return NextResponse.json({ success: true, branch, branches, scope: budgetScope(allowedGroups), canCheck: canCheckPr(allowedGroups, bi), months: months.map((m) => m.month), data })
+    // สะสมทั้งปี: the group × category rows of January → the picked month (rows are open to every viewer of the page)
+    const yearDocs = pick
+      ? await col
+        .find({ branch, month: { $gte: `${pick.slice(0, 4)}-01`, $lte: pick } }, { projection: { _id: 0, month: 1, rows: 1 } })
+        .limit(12)
+        .maxTimeMS(10000)
+        .toArray()
+      : []
+    const ytd = pick ? ytdRows(yearDocs as unknown as Parameters<typeof ytdRows>[0], pick, (m) => isClosedMonth(m)) : null
+    return NextResponse.json({ success: true, branch, branches, scope: budgetScope(allowedGroups), canCheck: canCheckPr(allowedGroups, bi), months: months.map((m) => m.month), data, ytd })
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : "Internal Server Error"
     console.error("budget-control API error:", error)

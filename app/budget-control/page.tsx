@@ -8,7 +8,8 @@ import { ChevronLeft, ChevronRight, RefreshCw } from "lucide-react"
 import AgeSplitTab from "./AgeSplitTab"
 import CheckTab from "./CheckTab"
 import FleetBudgetTab from "./FleetBudgetTab"
-import TirePmTab from "./TirePmTab"
+import TirePmTab, { YtdTitle } from "./TirePmTab"
+import type { Ytd } from "@/lib/budget-ytd"
 import fleetBudget from "./fleet-budget-2569.json"
 import { ClosedMonth, FragmentRows, PivotHead, PivotLine, sumCell, type Cell } from "./PivotLine"
 import { TIER, TierLegend } from "./UsageMeter"
@@ -78,7 +79,8 @@ const hhmm = (d: Date | null) => (d ? d.toLocaleString("th-TH", { timeZone: "Asi
 const dayTime = (d: Date | null) => (d ? d.toLocaleString("th-TH", { timeZone: "Asia/Bangkok", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—")
 const ageH = (d: Date | null) => (d ? (Date.now() - d.getTime()) / 3600_000 : Infinity)
 
-const sumCells = (rows: Row[]): Cell => rows.reduce((a, r) => ({ budget: a.budget + r.budget, wd: a.wd + r.wd, dd: a.dd + r.dd_open, pr: a.pr + r.pr_open + (r.pr_carry ?? 0), pend: a.pend + r.pr_pending, carry: (a.carry ?? 0) + (r.pr_carry ?? 0), out: (a.out ?? 0) + (r.out ?? 0) }), { budget: 0, wd: 0, dd: 0, pr: 0, pend: 0, carry: 0, out: 0 })
+type PivotRow = Pick<Row, "group" | "budget" | "wd" | "dd_open" | "pr_open" | "pr_pending" | "pr_carry" | "out"> & { category: string }
+const sumCells = (rows: PivotRow[]): Cell => rows.reduce((a, r) => ({ budget: a.budget + r.budget, wd: a.wd + r.wd, dd: a.dd + r.dd_open, pr: a.pr + r.pr_open + (r.pr_carry ?? 0), pend: a.pend + r.pr_pending, carry: (a.carry ?? 0) + (r.pr_carry ?? 0), out: (a.out ?? 0) + (r.out ?? 0) }), { budget: 0, wd: 0, dd: 0, pr: 0, pend: 0, carry: 0, out: 0 })
 
 // ── Page ───────────────────────────────────────────────────────
 export default function BudgetControlPage() {
@@ -99,6 +101,7 @@ export default function BudgetControlPage() {
   const bi = isBiUser(session?.user?.email) // BI preview: new views only for the BI team until opened to everyone
   const [srcOpen, setSrcOpen] = useState(false)
   const [reload, setReload] = useState(0)
+  const [ytd, setYtd] = useState<Ytd | null>(null)
   // the morning LINE post links to ?view=vs (user 3/12/69): open straight on ตาม VS
   useEffect(() => {
     const v = new URLSearchParams(window.location.search).get("view")
@@ -123,6 +126,7 @@ export default function BudgetControlPage() {
         // no snapshot for this month yet (e.g. the 1st before 07:25): show the newest one instead
         if (!j.data && j.months?.length && !j.months.includes(month)) { setMonth(j.months[0]); return }
         setData(closeMonth(dropOutside(j.data)))
+        setYtd(j.ytd ? { ...j.ytd, rows: j.ytd.rows.filter((r: { group: string }) => r.group !== "อื่น") } : null)
         setState("ok")
       })
       .catch((e: Error) => { if (alive) { setError(e.message); setState("error") } })
@@ -247,6 +251,12 @@ export default function BudgetControlPage() {
             </div>
           )}
           {tab === "overview" && (shown === "group" || (!bi && shown !== "vs")) && <Pivot rows={data.rows} />}
+          {tab === "overview" && (shown === "group" || (!bi && shown !== "vs")) && ytd && ytd.months.length > 0 && (
+            <section aria-label="สะสมทั้งปี" className="grid gap-2">
+              <YtdTitle ytd={ytd} label={monthLabel} />
+              <Pivot rows={ytd.rows} />
+            </section>
+          )}
           {tab === "overview" && bi && shown === "fleet" && <FleetPivot cells={data.by_fleet} month={data.month} groupIds={BRANCH_GROUPS[data.branch] ?? ["ML", "MS"]} />}
           {tab === "overview" && shown === "vs" && (
             <VsPivot cells={data.by_fleet} month={data.month} bi={bi} closed={closedNext !== null}
@@ -254,7 +264,7 @@ export default function BudgetControlPage() {
           )}
           {tab === "overview" && <TierLegend />}
           {tab === "tirepm" && <TirePmTab rows={data.rows} groupIds={BRANCH_GROUPS[data.branch] ?? ["ML", "MS"]} groupName={(g) => TRAILER_NAME[g] ?? g}
-            pending={data.pending_prs} approved={data.approved_prs} next={closedNext} />}
+            pending={data.pending_prs} approved={data.approved_prs} next={closedNext} ytd={ytd} monthLabel={monthLabel} />}
           {tab === "tirepm" && <TierLegend />}
           {tab === "prs" && <PrListTab pending={data.pending_prs} approved={data.approved_prs} groupLabel={(g) => GROUP_LABEL[g] ?? g} next={closedNext} />}
           {tab === "check" && canCheck && <CheckTab />}
@@ -309,7 +319,10 @@ function SourcePanel({ data, computed }: { data: Snapshot; computed: Date | null
 }
 
 function Summary({ data, next }: { data: Snapshot; next: string | null }) {
-  const c = sumCells(data.rows.filter((r) => r.group.endsWith("บริษัท")))
+  // รถร่วมไม่มีงบของตัวเอง ยอดที่ใช้หักจากงบรถบริษัทด้วย (user 10/12/69)
+  const c = sumCells(data.rows)
+  const p = sumCells(data.rows.filter((r) => r.group.endsWith("ร่วม")))
+  const partner = p.wd + p.dd + p.pr
   const used = c.wd + c.dd + c.pr
   const rem = c.budget - used
   const pct = c.budget ? used / c.budget : 0
@@ -317,10 +330,10 @@ function Summary({ data, next }: { data: Snapshot; next: string | null }) {
   const w = (v: number) => `${(v / scale) * 100}%`
   const budgetAt = (c.budget / scale) * 100
   return (
-    <section aria-label="สรุปรถบริษัท" className="space-y-4 rounded-xl border border-gray-200 bg-white p-5 dark:border-white/8 dark:bg-[#0d0f18]">
+    <section aria-label="สรุปรถบริษัทและรถร่วม" className="space-y-4 rounded-xl border border-gray-200 bg-white p-5 dark:border-white/8 dark:bg-[#0d0f18]">
       <div className="flex flex-wrap items-end gap-x-12 gap-y-4">
         <div title={next ? "งบ − ตัดจ่ายแล้ว (WD)" : "งบ − ตัดจ่ายแล้ว − รับของแล้วรอเบิก − PR อนุมัติ (ยังไม่รับของ)"}>
-          <p className="text-[13px] text-gray-500 dark:text-gray-400">คงเหลือ · รถบริษัท {data.branch === "สสบ" ? "เทรลเลอร์ + ตู้เย็น" : "ML+MS"}</p>
+          <p className="text-[13px] text-gray-500 dark:text-gray-400">คงเหลือ · รถบริษัท + รถร่วม {data.branch === "สสบ" ? "เทรลเลอร์ + ตู้เย็น" : "ML+MS"}</p>
           <p className={`text-[40px] font-bold leading-tight ${rem < 0 ? "text-red-700 dark:text-red-400" : "text-gray-900 dark:text-white"}`}>{fmt(rem)}</p>
           <p className="text-[13px] text-gray-600 dark:text-gray-300">
             ใช้ <strong className={TIER[usageTier(pct * 100)].ink}>{Math.round(pct * 100)}%</strong>
@@ -331,10 +344,12 @@ function Summary({ data, next }: { data: Snapshot; next: string | null }) {
           {(next ? [
             ["งบ", short(c.budget), fmt(c.budget), ""],
             ["ตัดจ่ายแล้ว", short(c.wd), fmt(c.wd), ""],
+            ["ในนี้รถร่วม", short(partner), `รถร่วมตัดจ่าย ${fmt(p.wd)} · หักจากงบรถบริษัท`, "text-gray-500 dark:text-gray-400"],
             [`ยกไป ${next}`, short(c.out ?? 0), `ค้างตอนสิ้นเดือน ${fmt(c.out ?? 0)} · ไม่หักเดือนนี้`, "text-gray-500 dark:text-gray-400"],
           ] : [
             ["งบ", short(c.budget), fmt(c.budget), ""],
             ["ใช้ไป", short(used), `ตัดจ่าย ${fmt(c.wd)} + รับของรอเบิก ${fmt(c.dd)} + PR อนุมัติ ${fmt(c.pr)}`, ""],
+            ["ในนี้รถร่วม", short(partner), `รถร่วม: ตัดจ่าย ${fmt(p.wd)} + รับของรอเบิก ${fmt(p.dd)} + PR อนุมัติ ${fmt(p.pr)} · หักจากงบรถบริษัท`, "text-gray-500 dark:text-gray-400"],
             ["PR รออนุมัติ", short(c.pend), fmt(c.pend), "text-amber-700 dark:text-amber-400"],
             ["ถ้าผ่าน", short(rem - c.pend), fmt(rem - c.pend), rem - c.pend < 0 ? "text-red-700 dark:text-red-400" : ""],
           ]).map(([k, v, tip, cls]) => (
@@ -376,7 +391,7 @@ function Legend({ swatch = "", style, thin, children }: { swatch?: string; style
   )
 }
 
-function Pivot({ rows }: { rows: Row[] }) {
+function Pivot({ rows }: { rows: PivotRow[] }) {
   const [closed, setClosed] = useState<Record<string, boolean>>({ "ML|ร่วม": true, "MS|ร่วม": true })
   const groups = GROUP_ORDER.filter((g) => rows.some((r) => r.group === g))
   const company = groups.filter((g) => g.endsWith("บริษัท"))
@@ -399,6 +414,7 @@ function Pivot({ rows }: { rows: Row[] }) {
               </FragmentRows>
             )
           })}
+          {groups.some((g) => g.endsWith("ร่วม")) && <PivotLine label="รวมบริษัท + ร่วม (หักงบรถบริษัท)" c={sumCells(rows)} kind="total" />}
         </tbody>
       </table>
     </div>
