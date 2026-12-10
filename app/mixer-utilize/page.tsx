@@ -59,7 +59,7 @@ const sizeOf = (d: RoundDoc) => (d.truck_type === "MIXS" ? "MS" : "ML")
 const BTN = "inline-flex h-10 items-center gap-2 whitespace-nowrap rounded-lg border px-3.5 text-[14px] font-medium disabled:opacity-40"
 const BTN_2 = `${BTN} border-slate-200 bg-white text-slate-900 hover:bg-slate-50 dark:border-white/10 dark:bg-[#14161f] dark:text-slate-100 dark:hover:bg-white/5`
 
-/** % of target with a slim bar and "เป้า / จริง" under it */
+/** % of target with a slim bar, then จริง and เป้า on their own labelled lines */
 function PctCell({ p, target, actual, dec = 0, star }: { p: number | null; target: number; actual: number; dec?: number; star?: number }) {
   const tone: Tone = pctTone(p)
   return (
@@ -69,7 +69,9 @@ function PctCell({ p, target, actual, dec = 0, star }: { p: number | null; targe
         {star ? <span className="text-[11px] text-amber-700 dark:text-amber-400" title={`รอคิดราคา ${star} เที่ยว`}>*</span> : null}
       </div>
       <span className="block h-1 rounded-full bg-slate-100 dark:bg-white/10"><span className="block h-1 rounded-full" style={{ width: `${Math.min(1, p ?? 0) * 100}%`, background: TONE_HEX[tone] }} /></span>
-      <span className={`text-[11px] ${MUTED}`}>{target ? fmtNum(target, dec) : "—"} / {fmtNum(actual, dec)}</span>
+      {/* which number is which, spelled out (user 10/12/69: "ระบุให้ชัดว่าตรงไหนเป้า อันไหนตัวเลขจริง") */}
+      <span className="text-[11px] leading-tight"><span className={MUTED}>จริง</span> <b className="font-semibold">{fmtNum(actual, dec)}</b></span>
+      <span className={`text-[11px] leading-tight ${MUTED}`}>เป้า {target ? fmtNum(target, dec) : "—"}</span>
     </div>
   )
 }
@@ -542,10 +544,10 @@ export default function Page() {
                     <th rowSpan={2} scope="col" className={th}><span className="sr-only">ดูรายละเอียด</span></th>
                   </tr>
                   <tr>
-                    <th scope="col" aria-sort={ariaSort("pct")} className={th} title="รายได้สะสมในช่วง · % = จริง ÷ เป้า · ล่าง = เป้า / จริง บาท">{sortBtn("pct", "รายได้ % เป้า")}</th>
+                    <th scope="col" aria-sort={ariaSort("pct")} className={th} title="รายได้สะสมในช่วง · % = จริง ÷ เป้า">{sortBtn("pct", "รายได้ % เป้า")}</th>
                     <th scope="col" aria-sort={ariaSort("q")} className={`hidden ${SHOW.q} ${th}`} title="คิว โม่ใหญ่ (โม่เล็กกับ UMO ไม่นับ Q)">{sortBtn("q", "Q % เป้า")}</th>
                     <th scope="col" aria-sort={ariaSort("trips")} className={`hidden ${SHOW.trips} ${th}`} title={`เป้า ${TRIPS_PER_DAY} เที่ยวต่อวัน × วันในช่วง (วันซ่อมก็นับ) · นับตั๋วปกติที่เป็นงานวิ่ง`}>{sortBtn("trips", "เที่ยว % เป้า")}</th>
-                    <th scope="col" aria-sort={ariaSort("work")} className={`hidden ${SHOW.trips} ${th}`} title="วันทำงานในช่วง เทียบเป้าวันทำงาน · ล่าง = เป้า / จริง วัน">{sortBtn("work", "วันทำงาน % เป้า")}</th>
+                    <th scope="col" aria-sort={ariaSort("work")} className={`hidden ${SHOW.trips} ${th}`} title="วันทำงานในช่วง เทียบเป้าวันทำงาน · % = จริง ÷ เป้า">{sortBtn("work", "วันทำงาน % เป้า")}</th>
                     <th scope="col" aria-sort={ariaSort("latest")} className={`hidden ${SHOW.trips} ${th} !px-2`} title={atms?.at ? `สถานะตอนนี้จาก ATMS ณ ${ddmm(atms.at)}` : "สถานะของวันล่าสุดที่มีสถานะ"}>{sortBtn("latest", "สถานะล่าสุด")}</th>
                     {LOST_DAYS.map((c) => (
                       <th key={c.k} scope="col" aria-sort={ariaSort(c.k)} className={`hidden ${SHOW.days} ${th} w-[58px] !whitespace-normal !px-2 !pt-1 text-right text-[11px] leading-tight`}>{sortBtn(c.k, c.h)}</th>
@@ -589,7 +591,7 @@ export default function Page() {
               </div>
             )}
             <p className={`border-t border-slate-200 px-4 py-3 text-[12px] dark:border-white/10 sm:px-5 ${MUTED}`}>
-              ● 100% ขึ้นไป · ◆ 80–99.9% · ▼ ต่ำกว่า 80% · ตัวเลขล่าง = เป้า / จริง · ช่องสีส้ม = สาเหตุหลักที่รถไม่ได้วิ่ง · * มีเที่ยวรอคิดราคา · กดแถวหรือ “ดู” เพื่อดูตั๋วและวันทำงาน
+              ● 100% ขึ้นไป · ◆ 80–99.9% · ▼ ต่ำกว่า 80% · ช่องสีส้ม = สาเหตุหลักที่รถไม่ได้วิ่ง · * มีเที่ยวรอคิดราคา · กดแถวหรือ “ดู” เพื่อดูตั๋วและวันทำงาน
             </p>
           </section>
         )}

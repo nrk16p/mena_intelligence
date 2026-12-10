@@ -27,9 +27,9 @@ export function TruckDetailCard({ doc, plate, label, owner, from, to, onClose }:
   }, [onClose])
   const d = doc
   const stats: [string, string, number | null, string?][] = [
-    ["รายได้", `${fmtNum(d.target.rev_round)} / ${fmtNum(d.actual.rev)}`, d.pct.rev_cum],
-    ...(noQTruck(d) ? [] : [["Q", `${fmtNum(d.target.q_round)} / ${fmtNum(d.actual.q, 1)}`, d.pct.q_cum] as [string, string, number | null]]),
-    ["เที่ยว", `${fmtNum(tripTarget(d))} / ${fmtNum(d.actual.trips)}`, tripPct(d)],
+    ["รายได้", `จริง ${fmtNum(d.actual.rev)} / เป้า ${fmtNum(d.target.rev_round)}`, d.pct.rev_cum],
+    ...(noQTruck(d) ? [] : [["Q", `จริง ${fmtNum(d.actual.q, 1)} / เป้า ${fmtNum(d.target.q_round)}`, d.pct.q_cum] as [string, string, number | null]]),
+    ["เที่ยว", `จริง ${fmtNum(d.actual.trips)} / เป้า ${fmtNum(tripTarget(d))}`, tripPct(d)],
     ["วันทำงาน", fmtNum(d.days.work, d.days.work % 1 ? 1 : 0), null, `เสีย ${fmtNum(d.days.lost, d.days.lost % 1 ? 1 : 0)} วัน`],
   ]
   return (
@@ -43,7 +43,7 @@ export function TruckDetailCard({ doc, plate, label, owner, from, to, onClose }:
               {plate !== label && <span className="text-[12px] text-slate-500">{plate}</span>}
               <span className="text-[12px] text-slate-500">{d.fleet ?? "ไม่มีฟลีท"}{d.plant ? ` · ${d.plant}` : ""}{owner ? ` · ${owner}` : ""}</span>
             </div>
-            <div className="text-[12px] text-slate-500">{ddmm(from)}–{ddmm(to)} · เป้า / จริง</div>
+            <div className="text-[12px] text-slate-500">{ddmm(from)}–{ddmm(to)}</div>
           </div>
           <button ref={closeBtn} type="button" aria-label="ปิด" onClick={onClose}
             className="ml-auto rounded-md p-1 text-slate-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-white/10"><X className="size-4" /></button>
