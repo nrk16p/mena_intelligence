@@ -1,6 +1,6 @@
 "use client"
 
-import { Area, AreaChart, CartesianGrid, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
+import { CartesianGrid, LabelList, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 import { STATUS_LINES, ddmm, fmtNum, type StatusPoint } from "@/lib/lkb-delivery"
 import { useChartHover } from "./use-chart-hover"
 
@@ -12,6 +12,22 @@ import { useChartHover } from "./use-chart-hover"
  * a bare 113.7 said nothing about the trend. Its scale is its own, like วิ่งงาน.
  */
 const OFF_COLOR = "#6b7280"
+// trucks that did not run, a straight line per row with the day's change written at each point: ▲3 red when the count
+// rose from the day before, ▼2 green when it fell (user 10/12/69: "line เหมือนเดิม แต่มีลูกศรและจำนวนการเปลี่ยนแปลง").
+// More trucks off the road is the bad direction. Every point is labelled up to MAX_LABELS days; a longer range would
+// overlap, so it keeps the last day only.
+const UP = "#DC2626", DOWN = "#16A34A"
+const MAX_LABELS = 16
+const trendLabels = (v: number[]) => (
+  <LabelList dataKey="date" content={(p) => {
+    const i = Number(p.index), x = Number(p.x), y = Number(p.y)
+    if (!i || !Number.isFinite(x + y) || (v.length > MAX_LABELS && i !== v.length - 1)) return null
+    const d = Math.round(v[i] - v[i - 1])
+    if (!d) return null
+    const last = i === v.length - 1
+    return <text x={x} y={y - 5} textAnchor={last ? "end" : "middle"} fontSize={10} fontWeight={600} fill={d > 0 ? UP : DOWN}>{d > 0 ? "▲" : "▼"}{Math.abs(d)}</text>
+  }} />
+)
 const RUN = STATUS_LINES[0]
 const OFF = STATUS_LINES.slice(1)
 const GRID = "grid grid-cols-[76px_44px_minmax(0,1fr)_72px] gap-2"
@@ -83,7 +99,7 @@ export function StatusChart({ points, avg }: { points: StatusPoint[]; avg: Recor
                   {NO_TIP}
                   {cursor}
                   <ReferenceLine y={avg[RUN.k]} stroke={RUN.color} strokeDasharray="4 4" strokeOpacity={0.6} />
-                  <Line type="monotone" dataKey={RUN.k} stroke={RUN.color} strokeWidth={2} dot={points.length <= 7} isAnimationActive={false} />
+                  <Line type="linear" dataKey={RUN.k} stroke={RUN.color} strokeWidth={2} dot={points.length <= 7} isAnimationActive={false} />
                 </LineChart>
               </ResponsiveContainer>
             </div>
@@ -97,14 +113,14 @@ export function StatusChart({ points, avg }: { points: StatusPoint[]; avg: Recor
             <span className="text-right text-[15px] font-semibold">{fmtNum(offVal, h.point ? 0 : 1)}</span>
             <div className="h-[64px]">
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={offPoints} {...h.bind} margin={{ top: 6, right: 2, bottom: 6, left: 2 }}>
+                <LineChart data={offPoints} {...h.bind} margin={{ top: 16, right: 4, bottom: 6, left: 10 }}>
                   <CartesianGrid vertical={false} stroke="currentColor" strokeOpacity={0.08} />
                   <XAxis dataKey="date" hide />
                   <YAxis hide domain={[(lo: number) => Math.floor(lo * 0.95), (hi: number) => Math.ceil(hi * 1.03)]} />
                   {NO_TIP}
                   {cursor}
                   <ReferenceLine y={offAvg} stroke={OFF_COLOR} strokeDasharray="4 4" strokeOpacity={0.6} />
-                  <Line type="monotone" dataKey="off" stroke={OFF_COLOR} strokeWidth={2} dot={points.length <= 7} isAnimationActive={false} />
+                  <Line type="linear" dataKey="off" stroke={OFF_COLOR} strokeWidth={2} dot={{ r: 2 }} isAnimationActive={false}>{trendLabels(offDay)}</Line>
                 </LineChart>
               </ResponsiveContainer>
             </div>
@@ -115,21 +131,21 @@ export function StatusChart({ points, avg }: { points: StatusPoint[]; avg: Recor
               const r = range(l.k)
               const none = !r[1]
               return (
-                <div key={l.k} className={`${GRID} items-center py-0.5`}>
+                <div key={l.k} className={`${GRID} items-center py-1`}>
                   <span className={`flex items-center gap-1.5 truncate ${none ? "text-gray-400" : "text-gray-700 dark:text-gray-300"}`}>
                     <span className="inline-block size-2 shrink-0 rounded-sm" style={{ background: none ? "#d1d5db" : l.color }} />{l.label}
                   </span>
                   <span className={`text-right ${none ? "text-gray-400" : "font-semibold"}`}>{fmtNum(val(l.k), h.point ? 0 : 1)}</span>
-                  <div className="h-[26px]">
-                    {none ? <div className="mt-[13px] border-t border-dashed border-gray-200 dark:border-white/10" /> : (
+                  <div className="h-[46px]">
+                    {none ? <div className="mt-[20px] border-t border-dashed border-gray-200 dark:border-white/10" /> : (
                       <ResponsiveContainer width="100%" height="100%">
-                        <AreaChart data={points} {...h.bind} margin={{ top: 2, right: 2, bottom: 0, left: 2 }}>
+                        <LineChart data={points} {...h.bind} margin={{ top: 16, right: 4, bottom: 3, left: 10 }}>
                           <XAxis dataKey="date" hide />
                           <YAxis hide domain={[0, offMax]} />
                           {NO_TIP}
                           {cursor}
-                          <Area type="monotone" dataKey={l.k} stroke={l.color} fill={l.color} fillOpacity={0.25} strokeWidth={1.5} isAnimationActive={false} />
-                        </AreaChart>
+                          <Line type="linear" dataKey={l.k} stroke={l.color} strokeWidth={2} dot={{ r: 2 }} isAnimationActive={false}>{trendLabels(points.map((p) => p[l.k] ?? 0))}</Line>
+                        </LineChart>
                       </ResponsiveContainer>
                     )}
                   </div>
@@ -147,7 +163,7 @@ export function StatusChart({ points, avg }: { points: StatusPoint[]; avg: Recor
             </span>
             <span />
           </div>
-          <div className="mt-1 text-[10px] text-gray-400">แต่ละสาเหตุใช้สเกลเดียวกัน · วิ่งงานและไม่ได้วิ่งรวมใช้สเกลของตัวเอง · เส้นประ = ค่าเฉลี่ย</div>
+          <div className="mt-1 text-[10px] text-gray-400">▲ แดง = เพิ่มจากวันก่อน กี่คัน · ▼ เขียว = ลดลง · แต่ละสาเหตุใช้สเกลเดียวกัน · วิ่งงานและไม่ได้วิ่งรวมใช้สเกลของตัวเอง · เส้นประ = ค่าเฉลี่ย</div>
         </div>
       ) : (
         <div className="flex h-[200px] items-center justify-center text-[12px] text-gray-500">ยังไม่มีสถานะรายวัน (รอคำนวณรอบถัดไป)</div>

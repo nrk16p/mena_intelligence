@@ -5,16 +5,15 @@ import { ArrowDown, ArrowUp, CalendarDays, ChevronLeft, ChevronRight, Clock, Dow
 import {
   RANGE_MAX_DAYS, ROUND_LABEL, ddmm, filteredTrucks, rangeDays, statusSeries, gaugeTotals, budgetGauge, noQTruck, tripTarget, tripPct, TRIPS_PER_DAY, targetBands, perTruckDay, fleetOverview, fleetsOf, flatRows, fmtNum, isStale, monthLabel, pctTone, plantsOf, roundTabs, suggestions,
   type Filters, type FlatRow, type TruckSize, type Level, type OwnerScope, type Round, type RoundDoc, type Scorecard, type Suggest,
-  moneyWork, STATUS_LINES,
-} from "@/lib/lkb-delivery"
-import { FOCUS_LABEL, alerts, inFocus, latestStatus, statusStats, type Focus } from "@/lib/lkb-delivery-view"
+  moneyWork, STATUS_LINES, workDayTarget } from "@/lib/lkb-delivery"
+import { FOCUS_LABEL, alerts, inFocus, latestStatus, prevPeriod, statusStats, type Focus } from "@/lib/lkb-delivery-view"
 import { liveOf, type LiveStatus, type LiveStatusResult } from "@/lib/lkb-live-status"
 import { downloadXlsx } from "@/app/loss-making-truck/excel"
 import { FleetOverview } from "./fleet-overview"
 import { FilterCombo } from "./filter-combo"
 import { TruckDetailCard } from "./truck-detail"
-import { AlertsCard, KpiCards } from "./overview"
-import { Distribution, FleetTarget, Productivity } from "./charts"
+import { KpiCards, SectionHead, TargetCards } from "./overview"
+import { Distribution } from "./charts"
 import { StatusChart } from "./status-chart"
 import { CARD, Field, MUTED, NUM, Seg, STATUS_HEX, TONE_HEX, TONE_ICON, TONE_TXT, pctTxt, type Tone } from "./ui"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -38,6 +37,8 @@ const DAYS: { k: DayKey; h: string; cause?: string }[] = [
   { k: "idle", h: "วันว่าง OP", cause: "ว่าง OP" }, { k: "recruit", h: "วันรอสรรหา", cause: "รอสรรหา" }, { k: "no_status", h: "ไม่ลงสถานะ", cause: "ไม่ลงสถานะ" },
 ]
 // container-query classes: a column turns on once the table area is wide enough
+/** the day columns under สถานะวันทำงาน: where the days went; วันทำงาน itself sits with the targets (user 10/12/69) */
+const LOST_DAYS = DAYS.filter((c) => c.k !== "work")
 const SHOW = { q: "@4xl:table-cell", trips: "@3xl:table-cell", days: "@5xl:table-cell", fleet: "@lg:table-cell" }
 
 type SortKey = "name" | "fleet" | "pct" | "q" | "trips" | "tpd" | "driver" | "latest" | DayKey
@@ -113,19 +114,22 @@ function Row({ r, late, open, onOpen, live }: { r: FlatRow; late?: string; open?
       <td className={td}><PctCell p={d.pct.rev_cum} target={d.target.rev_round} actual={d.actual.rev} star={d.actual.unpriced_trips} /></td>
       <td className={`hidden ${SHOW.q} ${td}`}>{noQ(d) ? <span className={MUTED}>—</span> : <PctCell p={d.pct.q_cum} target={d.target.q_round} actual={d.actual.q} />}</td>
       <td className={`hidden ${SHOW.trips} ${td}`}><PctCell p={tripPct(d)} target={tripTarget(d)} actual={d.actual.trips} /></td>
+      <td className={`hidden ${SHOW.trips} ${td}`} title={`วันเสีย ${fmtNum(d.days.lost, 1)} (วันในรอบ − วันทำงาน)`}>
+        <PctCell p={workDayTarget(d) > 0 ? d.days.work / workDayTarget(d) : null} target={workDayTarget(d)} actual={d.days.work} dec={1} />
+      </td>
       <td className={`hidden ${SHOW.trips} ${td} !px-2`} title={last ? last.title : "ยังไม่มีสถานะ"}>
         {last ? <>
           <span className="flex items-center gap-1.5 font-medium"><span className="size-2 shrink-0 rounded-full" style={{ background: STATUS_HEX[last.k] }} />{last.label}</span>
           <span className={`block text-[11px] ${MUTED}`} style={NUM}>{last.sub}</span>
         </> : <span className={MUTED}>—</span>}
       </td>
-      {DAYS.map((c, i) => {
+      {LOST_DAYS.map((c) => {
         const v = d.days[c.k]
         const main = !!c.cause && c.cause === d.main_cause // biggest reason a truck didn't run → orange
         return (
-          <td key={c.k} className={`hidden ${SHOW.days} ${td} !px-2 text-right ${i === 0 ? "font-semibold" : main ? "bg-orange-50 font-semibold text-orange-800 dark:bg-orange-500/15 dark:text-orange-300" : MUTED}`}
-            title={i === 0 ? `วันเสีย ${fmtNum(d.days.lost, 1)} (วันในรอบ − วันทำงาน)` : main ? "สาเหตุหลัก" : undefined} style={NUM}>
-            {i === 0 ? fmtNum(v, v % 1 ? 1 : 0) : v ? fmtNum(v) : ""}
+          <td key={c.k} className={`hidden ${SHOW.days} ${td} !px-2 text-right ${main ? "bg-orange-50 font-semibold text-orange-800 dark:bg-orange-500/15 dark:text-orange-300" : MUTED}`}
+            title={main ? "สาเหตุหลัก" : undefined} style={NUM}>
+            {v ? fmtNum(v) : ""}
           </td>
         )
       })}
@@ -284,6 +288,30 @@ export default function Page() {
   const period = card?.range ?? (all[0] ? { from: all[0].start, to: all[0].data_until < all[0].end ? all[0].data_until : all[0].end } : null)
   const fromBudget = card && period ? budgetGauge(card.budget ?? [], onScreen, period, { ...f, q: "", tones: [] }) : null
   const gauge = fromBudget ?? gaugeTotals(onScreen)
+  // the same days of the month before, whatever round or range is on screen (user 10/12/69: "เทียบช่วงเวลาเดียวกันของเดือนที่แล้ว … ตามรอบ").
+  // One more read of the same route; the page filters apply to it too, so a fleet is compared with itself.
+  const before = useMemo(() => (period ? prevPeriod(period) : null), [period?.from, period?.to]) // eslint-disable-line react-hooks/exhaustive-deps
+  const [prevRes, setPrevRes] = useState<{ key: string; rows: RoundDoc[] } | null>(null)
+  const prevKey = before ? `${before.from}|${before.to}|${owner}` : ""
+  useEffect(() => {
+    if (!before) return
+    const ac = new AbortController()
+    fetch(`/api/lkb-delivery?${new URLSearchParams({ from: before.from, to: before.to, owner })}`, { signal: ac.signal, cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j: Api | null) => { if (!ac.signal.aborted) setPrevRes({ key: prevKey, rows: j?.success && j.data ? j.data.rows : [] }) })
+      .catch(() => { if (!ac.signal.aborted) setPrevRes({ key: prevKey, rows: [] }) })
+    return () => ac.abort()
+  }, [prevKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  const prevTrucks = useMemo(() => (prevRes && prevRes.key === prevKey ? filteredTrucks(prevRes.rows, { ...f, q: "", tones: [] }).filter((d) => d.level === "truck") : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [prevRes, prevKey, f.owner, fl, pl, size])
+  const prevLabel = before ? `${ddmm(before.from)}–${ddmm(before.to)}` : ""
+  const prevTotals = useMemo(() => {
+    if (!prevTrucks.length) return null
+    const g = gaugeTotals(prevTrucks)
+    return { label: prevLabel, rev: g.rev.actual, q: g.q.actual, trips: prevTrucks.reduce((t, d) => t + d.actual.trips, 0), work: prevTrucks.reduce((t, d) => t + (d.days.work ?? 0), 0) }
+  }, [prevTrucks, prevLabel])
+  const prevStatus = useMemo(() => (prevTrucks.length && before ? { label: prevLabel, stats: statusStats(statusSeries(prevTrucks, before.from).points) } : undefined), [prevTrucks, before, prevLabel])
 
   // rows per page: "พอดีจอ" fits one screen (user 6/12/69), or a fixed 10 / 25 / 50
   const tableBox = useRef<HTMLDivElement>(null)
@@ -436,24 +464,20 @@ export default function Page() {
 
         {ready && series && (
           <>
-            <AlertsCard a={warn} period={dataText} onFocus={pickFocus} />
-            <section aria-label="ตัวชี้วัดหลัก" className="flex flex-col gap-2">
-              <KpiCards rev={gauge.rev} q={gauge.q} stats={stats} points={series.points} pass={{ pass: bands.rev.pass, of: bands.rev.pass + bands.rev.fail }} budget={!!fromBudget} />
-              <p className={`text-[12px] ${MUTED}`}>% = จริง ÷ เป้าสะสม{period ? `ถึง ${ddmm(period.to)}` : ""}{fromBudget ? " ตามงบ" : ""} · ลูกศร = วันล่าสุดเทียบวันก่อนหน้า · คัน/วัน = เฉลี่ยในช่วง</p>
+            <section aria-labelledby="t-target" className="flex flex-col gap-4">
+              <SectionHead id="t-target" group="target" title="เป้าหมาย" sub={`รายได้ · คิว · เที่ยว · วันทำงาน เทียบเป้าสะสม${period ? `ถึง ${ddmm(period.to)}` : ""}`} />
+              <TargetCards rev={gauge.rev} q={gauge.q} groups={fleetGroups} perDay={perDay} budget={!!fromBudget} onFocus={pickFocus} prev={prevTotals} />
+              <div className="flex flex-wrap items-start gap-4">
+                <div className="min-w-0 flex-[2_1_560px]"><FleetOverview groups={fleetGroups} /></div>
+                <Distribution bands={bands} />
+              </div>
             </section>
-            <div className="flex flex-wrap items-stretch gap-4">
+            <section aria-labelledby="t-status" className="flex flex-col gap-4 border-t border-slate-200 pt-5 dark:border-white/10">
+              <SectionHead id="t-status" group="status" title="สถานะวันทำงาน" sub={`วันที่ไม่ได้วิ่งหายไปกับอะไร · คัน/วัน เฉลี่ยในช่วง ${dataText}`} />
+              <KpiCards group="status" a={warn} onFocus={pickFocus} prev={prevStatus} rev={gauge.rev} q={gauge.q} stats={stats} points={series.points} pass={{ pass: 0, of: 0 }} />
+              <p className={`-mt-2 text-[12px] ${MUTED}`}>ลูกศรข้างตัวเลข = วันล่าสุดเทียบวันก่อนหน้า{prevStatus ? ` · บรรทัดล่าง = เทียบ ${prevLabel} ของเดือนก่อน` : ""}</p>
               {/* trucks per day by status: the earlier two-panel chart, kept as it was (user 7/12/69) */}
-              <div className="min-w-0 flex-[2_1_560px]"><StatusChart points={series.points} avg={series.avg} /></div>
-              <Distribution bands={bands} />
-            </div>
-            {/* fleet target beside the per-truck-day card (user 7/12/69: "เอามาไว้ข้างกัน") */}
-            <div className="flex flex-wrap items-stretch gap-4">
-              <FleetTarget groups={fleetGroups} />
-              <Productivity items={perDay} />
-            </div>
-            <section aria-labelledby="t-ops" className="flex flex-col gap-4">
-              <h2 id="t-ops" className="text-[18px] font-semibold">ติดตามการปฏิบัติงาน</h2>
-              <FleetOverview groups={fleetGroups} />
+              <StatusChart points={series.points} avg={series.avg} />
             </section>
           </>
         )}
@@ -509,15 +533,21 @@ export default function Page() {
                   <tr>
                     <th rowSpan={2} scope="col" aria-sort={ariaSort("fleet")} className={`hidden ${SHOW.fleet} ${th}`}>{sortBtn("fleet", "ฟลีท")}</th>
                     <th rowSpan={2} scope="col" aria-sort={ariaSort("name")} className={th}>{sortBtn("name", "คัน")}</th>
-                    <th rowSpan={2} scope="col" aria-sort={ariaSort("pct")} className={th} title="รายได้สะสมในช่วง · % = จริง ÷ เป้า · ล่าง = เป้า / จริง บาท">{sortBtn("pct", "รายได้ % เป้า")}</th>
-                    <th rowSpan={2} scope="col" aria-sort={ariaSort("q")} className={`hidden ${SHOW.q} ${th}`} title="คิว โม่ใหญ่ (โม่เล็กกับ UMO ไม่นับ Q)">{sortBtn("q", "Q % เป้า")}</th>
-                    <th rowSpan={2} scope="col" aria-sort={ariaSort("trips")} className={`hidden ${SHOW.trips} ${th}`} title={`เป้า ${TRIPS_PER_DAY} เที่ยวต่อวัน × วันในช่วง (วันซ่อมก็นับ) · นับตั๋วปกติที่เป็นงานวิ่ง`}>{sortBtn("trips", "เที่ยว % เป้า")}</th>
-                    <th rowSpan={2} scope="col" aria-sort={ariaSort("latest")} className={`hidden ${SHOW.trips} ${th} !px-2`} title={atms?.at ? `สถานะตอนนี้จาก ATMS ณ ${ddmm(atms.at)}` : "สถานะของวันล่าสุดที่มีสถานะ"}>{sortBtn("latest", "สถานะล่าสุด")}</th>
-                    <th colSpan={DAYS.length} scope="colgroup" className={`hidden ${SHOW.days} ${th} !pb-1 text-center`}>สถานะวันทำงาน · คัน·วัน</th>
+                    <th scope="colgroup" className={`${th} border-t-2 !border-t-blue-600 !pb-0 !pt-1.5 text-[11px] font-semibold !text-blue-700 dark:!text-blue-300`}>เทียบเป้า</th>
+                    <th aria-hidden className={`hidden ${SHOW.q} ${th} border-t-2 !border-t-blue-600 !pb-0 !pt-1.5 text-[11px] font-semibold !text-blue-700 dark:!text-blue-300`} />
+                    <th aria-hidden className={`hidden ${SHOW.trips} ${th} border-t-2 !border-t-blue-600 !pb-0 !pt-1.5 text-[11px] font-semibold !text-blue-700 dark:!text-blue-300`} />
+                    <th aria-hidden className={`hidden ${SHOW.trips} ${th} border-t-2 !border-t-blue-600 !pb-0 !pt-1.5 text-[11px] font-semibold !text-blue-700 dark:!text-blue-300`} />
+                    <th scope="colgroup" className={`hidden ${SHOW.trips} ${th} border-t-2 !border-t-teal-600 !pb-0 !pt-1.5 text-[11px] font-semibold !text-teal-700 dark:!text-teal-300 !px-2`}>สถานะวันทำงาน</th>
+                    <th colSpan={LOST_DAYS.length} scope="colgroup" className={`hidden ${SHOW.days} ${th} border-t-2 !border-t-teal-600 !pb-0 !pt-1.5 text-[11px] font-semibold !text-teal-700 dark:!text-teal-300`}>คัน·วัน ในช่วง</th>
                     <th rowSpan={2} scope="col" className={th}><span className="sr-only">ดูรายละเอียด</span></th>
                   </tr>
                   <tr>
-                    {DAYS.map((c) => (
+                    <th scope="col" aria-sort={ariaSort("pct")} className={th} title="รายได้สะสมในช่วง · % = จริง ÷ เป้า · ล่าง = เป้า / จริง บาท">{sortBtn("pct", "รายได้ % เป้า")}</th>
+                    <th scope="col" aria-sort={ariaSort("q")} className={`hidden ${SHOW.q} ${th}`} title="คิว โม่ใหญ่ (โม่เล็กกับ UMO ไม่นับ Q)">{sortBtn("q", "Q % เป้า")}</th>
+                    <th scope="col" aria-sort={ariaSort("trips")} className={`hidden ${SHOW.trips} ${th}`} title={`เป้า ${TRIPS_PER_DAY} เที่ยวต่อวัน × วันในช่วง (วันซ่อมก็นับ) · นับตั๋วปกติที่เป็นงานวิ่ง`}>{sortBtn("trips", "เที่ยว % เป้า")}</th>
+                    <th scope="col" aria-sort={ariaSort("work")} className={`hidden ${SHOW.trips} ${th}`} title="วันทำงานในช่วง เทียบเป้าวันทำงาน · ล่าง = เป้า / จริง วัน">{sortBtn("work", "วันทำงาน % เป้า")}</th>
+                    <th scope="col" aria-sort={ariaSort("latest")} className={`hidden ${SHOW.trips} ${th} !px-2`} title={atms?.at ? `สถานะตอนนี้จาก ATMS ณ ${ddmm(atms.at)}` : "สถานะของวันล่าสุดที่มีสถานะ"}>{sortBtn("latest", "สถานะล่าสุด")}</th>
+                    {LOST_DAYS.map((c) => (
                       <th key={c.k} scope="col" aria-sort={ariaSort(c.k)} className={`hidden ${SHOW.days} ${th} w-[58px] !whitespace-normal !px-2 !pt-1 text-right text-[11px] leading-tight`}>{sortBtn(c.k, c.h)}</th>
                     ))}
                   </tr>

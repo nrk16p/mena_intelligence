@@ -647,17 +647,21 @@ export function perTruckDay(trucks: RoundDoc[]): PerDay[] {
 export type FleetRow = {
   fleet: string; trucks: number
   rev: number; revT: number; q: number; qT: number; qTrucks: number
-  workDays: number; moneyDays: number; trips: number; unpriced: number // trips whose ticket has no price yet (revenue 0 until it does)
-  pass: { rev: [number, number]; q: [number, number]; days: [number, number] } // [ผ่าน, คันที่มีเป้า]
+  workDays: number; moneyDays: number; trips: number; tripT: number; workT: number; unpriced: number // trips whose ticket has no price yet (revenue 0 until it does)
+  pass: { rev: [number, number]; q: [number, number]; days: [number, number]; trips: [number, number] } // [ผ่าน, คันที่มีเป้า]
   plants?: FleetRow[] // the fleet split by plant, same columns (user 7/12/69: "สามารถดูรายแพล้นท์ได้")
 }
 export type FleetGroup = { size: "ML" | "MS"; label: string; rows: FleetRow[]; total: FleetRow }
 function fleetRow(fleet: string, ts: RoundDoc[]): FleetRow {
-  const r: FleetRow = { fleet, trucks: ts.length, rev: 0, revT: 0, q: 0, qT: 0, qTrucks: 0, workDays: 0, moneyDays: 0, trips: 0, unpriced: 0, pass: { rev: [0, 0], q: [0, 0], days: [0, 0] } }
+  const r: FleetRow = { fleet, trucks: ts.length, rev: 0, revT: 0, q: 0, qT: 0, qTrucks: 0, workDays: 0, moneyDays: 0, trips: 0, tripT: 0, workT: 0, unpriced: 0, pass: { rev: [0, 0], q: [0, 0], days: [0, 0], trips: [0, 0] } }
   for (const t of ts) {
     r.rev += t.actual.rev; r.revT += t.target.rev_round
     if (!noQTruck(t)) { r.q += t.actual.q; r.qT += t.target.q_round; r.qTrucks++ }
     r.workDays += t.days.work ?? 0; r.moneyDays += moneyWork(t); r.trips += t.actual.trips; r.unpriced += t.actual.unpriced_trips ?? 0
+    // the four targets side by side (user 10/12/69): trips against 4 a day × days in the period, work days against the work-day target
+    r.tripT += tripTarget(t); r.workT += workDayTarget(t)
+    const tp = tripPct(t)
+    if (tp != null) { r.pass.trips[1]++; if (Math.round(tp * 1000) / 1000 >= 1) r.pass.trips[0]++ }
     for (const m of ["rev", "q", "days"] as const) {
       const p = mixPct(t, m)
       if (p == null) continue

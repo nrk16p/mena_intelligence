@@ -70,3 +70,15 @@ export function latestStatus(d: Pick<RoundDoc, "seq" | "start">): { k: string; l
   }
   return null
 }
+
+/** the same days of the month before (user 10/12/69: "เทียบช่วงเวลาเดียวกันของเดือนที่แล้ว … ตามรอบ"): 1–9 Dec → 1–9 Nov; a day the
+ * earlier month doesn't have stops at its last day (1–31 Mar → 1–28 Feb) */
+export function prevPeriod(p: { from: string; to: string }): { from: string; to: string } {
+  const back = (d: string) => {
+    const [y, m, day] = d.split("-").map(Number)
+    const first = new Date(Date.UTC(y, m - 2, 1))
+    const last = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate()
+    return `${first.toISOString().slice(0, 8)}${String(Math.min(day, last)).padStart(2, "0")}`
+  }
+  return { from: back(p.from), to: back(p.to) }
+}

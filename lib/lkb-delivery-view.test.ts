@@ -54,3 +54,15 @@ describe("latestStatus", () => {
     expect(latestStatus({ start: "2026-12-01" })).toBeNull()
   })
 })
+
+describe("prevPeriod", () => {
+  it("moves a period to the same days of the month before", async () => {
+    const { prevPeriod } = await import("./lkb-delivery-view")
+    expect(prevPeriod({ from: "2026-12-01", to: "2026-12-09" })).toEqual({ from: "2026-11-01", to: "2026-11-09" })
+    expect(prevPeriod({ from: "2026-01-01", to: "2026-01-15" })).toEqual({ from: "2025-12-01", to: "2025-12-15" })
+  })
+  it("stops at the last day when the earlier month is shorter", async () => {
+    const { prevPeriod } = await import("./lkb-delivery-view")
+    expect(prevPeriod({ from: "2026-03-01", to: "2026-03-31" })).toEqual({ from: "2026-02-01", to: "2026-02-28" })
+  })
+})
