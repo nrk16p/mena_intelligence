@@ -29,17 +29,17 @@ export function FilterCombo({ label, value, set, all, items }: { label: string; 
       <PopoverTrigger asChild>
         <button type="button" aria-label={label}
           className={`inline-flex h-10 min-w-[150px] max-w-[220px] items-center justify-between gap-1.5 rounded-lg border px-3 text-[14px] ${on
-            ? "border-blue-300 bg-blue-50 text-blue-800 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-200"
-            : "border-slate-200 bg-white text-slate-900 dark:border-white/10 dark:bg-[#14161f] dark:text-slate-100"}`}>
+            ? "border-(--dash-ink-2) bg-(--dash-hover) text-(--s1)"
+            : "border-(--dash-ring) bg-(--dash-surface) text-(--dash-ink)"}`}>
           <span className="truncate">{value || all}</span>
           {on
-            ? <X className="size-3.5 shrink-0 text-blue-500" aria-label={`ล้าง ${label}`} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); set("") }} />
-            : <ChevronDown className="size-3.5 shrink-0 text-gray-400" />}
+            ? <X className="size-3.5 shrink-0 text-(--s1)" aria-label={`ล้าง ${label}`} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); set("") }} />
+            : <ChevronDown className="size-3.5 shrink-0 text-(--dash-mut)" />}
         </button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-64 p-0">
-        <div className="relative border-b border-gray-100 dark:border-white/8">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-gray-400" />
+        <div className="relative border-b border-(--dash-grid)">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-(--dash-mut)" />
           <input autoFocus role="combobox" aria-expanded aria-controls={`combo-${label}`} aria-activedescendant={`combo-${label}-${at}`}
             placeholder={`ค้น${label}`} value={q}
             onChange={(e) => { setQ(e.target.value); setHi(0) }}
@@ -54,12 +54,12 @@ export function FilterCombo({ label, value, set, all, items }: { label: string; 
           {list.map((v, i) => (
             <li key={v || "__all"} id={`combo-${label}-${i}`} role="option" aria-selected={v === value}
               onMouseDown={(e) => { e.preventDefault(); pick(v) }} onMouseEnter={() => setHi(i)}
-              className={`flex cursor-pointer items-center gap-2 px-2.5 py-1.5 text-[13px] ${i === at ? "bg-blue-50 dark:bg-white/10" : ""} ${v ? "" : "text-gray-500"}`}>
-              <Check className={`size-3.5 shrink-0 ${v === value ? "text-blue-600" : "invisible"}`} />
+              className={`flex cursor-pointer items-center gap-2 px-2.5 py-1.5 text-[13px] ${i === at ? "bg-(--dash-hover)" : ""} ${v ? "" : "text-(--dash-mut)"}`}>
+              <Check className={`size-3.5 shrink-0 ${v === value ? "text-(--s1)" : "invisible"}`} />
               <span className="truncate">{v || all}</span>
             </li>
           ))}
-          {list.length === 1 && <li className="px-2.5 py-2 text-[12px] text-gray-500">ไม่พบ “{q}”</li>}
+          {list.length === 1 && <li className="px-2.5 py-2 text-[12px] text-(--dash-mut)">ไม่พบ “{q}”</li>}
         </ul>
       </PopoverContent>
     </Popover>

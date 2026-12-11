@@ -2,6 +2,8 @@
 
 import { CartesianGrid, LabelList, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 import { STATUS_LINES, ddmm, fmtNum, type StatusPoint } from "@/lib/lkb-delivery"
+import { STATUS_HEX } from "./ui"
+import { ChartLegend, DashCard } from "./dash"
 import { useChartHover } from "./use-chart-hover"
 
 /**
@@ -11,12 +13,12 @@ import { useChartHover } from "./use-chart-hover"
  * ไม่ได้วิ่ง (the sum of the reasons) gets its own up-and-down line too (user 10/12/69: "อยากให้มีเส้นที่บ่งบอกการขึ้นลง");
  * a bare 113.7 said nothing about the trend. Its scale is its own, like วิ่งงาน.
  */
-const OFF_COLOR = "#6b7280"
+const OFF_COLOR = "var(--dash-ink-2)"
 // trucks that did not run, a straight line per row with the day's change written at each point: ▲3 red when the count
 // rose from the day before, ▼2 green when it fell (user 10/12/69: "line เหมือนเดิม แต่มีลูกศรและจำนวนการเปลี่ยนแปลง").
 // More trucks off the road is the bad direction. Every point is labelled up to MAX_LABELS days; a longer range would
 // overlap, so it keeps the last day only.
-const UP = "#DC2626", DOWN = "#16A34A"
+const UP = "var(--dash-down)", DOWN = "var(--dash-up)"
 const MAX_LABELS = 16
 const trendLabels = (v: number[]) => (
   <LabelList dataKey="date" content={(p) => {
@@ -28,8 +30,10 @@ const trendLabels = (v: number[]) => (
     return <text x={x} y={y - 5} textAnchor={last ? "end" : "middle"} fontSize={10} fontWeight={600} fill={d > 0 ? UP : DOWN}>{d > 0 ? "▲" : "▼"}{Math.abs(d)}</text>
   }} />
 )
-const RUN = STATUS_LINES[0]
-const OFF = STATUS_LINES.slice(1)
+// the page's own series colours (dash.css), not the shared hexes
+const LINES = STATUS_LINES.map((l) => ({ ...l, color: STATUS_HEX[l.k] }))
+const RUN = LINES[0]
+const OFF = LINES.slice(1)
 const GRID = "grid grid-cols-[76px_44px_minmax(0,1fr)_72px] gap-2"
 const NO_TIP = <Tooltip content={() => null} cursor={false} isAnimationActive={false} />
 /** ต่ำ–สูง as a range bar in the row's colour (user 6/12/69: "ออกแบบให้ดูดีมีสีหน่อย"): grey track 0 → scale, the
@@ -39,12 +43,12 @@ function MinMax({ v, avg, max, color }: { v: [number, number]; avg: number; max:
   return (
     <span className="flex flex-col gap-0.5" title={`ต่ำสุด ${fmtNum(v[0])} · เฉลี่ย ${fmtNum(avg, 1)} · สูงสุด ${fmtNum(v[1])} คัน/วัน`}>
       <span className="flex justify-between whitespace-nowrap text-[11px] leading-none">
-        <span className="text-gray-500">{fmtNum(v[0])}</span>
+        <span className="text-(--dash-mut)">{fmtNum(v[0])}</span>
         <span className="font-semibold" style={{ color }}>{fmtNum(v[1])}</span>
       </span>
-      <span className="relative h-1.5 rounded-full bg-gray-100 dark:bg-white/10">
+      <span className="relative h-1.5 rounded-full bg-(--dash-mid)">
         <span className="absolute inset-y-0 rounded-full" style={{ left: at(v[0]), right: `calc(100% - ${at(v[1])})`, background: color, opacity: 0.75 }} />
-        <span className="absolute top-1/2 size-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white ring-1" style={{ left: at(avg), ["--tw-ring-color" as string]: color }} />
+        <span className="absolute top-1/2 size-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-(--dash-surface) ring-1" style={{ left: at(avg), ["--tw-ring-color" as string]: color }} />
       </span>
     </span>
   )
@@ -69,27 +73,26 @@ export function StatusChart({ points, avg }: { points: StatusPoint[]; avg: Recor
   const val = (k: string) => (h.point ? h.point[k] ?? 0 : avg[k] ?? 0)
   const offVal = h.point ? OFF.reduce((t, l) => t + (h.point![l.k] ?? 0), 0) : offAvg
   const cursor = h.date ? <ReferenceLine x={h.date} stroke="currentColor" strokeOpacity={0.35} /> : null
+  if (!points.length) return <div className="rounded-[14px] border border-(--dash-ring) bg-(--dash-surface) py-16 text-center text-[12.5px] text-(--dash-mut)">ยังไม่มีสถานะรายวัน (รอคำนวณรอบถัดไป)</div>
+  const wrap = "text-[12px]"
+  const day = (d: string) => ddmm(d)
   return (
-    <div className="rounded-2xl border border-gray-200 bg-white p-3 dark:border-white/8 dark:bg-[#0d0f18]">
-      <div className="flex flex-wrap items-baseline gap-x-2">
-        <h2 className="text-[13px] font-medium">จำนวนรถรายวัน แยกตามสถานะ</h2>
-        <span className="text-[12px] text-gray-500">{fmtNum(trucks)} คัน</span>
-      </div>
-      {points.length ? (
-        // one grid for every row (user 6/12/69: "ปรับช่วงเวลาให้ตรงกัน"): label · เฉลี่ย · chart · ต่ำ–สูง, so each day sits
-        // at the same x in วิ่งงาน and in every reason below; "เพิ่ม Min/Max" → the last column
-        <div className="mt-2 text-[12px]" style={{ fontVariantNumeric: "tabular-nums" }}>
-          <div className={`${GRID} text-[10px] text-gray-400`}>
-            <span /><span className={`text-right ${h.date ? "font-medium text-gray-700 dark:text-gray-200" : ""}`}>{h.date ? ddmm(h.date) : "เฉลี่ย"}</span><span /><span className="text-right">ต่ำ–สูง</span>
+    <div className="grid gap-5 lg:grid-cols-2">
+      <DashCard title="วิ่งงาน เทียบ ไม่ได้วิ่ง" sub={`${fmtNum(trucks)} คัน · เส้นประ = ค่าเฉลี่ยของช่วง · แต่ละแถวใช้สเกลของตัวเอง`}
+        action={<ChartLegend items={[{ label: RUN.label, color: RUN.color }, { label: "ไม่ได้วิ่ง", color: OFF_COLOR }]} />}
+        table={{ columns: [{ label: "วันที่" }, { label: "วิ่งงาน", num: true }, { label: "ไม่ได้วิ่ง", num: true }], rows: [...points].reverse().map((p, i) => [day(p.date), p[RUN.k] ?? 0, offDay[points.length - 1 - i]]) }}>
+        <div className={wrap} style={{ fontVariantNumeric: "tabular-nums" }}>
+          <div className={`${GRID} text-[10px] text-(--dash-mut)`}>
+            <span /><span className={`text-right ${h.date ? "font-medium text-(--dash-ink-2)" : ""}`}>{h.date ? ddmm(h.date) : "เฉลี่ย"}</span><span /><span className="text-right">ต่ำ–สูง</span>
           </div>
           <div className={`${GRID} items-center`}>
             <span className="flex flex-col">
-              <span className="flex items-center gap-1.5 text-gray-700 dark:text-gray-300">
+              <span className="flex items-center gap-1.5 text-(--dash-ink-2)">
                 <span className="inline-block h-0.5 w-3 rounded" style={{ background: RUN.color }} />{RUN.label}
               </span>
-              <span className="text-[11px] text-gray-500">{(share * 100).toFixed(1)}% ของรถ</span>
+              <span className="text-[11px] text-(--dash-mut)">{(share * 100).toFixed(1)}% ของรถ</span>
             </span>
-            <span className="text-right text-[15px] font-semibold text-blue-800 dark:text-blue-200">{fmtNum(val(RUN.k), h.point ? 0 : 1)}</span>
+            <span className="text-right text-[15px] font-semibold text-(--s1)">{fmtNum(val(RUN.k), h.point ? 0 : 1)}</span>
             <div className="h-[90px]">
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={points} {...h.bind} margin={{ top: 6, right: 2, bottom: 6, left: 2 }}>
@@ -106,8 +109,8 @@ export function StatusChart({ points, avg }: { points: StatusPoint[]; avg: Recor
             <MinMax v={range(RUN.k)} avg={avg[RUN.k] ?? 0} max={trucks} color={RUN.color} />
           </div>
 
-          <div className={`${GRID} mt-2 items-center border-t border-gray-100 pt-2 dark:border-white/6`}>
-            <span className="flex items-center gap-1.5 text-gray-700 dark:text-gray-300">
+          <div className={`${GRID} mt-2 items-center border-t border-(--dash-grid) pt-2`}>
+            <span className="flex items-center gap-1.5 text-(--dash-ink-2)">
               <span className="inline-block h-0.5 w-3 rounded" style={{ background: OFF_COLOR }} />ไม่ได้วิ่ง
             </span>
             <span className="text-right text-[15px] font-semibold">{fmtNum(offVal, h.point ? 0 : 1)}</span>
@@ -126,18 +129,36 @@ export function StatusChart({ points, avg }: { points: StatusPoint[]; avg: Recor
             </div>
             <MinMax v={offRange} avg={offAvg} max={Math.max(offRange[1], 1)} color={OFF_COLOR} />
           </div>
-          <div className="divide-y divide-gray-100 dark:divide-white/6">
+          <div className={`${GRID} mt-0.5 text-[10px] text-(--dash-mut)`}>
+            <span>คัน/วัน</span><span />
+            <span className="flex justify-between px-0.5">
+              <span>{ddmm(points[0].date)}</span>
+              {points.length > 2 && <span>{ddmm(points[Math.floor(points.length / 2)].date)}</span>}
+              <span>{ddmm(points[points.length - 1].date)}</span>
+            </span>
+            <span />
+          </div>
+        </div>
+      </DashCard>
+      <DashCard title="ไม่ได้วิ่ง แยกสาเหตุ" sub="▲ = เพิ่มจากวันก่อน กี่คัน · ▼ = ลดลง · ทุกสาเหตุใช้สเกลเดียวกัน"
+        action={<ChartLegend items={OFF.map((l) => ({ label: l.label, color: l.color }))} />}
+        table={{ columns: [{ label: "วันที่" }, ...OFF.map((l) => ({ label: l.label, num: true }))], rows: [...points].reverse().map((p) => [day(p.date), ...OFF.map((l) => p[l.k] ?? 0)]) }}>
+        <div className={wrap} style={{ fontVariantNumeric: "tabular-nums" }}>
+          <div className={`${GRID} text-[10px] text-(--dash-mut)`}>
+            <span /><span className={`text-right ${h.date ? "font-medium text-(--dash-ink-2)" : ""}`}>{h.date ? ddmm(h.date) : "เฉลี่ย"}</span><span /><span className="text-right">ต่ำ–สูง</span>
+          </div>
+          <div className="divide-y divide-(--dash-grid)">
             {[...OFF].sort((x, y) => (avg[y.k] ?? 0) - (avg[x.k] ?? 0)).map((l) => {
               const r = range(l.k)
               const none = !r[1]
               return (
                 <div key={l.k} className={`${GRID} items-center py-1`}>
-                  <span className={`flex items-center gap-1.5 truncate ${none ? "text-gray-400" : "text-gray-700 dark:text-gray-300"}`}>
-                    <span className="inline-block size-2 shrink-0 rounded-sm" style={{ background: none ? "#d1d5db" : l.color }} />{l.label}
+                  <span className={`flex items-center gap-1.5 truncate ${none ? "text-(--dash-mut)" : "text-(--dash-ink-2)"}`}>
+                    <span className="inline-block size-2 shrink-0 rounded-sm" style={{ background: none ? "var(--dash-axis)" : l.color }} />{l.label}
                   </span>
-                  <span className={`text-right ${none ? "text-gray-400" : "font-semibold"}`}>{fmtNum(val(l.k), h.point ? 0 : 1)}</span>
+                  <span className={`text-right ${none ? "text-(--dash-mut)" : "font-semibold"}`}>{fmtNum(val(l.k), h.point ? 0 : 1)}</span>
                   <div className="h-[46px]">
-                    {none ? <div className="mt-[20px] border-t border-dashed border-gray-200 dark:border-white/10" /> : (
+                    {none ? <div className="mt-[20px] border-t border-dashed border-(--dash-ring)" /> : (
                       <ResponsiveContainer width="100%" height="100%">
                         <LineChart data={points} {...h.bind} margin={{ top: 16, right: 4, bottom: 3, left: 10 }}>
                           <XAxis dataKey="date" hide />
@@ -154,7 +175,7 @@ export function StatusChart({ points, avg }: { points: StatusPoint[]; avg: Recor
               )
             })}
           </div>
-          <div className={`${GRID} mt-0.5 text-[10px] text-gray-400`}>
+          <div className={`${GRID} mt-0.5 text-[10px] text-(--dash-mut)`}>
             <span>คัน/วัน</span><span />
             <span className="flex justify-between px-0.5">
               <span>{ddmm(points[0].date)}</span>
@@ -163,11 +184,8 @@ export function StatusChart({ points, avg }: { points: StatusPoint[]; avg: Recor
             </span>
             <span />
           </div>
-          <div className="mt-1 text-[10px] text-gray-400">▲ แดง = เพิ่มจากวันก่อน กี่คัน · ▼ เขียว = ลดลง · แต่ละสาเหตุใช้สเกลเดียวกัน · วิ่งงานและไม่ได้วิ่งรวมใช้สเกลของตัวเอง · เส้นประ = ค่าเฉลี่ย</div>
         </div>
-      ) : (
-        <div className="flex h-[200px] items-center justify-center text-[12px] text-gray-500">ยังไม่มีสถานะรายวัน (รอคำนวณรอบถัดไป)</div>
-      )}
+      </DashCard>
     </div>
   )
 }

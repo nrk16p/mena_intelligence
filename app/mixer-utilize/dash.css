@@ -1,0 +1,72 @@
+/**
+ * Tone of /mixer-utilize: the same neutral dashboard look as HR's "แดชบอร์ด พนักงานจัดส่ง" (user 11/12/69).
+ * Every colour on the page reads from these variables; chart series keep the order s1..s5.
+ */
+.dash {
+  color-scheme: light;
+  --dash-page: #f4f4f1;
+  --dash-surface: #fcfcfb;
+  --dash-raise: #ffffff;
+  --dash-ink: #0b0b0b;
+  --dash-ink-2: #52514e;
+  --dash-mut: #898781;
+  --dash-grid: #e1e0d9;
+  --dash-axis: #c3c2b7;
+  --dash-ring: rgba(11, 11, 11, 0.1);
+  --dash-hover: rgba(11, 11, 11, 0.04);
+  --dash-up: #006300;
+  --dash-down: #d03b3b;
+  --dash-warn: #9a6700;
+  --dash-mid: #ebeae6;
+  --dash-up-bg: rgba(0, 99, 0, 0.09);
+  --dash-down-bg: rgba(208, 59, 59, 0.1);
+  --dash-warn-bg: rgba(237, 161, 0, 0.16);
+
+  --s1: #2a78d6;
+  --s2: #eb6834;
+  --s3: #1baf7a;
+  --s4: #eda100;
+  --s5: #e87ba4;
+
+  background: var(--dash-page);
+  color: var(--dash-ink);
+}
+
+.dark .dash {
+  color-scheme: dark;
+  --dash-page: #0d0d0d;
+  --dash-surface: #1a1a19;
+  --dash-raise: #222220;
+  --dash-ink: #ffffff;
+  --dash-ink-2: #c3c2b7;
+  --dash-mut: #898781;
+  --dash-grid: #2c2c2a;
+  --dash-axis: #383835;
+  --dash-ring: rgba(255, 255, 255, 0.1);
+  --dash-hover: rgba(255, 255, 255, 0.05);
+  --dash-up: #0ca30c;
+  --dash-down: #e66767;
+  --dash-warn: #e0a000;
+  --dash-mid: #383835;
+  --dash-up-bg: rgba(12, 163, 12, 0.16);
+  --dash-down-bg: rgba(230, 103, 103, 0.16);
+  --dash-warn-bg: rgba(224, 160, 0, 0.18);
+
+  --s1: #3987e5;
+  --s2: #d95926;
+  --s3: #199e70;
+  --s4: #c98500;
+  --s5: #d55181;
+}
+
+.dash .recharts-cartesian-axis-tick-value {
+  fill: var(--dash-mut);
+  font-size: 11.5px;
+}
+.dash .recharts-cartesian-grid line {
+  stroke: var(--dash-grid);
+}
+.dash .recharts-surface:focus,
+.dash .recharts-wrapper:focus {
+  outline: none;
+}

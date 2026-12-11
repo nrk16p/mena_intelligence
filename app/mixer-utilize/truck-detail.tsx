@@ -35,26 +35,26 @@ export function TruckDetailCard({ doc, plate, label, owner, from, to, onClose }:
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3 sm:p-6" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
       <div role="dialog" aria-modal="true" aria-label={`ตั๋วและวันทำงาน ${label}`}
-        className="flex max-h-[88vh] w-full max-w-[960px] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white text-slate-900 shadow-[0_12px_32px_rgba(15,23,42,0.14)] dark:border-white/10 dark:bg-[#14161f] dark:text-slate-100">
-        <div className="flex items-start gap-3 border-b border-slate-200 px-5 py-4 dark:border-white/10">
+        className="flex max-h-[88vh] w-full max-w-[960px] flex-col overflow-hidden rounded-[14px] border border-(--dash-ring) bg-(--dash-surface) text-(--dash-ink) shadow-[0_12px_32px_rgba(15,23,42,0.14)]">
+        <div className="flex items-start gap-3 border-b border-(--dash-ring) px-5 py-4">
           <div className="min-w-0">
             <div className="flex flex-wrap items-baseline gap-x-2">
               <span className="text-[16px] font-semibold">{label}</span>
-              {plate !== label && <span className="text-[12px] text-slate-500">{plate}</span>}
-              <span className="text-[12px] text-slate-500">{d.fleet ?? "ไม่มีฟลีท"}{d.plant ? ` · ${d.plant}` : ""}{owner ? ` · ${owner}` : ""}</span>
+              {plate !== label && <span className="text-[12px] text-(--dash-mut)">{plate}</span>}
+              <span className="text-[12px] text-(--dash-mut)">{d.fleet ?? "ไม่มีฟลีท"}{d.plant ? ` · ${d.plant}` : ""}{owner ? ` · ${owner}` : ""}</span>
             </div>
-            <div className="text-[12px] text-slate-500">{ddmm(from)}–{ddmm(to)}</div>
+            <div className="text-[12px] text-(--dash-mut)">{ddmm(from)}–{ddmm(to)}</div>
           </div>
           <button ref={closeBtn} type="button" aria-label="ปิด" onClick={onClose}
-            className="ml-auto rounded-md p-1 text-slate-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-white/10"><X className="size-4" /></button>
+            className="ml-auto rounded-md p-1 text-(--dash-mut) hover:bg-(--dash-mid) hover:text-(--dash-ink-2)"><X className="size-4" /></button>
         </div>
-        <div className="grid grid-cols-2 gap-2 border-b border-slate-200 px-5 py-3 sm:grid-cols-4 dark:border-white/10" style={{ fontVariantNumeric: "tabular-nums" }}>
+        <div className="grid grid-cols-2 gap-2 border-b border-(--dash-ring) px-5 py-3 sm:grid-cols-4" style={{ fontVariantNumeric: "tabular-nums" }}>
           {stats.map(([k, v, p, sub]) => (
-            <div key={k} className="flex flex-col gap-1 rounded-lg border border-slate-200 px-3 py-2 dark:border-white/10">
-              <div className="flex items-baseline justify-between gap-2 text-[12px] text-slate-500"><span>{k}</span>
+            <div key={k} className="flex flex-col gap-1 rounded-lg border border-(--dash-ring) px-3 py-2">
+              <div className="flex items-baseline justify-between gap-2 text-[12px] text-(--dash-mut)"><span>{k}</span>
                 {sub ? <span>{sub}</span> : <span className={`font-semibold ${TONE_TXT[pctTone(p)]}`}>{pct(p)}</span>}</div>
               <div className="text-[14px] font-semibold">{v}</div>
-              {!sub && <span className="block h-1 rounded-full bg-slate-100 dark:bg-white/10"><span className="block h-1 rounded-full" style={{ width: `${Math.min(1, p ?? 0) * 100}%`, background: TONE_HEX[pctTone(p)] }} /></span>}
+              {!sub && <span className="block h-1 rounded-full bg-(--dash-mid)"><span className="block h-1 rounded-full" style={{ width: `${Math.min(1, p ?? 0) * 100}%`, background: TONE_HEX[pctTone(p)] }} /></span>}
             </div>
           ))}
         </div>
@@ -78,23 +78,23 @@ export function TruckDetailPanel({ plate, from, to, mainFleet }: { plate: string
     return () => ac.abort()
   }, [plate, from, to])
 
-  if (err) return <div className="px-3 py-3 text-[12px] text-red-600">{err}</div>
-  if (!data) return <div className="px-3 py-3 text-[12px] text-slate-500">กำลังโหลดตั๋วและวันทำงาน…</div>
+  if (err) return <div className="px-3 py-3 text-[12px] text-(--dash-down)">{err}</div>
+  if (!data) return <div className="px-3 py-3 text-[12px] text-(--dash-mut)">กำลังโหลดตั๋วและวันทำงาน…</div>
   const days = truckDays(data)
-  if (!days.length) return <div className="px-3 py-3 text-[12px] text-slate-500">ไม่มีข้อมูลรายวันของคันนี้ในช่วง {ddmm(from)}–{ddmm(to)}</div>
+  if (!days.length) return <div className="px-3 py-3 text-[12px] text-(--dash-mut)">ไม่มีข้อมูลรายวันของคันนี้ในช่วง {ddmm(from)}–{ddmm(to)}</div>
   const gpm = days.some((d) => d.src === "gpm")
   const lines = data.tickets.length
   const moved = days.map((d) => transferOf(d, mainFleet))
   const nMoved = moved.filter((x) => x != null).length
   return (
     <div className="px-3 py-2">
-      <div className="mb-1.5 flex flex-wrap items-baseline gap-x-3 text-[12px] text-slate-500">
+      <div className="mb-1.5 flex flex-wrap items-baseline gap-x-3 text-[12px] text-(--dash-mut)">
         <span>{fmtNum(days.length)} วัน · ตั๋ว {fmtNum(lines)} ใบ{nMoved ? ` · โอนย้าย ${fmtNum(nMoved)} วัน` : ""}</span>
         {gpm && <span title="เดือนที่มี GPM ใช้ยอดเดือนจาก GPM แล้วกระจายลงวันตามสัดส่วนตั๋ว">รายได้ / คิว / เที่ยวต่อวัน = GPM กระจายตามตั๋ว · ค่าจัดส่งในตั๋ว = ATMS</span>}
       </div>
-      <div className="rounded-lg border border-slate-200 dark:border-white/10">
+      <div className="rounded-lg border border-(--dash-ring)">
         <table className="w-full border-collapse text-[12px]" style={{ fontVariantNumeric: "tabular-nums" }}>
-          <thead className="sticky top-0 bg-slate-50 text-[11px] text-slate-500 dark:bg-[#14161f]">
+          <thead className="sticky top-0 bg-(--dash-surface) text-[11px] text-(--dash-mut)">
             <tr>
               <th className="px-2 py-1 text-left font-normal">วันที่</th>
               <th className="px-2 py-1 text-left font-normal">สถานะ</th>
@@ -120,26 +120,26 @@ export function TruckDetailPanel({ plate, from, to, mainFleet }: { plate: string
 function DayRows({ d, moved }: { d: ReturnType<typeof truckDays>[number]; moved: string | null }) {
   return (
     <>
-      <tr className="border-t border-slate-200 bg-white dark:border-white/10 dark:bg-[#0d0f18]">
+      <tr className="border-t border-(--dash-ring) bg-(--dash-surface)">
         <td className="whitespace-nowrap px-2 py-1 font-medium">{ddmm(d.date)}</td>
         <td className="whitespace-nowrap px-2 py-1">
-          <span className="mr-1.5 inline-block size-2 rounded-sm align-middle" style={{ background: STATUS_HEX[TYPE_CODE[d.day_type] ?? "N"] }} />{DAY_TYPE_LABEL[d.day_type]}{d.status ? <span className="ml-1 text-slate-400">{d.status}</span> : null}
-          {d.work_frac > 0 && d.work_frac < 1 ? <span className="ml-1 text-slate-400">({d.work_frac} วัน)</span> : null}
+          <span className="mr-1.5 inline-block size-2 rounded-sm align-middle" style={{ background: STATUS_HEX[TYPE_CODE[d.day_type] ?? "N"] }} />{DAY_TYPE_LABEL[d.day_type]}{d.status ? <span className="ml-1 text-(--dash-mut)">{d.status}</span> : null}
+          {d.work_frac > 0 && d.work_frac < 1 ? <span className="ml-1 text-(--dash-mut)">({d.work_frac} วัน)</span> : null}
           {moved != null && (
-            <span className="ml-1.5 rounded bg-violet-100 px-1.5 py-px text-[11px] font-medium text-violet-800 dark:bg-violet-500/20 dark:text-violet-200"
+            <span className="ml-1.5 rounded bg-(--dash-mid) px-1.5 py-px text-[11px] font-medium text-(--dash-ink-2)"
               title={moved ? `วันนี้วิ่งให้ ${moved} (ไม่ใช่ฟลีท/แพล้นท์ประจำ) · ยังนับเป็นวันทำงาน` : "สถานะ ATMS เป็นรถโอน · ยังนับเป็นวันทำงาน"}>
               โอนย้าย{moved ? ` → ${moved}` : ""}
             </span>
           )}
         </td>
-        <td className="max-w-[240px] truncate px-2 py-1 text-slate-600 dark:text-slate-400">{d.plant}</td>
+        <td className="max-w-[240px] truncate px-2 py-1 text-(--dash-ink-2)">{d.plant}</td>
         <td /><td />
         <td className={td}>{d.trips ? fmtNum(d.trips) : ""}</td>
         <td className={td}>{d.q ? fmtNum(d.q, 1) : ""}</td>
-        <td className={td}>{d.rev ? fmtNum(d.rev) : ""}{d.unpriced_trips ? <span className="ml-0.5 text-amber-700" title={`รอคิดราคา ${d.unpriced_trips} เที่ยว`}>*</span> : null}</td>
+        <td className={td}>{d.rev ? fmtNum(d.rev) : ""}{d.unpriced_trips ? <span className="ml-0.5 text-(--dash-warn)" title={`รอคิดราคา ${d.unpriced_trips} เที่ยว`}>*</span> : null}</td>
       </tr>
       {d.lines.map((t, i) => (
-        <tr key={i} className="bg-slate-50/60 text-slate-500 dark:bg-white/[0.02]">
+        <tr key={i} className="bg-(--dash-surface)/60 text-(--dash-mut)">
           <td />
           <td className="whitespace-nowrap px-2 py-0.5 pl-4 text-[11px]">{KIND[t.kind]}</td>
           <td className="max-w-[240px] truncate px-2 py-0.5 text-[11px]" title={`${t.service} · ${t.plant ?? ""}`}>{t.plant ?? "—"} · {t.service}</td>
@@ -147,7 +147,7 @@ function DayRows({ d, moved }: { d: ReturnType<typeof truckDays>[number]; moved:
           <td className="max-w-[220px] truncate px-2 py-0.5 text-[11px]" title={[t.shipto, t.province].filter(Boolean).join(" · ")}>{[t.shipto, t.province].filter(Boolean).join(" · ") || "—"}</td>
           <td className={`${td} py-0.5 text-[11px]`}>{t.trip ? 1 : ""}</td>
           <td className={`${td} py-0.5 text-[11px]`}>{t.q ? fmtNum(t.q, 1) : t.weight && t.kind === "trip" ? <span title="ไม่นับ Q (โม่เล็ก / UMO / เกิน 12)">({fmtNum(t.weight, 1)})</span> : ""}</td>
-          <td className={`${td} py-0.5 text-[11px]`}>{t.amount ? fmtNum(t.amount) : t.kind === "trip" ? <span className="text-amber-700">รอคิดราคา</span> : "0"}</td>
+          <td className={`${td} py-0.5 text-[11px]`}>{t.amount ? fmtNum(t.amount) : t.kind === "trip" ? <span className="text-(--dash-warn)">รอคิดราคา</span> : "0"}</td>
         </tr>
       ))}
     </>

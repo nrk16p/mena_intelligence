@@ -12,10 +12,12 @@ import { downloadXlsx } from "@/app/loss-making-truck/excel"
 import { FleetOverview } from "./fleet-overview"
 import { FilterCombo } from "./filter-combo"
 import { TruckDetailCard } from "./truck-detail"
-import { KpiCards, SectionHead, TargetCards } from "./overview"
-import { Distribution } from "./charts"
+import { KpiCards, StatusStrip, TargetCards, TrendTiles } from "./overview"
+import { Distribution, FleetBars } from "./charts"
 import { StatusChart } from "./status-chart"
-import { CARD, Field, MUTED, NUM, Seg, STATUS_HEX, TONE_HEX, TONE_ICON, TONE_TXT, pctTxt, type Tone } from "./ui"
+import "./dash.css"
+import { DashTabs, TOOL_BTN } from "./dash"
+import { CARD, MUTED, NUM, Seg, STATUS_HEX, TONE_HEX, TONE_ICON, TONE_TXT, pctTxt, type Tone } from "./ui"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 
 /**
@@ -28,8 +30,8 @@ type Api = { success: boolean; months: string[]; data: Scorecard | null; error?:
 type DayKey = keyof RoundDoc["days"]
 
 const OWNER_TAG: Record<string, string> = {
-  บริษัท: "bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300",
-  ร่วม: "bg-violet-50 text-violet-700 dark:bg-violet-500/15 dark:text-violet-300",
+  บริษัท: "bg-(--dash-hover) text-(--s1)",
+  ร่วม: "bg-(--dash-mid) text-(--dash-ink-2)",
 }
 const TIER_LABEL: Record<"bad" | "warn" | "good", string> = { bad: "ต่ำกว่า 80%", warn: "80–99.9%", good: "ถึงเป้า 100%+" }
 const DAYS: { k: DayKey; h: string; cause?: string }[] = [
@@ -57,7 +59,7 @@ const noQ = noQTruck // โม่เล็ก and UMO (paid per trip) have no Q
 const pct100 = (p: number | null) => (p == null ? null : Math.round(p * 1000) / 10)
 const sizeOf = (d: RoundDoc) => (d.truck_type === "MIXS" ? "MS" : "ML")
 const BTN = "inline-flex h-10 items-center gap-2 whitespace-nowrap rounded-lg border px-3.5 text-[14px] font-medium disabled:opacity-40"
-const BTN_2 = `${BTN} border-slate-200 bg-white text-slate-900 hover:bg-slate-50 dark:border-white/10 dark:bg-[#14161f] dark:text-slate-100 dark:hover:bg-white/5`
+const BTN_2 = `${BTN} border-(--dash-ring) bg-(--dash-surface) text-(--dash-ink) hover:bg-(--dash-hover)`
 
 /** % of target with a slim bar, then จริง and เป้า on their own labelled lines */
 function PctCell({ p, target, actual, dec = 0, star }: { p: number | null; target: number; actual: number; dec?: number; star?: number }) {
@@ -66,9 +68,9 @@ function PctCell({ p, target, actual, dec = 0, star }: { p: number | null; targe
     <div className="flex min-w-[76px] flex-col gap-1">
       <div className="flex items-baseline justify-between gap-2">
         <span className={`font-semibold ${TONE_TXT[tone]}`}><span className="mr-0.5 text-[10px]" aria-hidden>{TONE_ICON[tone]}</span>{pctTxt(p)}</span>
-        {star ? <span className="text-[11px] text-amber-700 dark:text-amber-400" title={`รอคิดราคา ${star} เที่ยว`}>*</span> : null}
+        {star ? <span className="text-[11px] text-(--dash-warn)" title={`รอคิดราคา ${star} เที่ยว`}>*</span> : null}
       </div>
-      <span className="block h-1 rounded-full bg-slate-100 dark:bg-white/10"><span className="block h-1 rounded-full" style={{ width: `${Math.min(1, p ?? 0) * 100}%`, background: TONE_HEX[tone] }} /></span>
+      <span className="block h-1 rounded-full bg-(--dash-mid)"><span className="block h-1 rounded-full" style={{ width: `${Math.min(1, p ?? 0) * 100}%`, background: TONE_HEX[tone] }} /></span>
       {/* which number is which, spelled out (user 10/12/69: "ระบุให้ชัดว่าตรงไหนเป้า อันไหนตัวเลขจริง") */}
       <span className="text-[11px] leading-tight"><span className={MUTED}>ทำได้</span> <b className="font-semibold">{fmtNum(actual, dec)}</b></span>
       <span className={`text-[11px] leading-tight ${MUTED}`}>เป้า {target ? fmtNum(target, dec) : "—"}</span>
@@ -97,14 +99,14 @@ function nowStatus(d: RoundDoc, live: LiveStatus | null): NowStatus | null {
 function Row({ r, late, open, onOpen, live }: { r: FlatRow; late?: string; open?: boolean; onOpen?: () => void; live: LiveStatus | null }) {
   const d = r.doc
   const last = nowStatus(d, live)
-  const td = "whitespace-nowrap border-b border-slate-100 px-2 py-2.5 align-top sm:px-3 dark:border-white/5"
+  const td = "whitespace-nowrap border-b border-(--dash-grid) px-2 py-2.5 align-top sm:px-3"
   return (
     <tr onClick={onOpen} aria-haspopup={onOpen ? "dialog" : undefined}
-      className={`group ${onOpen ? "cursor-pointer" : ""} ${open ? "bg-blue-50/70 dark:bg-white/5" : "hover:bg-slate-50 dark:hover:bg-white/[0.03]"}`}>
+      className={`group ${onOpen ? "cursor-pointer" : ""} ${open ? "bg-(--dash-hover)/70" : "hover:bg-(--dash-hover)"}`}>
       <td className={`hidden ${SHOW.fleet} ${td}`}>
         <span className="block max-w-[130px] truncate font-medium" title={d.fleet ?? "รถจอดซ่อม"}>{(d.fleet ?? "รถจอดซ่อม").replace(/^\(Mixer S\)\s*/, "")}</span>
         <span className={`text-[11px] ${MUTED}`}>{sizeOf(d)}</span>
-        {late && <span className="ml-1 rounded bg-amber-50 px-1 text-[11px] text-amber-800 dark:bg-amber-500/15 dark:text-amber-300" title="ตั๋วฟลีทนี้ยังมาไม่ครบ % อาจต่ำกว่าจริง">ตั๋วถึง {ddmm(late)}</span>}
+        {late && <span className="ml-1 rounded bg-(--dash-warn-bg) px-1 text-[11px] text-(--dash-warn)" title="ตั๋วฟลีทนี้ยังมาไม่ครบ % อาจต่ำกว่าจริง">ตั๋วถึง {ddmm(late)}</span>}
       </td>
       <th scope="row" className={`${td} max-w-[46vw] text-left font-normal @lg:max-w-[260px]`}>
         <span className="flex min-w-0 items-center gap-1.5">
@@ -129,7 +131,7 @@ function Row({ r, late, open, onOpen, live }: { r: FlatRow; late?: string; open?
         const v = d.days[c.k]
         const main = !!c.cause && c.cause === d.main_cause // biggest reason a truck didn't run → orange
         return (
-          <td key={c.k} className={`hidden ${SHOW.days} ${td} !px-2 text-right ${main ? "bg-orange-50 font-semibold text-orange-800 dark:bg-orange-500/15 dark:text-orange-300" : MUTED}`}
+          <td key={c.k} className={`hidden ${SHOW.days} ${td} !px-2 text-right ${main ? "bg-orange-50 font-semibold text-(--dash-warn)" : MUTED}`}
             title={main ? "สาเหตุหลัก" : undefined} style={NUM}>
             {v ? fmtNum(v) : ""}
           </td>
@@ -137,7 +139,7 @@ function Row({ r, late, open, onOpen, live }: { r: FlatRow; late?: string; open?
       })}
       <td className={`${td} text-right`}>
         {onOpen && <button type="button" onClick={(e) => { e.stopPropagation(); onOpen() }} aria-label={`ดูตั๋วและวันทำงาน ${r.label}`}
-          className="h-8 rounded-lg border border-slate-200 px-3 text-[13px] font-medium text-blue-700 hover:bg-blue-50 dark:border-white/10 dark:text-blue-300 dark:hover:bg-white/5">ดู</button>}
+          className="h-8 rounded-lg border border-(--dash-ring) px-3 text-[13px] font-medium text-(--s1) hover:bg-(--dash-hover)">ดู</button>}
       </td>
     </tr>
   )
@@ -157,7 +159,7 @@ function SearchBox({ rows, q, setQ, onPick }: { rows: RoundDoc[]; q: string; set
   const ref = useRef<HTMLInputElement>(null)
   return (
     <div className="relative min-w-[200px] flex-1 @3xl:max-w-[320px]">
-      <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+      <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-(--dash-mut)" />
       <input ref={ref} role="combobox" aria-expanded={show} aria-controls="lkb-suggest" aria-autocomplete="list" aria-label="ค้นฟลีท แพล้นท์ เลขรถ ทะเบียน"
         placeholder="ค้นฟลีท · แพล้นท์ · เลขรถ · ทะเบียน" value={q}
         aria-activedescendant={show ? `lkb-opt-${at}` : undefined}
@@ -169,13 +171,13 @@ function SearchBox({ rows, q, setQ, onPick }: { rows: RoundDoc[]; q: string; set
           else if (e.key === "Enter" && show && list[at]) { e.preventDefault(); pick(list[at]) }
           else if (e.key === "Escape") { setQ(""); ref.current?.blur() }
         }}
-        className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-8 text-[14px] outline-none focus:border-blue-400 focus:ring-2 focus:ring-blue-100 dark:border-white/10 dark:bg-[#14161f] dark:focus:ring-blue-900/40" />
-      {q && <button type="button" aria-label="ล้างคำค้น" onClick={() => setQ("")} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"><X className="size-4" /></button>}
+        className="h-10 w-full rounded-lg border border-(--dash-ring) bg-(--dash-surface) pl-9 pr-8 text-[14px] outline-none focus:border-(--dash-ink) focus:ring-2 focus:ring-(--dash-ring)" />
+      {q && <button type="button" aria-label="ล้างคำค้น" onClick={() => setQ("")} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-(--dash-mut) hover:text-(--dash-ink-2)"><X className="size-4" /></button>}
       <ul id="lkb-suggest" role="listbox" hidden={!show} className={`${CARD} absolute left-0 right-0 top-11 z-30 max-h-80 overflow-auto py-1 shadow-lg`}>
         {list.map((s, i) => (
           <li key={`${s.kind}|${s.value}`} id={`lkb-opt-${i}`} role="option" aria-selected={i === at}
             onMouseDown={(e) => { e.preventDefault(); pick(s) }} onMouseEnter={() => setHi(i)}
-            className={`flex cursor-pointer items-center gap-2 px-3 py-1.5 text-[13px] ${i === at ? "bg-blue-50 dark:bg-white/10" : ""}`}>
+            className={`flex cursor-pointer items-center gap-2 px-3 py-1.5 text-[13px] ${i === at ? "bg-(--dash-hover)" : ""}`}>
             <span className={`w-12 shrink-0 text-[11px] ${MUTED}`}>{KIND_LABEL[s.kind]}</span>
             <span className="truncate font-medium">{s.label}</span>
             <span className={`ml-auto truncate pl-2 text-[12px] ${MUTED}`}>{s.sub}</span>
@@ -398,89 +400,93 @@ export default function Page() {
     downloadXlsx(`ผลงานจัดส่งลาดกระบัง_${tag}.xlsx`, [{ name: sheet, rows: [head, ...body] }])
   }
 
-  const th = "whitespace-nowrap border-b border-slate-200 bg-slate-50 px-2 py-2.5 sm:px-3 text-left align-bottom text-[12px] font-medium text-slate-500 dark:border-white/10 dark:bg-[#1a1d27] dark:text-slate-400"
+  const th = "whitespace-nowrap border-b border-(--dash-ring) bg-(--dash-surface) px-2 py-2.5 sm:px-3 text-left align-bottom text-[12px] font-medium text-(--dash-mut)"
   const sortBtn = (k: SortKey, label: string) => (
-    <button type="button" onClick={head(k)} className="inline-flex items-center gap-0.5 hover:text-slate-900 dark:hover:text-white">{label}{arrow(k)}</button>
+    <button type="button" onClick={head(k)} className="inline-flex items-center gap-0.5 hover:text-(--dash-ink)">{label}{arrow(k)}</button>
   )
   const ready = card && !err
 
   return (
-    <div className="@container min-h-screen rounded-xl bg-[#F8FAFC] text-[14px] text-slate-900 dark:bg-transparent dark:text-slate-100">
-      {loading && <div role="status" aria-live="polite" className="h-[3px] overflow-hidden bg-blue-100 dark:bg-blue-950"><div className="h-[3px] w-[45%] animate-pulse bg-blue-600" /><span className="sr-only">กำลังโหลดข้อมูล</span></div>}
-      <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-4 p-4 sm:p-6">
-        {/* title · period · freshness · refresh · export */}
-        <section aria-labelledby="page-title" className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
-          <div className="min-w-0 flex-[1_1_360px]">
-            <h1 id="page-title" className="text-[24px] font-semibold leading-tight">ผลงานจัดส่งลาดกระบัง</h1>
-            <p className={`mt-1 text-[14px] ${MUTED}`}>
-              การใช้รถโม่และผลงานจัดส่งเทียบเป้า{periodText ? ` · ${periodText}` : ""}
-              {first && !first.complete && !live && <span className="ml-2 rounded bg-amber-50 px-1.5 py-0.5 text-[12px] text-amber-800 dark:bg-amber-500/15 dark:text-amber-300" title="เป้านับถึงวันที่มีข้อมูลเท่านั้น">ข้อมูลถึง {ddmm(first.data_until)}</span>}
-              {card?.meta?.dev_fixture && <span className="ml-2 rounded bg-yellow-100 px-1.5 py-0.5 text-[12px] text-yellow-900 dark:bg-yellow-900/40 dark:text-yellow-200">ข้อมูลทดสอบ</span>}
-            </p>
+    <div className="dash @container min-h-screen rounded-[14px] text-[14px]">
+      {loading && <div role="status" aria-live="polite" className="h-[3px] overflow-hidden bg-(--dash-hover)"><div className="h-[3px] w-[45%] animate-pulse bg-(--dash-ink)" /><span className="sr-only">กำลังโหลดข้อมูล</span></div>}
+      <div className="mx-auto flex w-full max-w-[1600px] flex-col gap-5 px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
+        {/* title → tabs → scope bar → filters: the order of HR's dashboard (user 11/12/69) */}
+        <header aria-labelledby="page-title">
+          <h1 id="page-title" className="text-[24px] font-semibold tracking-tight">ผลงานจัดส่งลาดกระบัง</h1>
+          <p className={`mt-0.5 text-[13px] ${MUTED}`}>
+            การใช้รถโม่เทียบเป้า · สถานะวันทำงาน · แนวโน้มรายวัน{periodText ? ` · ${periodText}` : ""}
+            {first && !first.complete && !live && <span className="ml-2 rounded bg-(--dash-warn-bg) px-1.5 py-0.5 text-[12px] text-(--dash-warn)" title="เป้านับถึงวันที่มีข้อมูลเท่านั้น">ข้อมูลถึง {ddmm(first.data_until)}</span>}
+            {card?.meta?.dev_fixture && <span className="ml-2 rounded bg-(--dash-warn-bg) px-1.5 py-0.5 text-[12px] text-(--dash-warn)">ข้อมูลทดสอบ</span>}
+          </p>
+        </header>
+        <div className="border-b border-(--dash-grid)"><div className="-mb-px"><DashTabs tabs={[{ id: "util", label: "Truck Utilization" }]} value="util" onChange={() => {}} /></div></div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <Seg label="รอบ" value={range ? ("" as Round) : round} set={(v) => { setRange(null); setRound(v) }} disabled={loading} items={tabs.map((t) => [t.round, t.label, t.disabled])} />
+            {card?.meta && (
+              <span title={card.meta.stale_reason ?? "เวลาที่คำนวณล่าสุด · ตั๋ววันล่าสุดที่เข้าระบบ · สถานะรถวันล่าสุด (รายได้และเป้านับถึงวันที่มีตั๋ว)"} className={`inline-flex items-center gap-1.5 text-[12px] ${stale ? "text-(--dash-warn)" : MUTED}`} style={NUM}>
+                <Clock className="size-3.5" />อัปเดต {ddmm(card.meta.built_at)} · ตั๋วถึง {ddmm(card.meta.ticket_until)}{card.meta.day_until && card.meta.day_until > card.meta.ticket_until ? ` · สถานะถึง ${ddmm(card.meta.day_until)}` : ""}{stale ? " · ข้อมูลเก่า" : ""}
+              </span>
+            )}
           </div>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button type="button" onClick={() => setNonce((n) => n + 1)} disabled={loading} className={TOOL_BTN}><RefreshCw className={`size-[15px] ${loading ? "animate-spin" : ""}`} />รีเฟรช</button>
+            <button type="button" onClick={exportXlsx} disabled={!card || loading || !!err} title="ดาวน์โหลดตารางรายคันตามตัวกรอง (Excel)" className={TOOL_BTN}><Download className="size-[15px]" />Excel</button>
+          </div>
+        </div>
+
+        <section aria-label="ตัวกรอง" className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <Select value={month ?? card?.month ?? ""} onValueChange={(v) => { setMonth(v); setRound("r4"); setRange(null) }}>
-              <SelectTrigger aria-label="เดือน" className="h-10 min-w-[140px] gap-2 rounded-lg border-slate-200 bg-white px-3 text-[14px] font-medium shadow-none dark:border-white/10 dark:bg-[#14161f]">
-                <CalendarDays className="size-4 text-slate-500" /><SelectValue placeholder="เดือน">{(month ?? card?.month) ? monthLabel((month ?? card?.month)!) : null}</SelectValue>
+              <SelectTrigger aria-label="เดือน" className="h-9 min-w-[140px] gap-2 rounded-lg border-(--dash-ring) bg-(--dash-surface) px-3 text-[13px] font-medium shadow-none">
+                <CalendarDays className="size-4 text-(--dash-mut)" /><SelectValue placeholder="เดือน">{(month ?? card?.month) ? monthLabel((month ?? card?.month)!) : null}</SelectValue>
               </SelectTrigger>
               <SelectContent position="popper" align="end">
                 {(res?.months ?? []).map((m) => <SelectItem key={m} value={m} className="text-[13px]">{monthLabel(m)}</SelectItem>)}
               </SelectContent>
             </Select>
             <FilterCombo label="ฟลีท" value={fl} set={(v) => { setFleet(v); setPlant("") }} all="ทุกฟลีท" items={fleets} />
-            {card?.meta && (
-              <span title={card.meta.stale_reason ?? "เวลาที่คำนวณล่าสุด · ตั๋ววันล่าสุดที่เข้าระบบ · สถานะรถวันล่าสุด (รายได้และเป้านับถึงวันที่มีตั๋ว)"} className={`inline-flex items-center gap-1.5 text-[12px] ${stale ? "text-amber-700 dark:text-amber-400" : MUTED}`} style={NUM}>
-                <Clock className="size-3.5" />อัปเดต {ddmm(card.meta.built_at)} · ตั๋วถึง {ddmm(card.meta.ticket_until)}{card.meta.day_until && card.meta.day_until > card.meta.ticket_until ? ` · สถานะถึง ${ddmm(card.meta.day_until)}` : ""}{stale ? " · ข้อมูลเก่า" : ""}
-              </span>
-            )}
-            <button type="button" onClick={() => setNonce((n) => n + 1)} disabled={loading} className={BTN_2}><RefreshCw className={`size-4 ${loading ? "animate-spin" : ""}`} />รีเฟรช</button>
-            <button type="button" onClick={exportXlsx} disabled={!card || loading || !!err} title="ดาวน์โหลดตารางรายคันตามตัวกรอง (Excel)"
-              className={`${BTN} border-blue-600 bg-blue-600 text-white hover:bg-blue-700`}><Download className="size-4" />ส่งออกรายงาน</button>
-          </div>
-        </section>
-
-        {/* filters */}
-        <section aria-label="ตัวกรอง" className={`${CARD} flex flex-wrap items-center gap-x-5 gap-y-3 px-4 py-3`}>
-          <Field label="รอบ">
-            <Seg label="รอบ" value={range ? ("" as Round) : round} set={(v) => { setRange(null); setRound(v) }} disabled={loading} items={tabs.map((t) => [t.round, t.label, t.disabled])} />
-            <div role="group" aria-label="ช่วงวันที่" className={`inline-flex h-10 items-center gap-1 rounded-lg border px-2.5 ${range ? "border-blue-300 bg-blue-50 dark:border-blue-800 dark:bg-blue-950/40" : "border-slate-200 bg-white dark:border-white/10 dark:bg-[#14161f]"}`}>
-              <CalendarDays className="size-4 text-slate-400" />
+            <FilterCombo label="แพล้นท์" value={pl} set={setPlant} all="ทุกแพล้นท์" items={plants} />
+            <div role="group" aria-label="ช่วงวันที่" className={`inline-flex h-9 items-center gap-1 rounded-lg border px-2.5 ${range ? "border-(--dash-ink-2) bg-(--dash-hover)" : "border-(--dash-ring) bg-(--dash-surface)"}`}>
+              <CalendarDays className="size-4 text-(--dash-mut)" />
               <input type="date" aria-label="ตั้งแต่วันที่" value={shown?.from ?? ""} min={minDay} max={maxDay} disabled={loading || !shown}
                 onChange={(e) => pickFrom(e.target.value)} className="bg-transparent text-[13px] outline-none" />
-              <span className="text-slate-400">–</span>
+              <span className="text-(--dash-mut)">–</span>
               <input type="date" aria-label="ถึงวันที่" value={shown?.to ?? ""} min={minDay} max={maxDay} disabled={loading || !shown}
                 onChange={(e) => pickTo(e.target.value)} className="bg-transparent text-[13px] outline-none" />
-              {range && <button type="button" aria-label="กลับไปดูตามรอบ" onClick={() => setRange(null)} className="text-slate-400 hover:text-slate-700"><X className="size-4" /></button>}
+              {range && <button type="button" aria-label="กลับไปดูตามรอบ" onClick={() => setRange(null)} className="text-(--dash-mut) hover:text-(--dash-ink-2)"><X className="size-4" /></button>}
             </div>
-          </Field>
-          <Field label="ประเภทรถ"><Seg label="ประเภทรถ" value={owner} set={setOwner} items={[["all", "ทั้งหมด"], ["company", "บริษัท"], ["partner", "ร่วม"]]} /></Field>
-          <Field label="ขนาดโม่"><Seg label="ขนาดโม่" value={size} set={setSize} items={[["all", "ML+MS"], ["ML", "ML"], ["MS", "MS"]]} /></Field>
-          <Field label="แพล้นท์"><FilterCombo label="แพล้นท์" value={pl} set={setPlant} all="ทุกแพล้นท์" items={plants} /></Field>
-          {filtered && <button type="button" onClick={clearAll} className="inline-flex h-10 items-center gap-1.5 rounded-lg px-3 text-[13px] font-semibold text-blue-700 hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-white/5"><X className="size-3.5" />ล้างตัวกรอง</button>}
+          <Seg label="ประเภทรถ" value={owner} set={setOwner} items={[["all", "ทุกประเภท"], ["company", "บริษัท"], ["partner", "ร่วม"]]} />
+          <Seg label="ขนาดโม่" value={size} set={setSize} items={[["all", "ML+MS"], ["ML", "ML"], ["MS", "MS"]]} />
+          {filtered && <button type="button" onClick={clearAll} className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-medium text-(--dash-ink-2) hover:bg-(--dash-hover)"><X className="size-3.5" />ล้างตัวกรอง</button>}
         </section>
 
-        {err && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-[14px] text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+        {err && <div role="alert" className="rounded-[14px] border border-(--dash-down) bg-(--dash-down-bg) p-4 text-[14px] text-(--dash-down)">
           โหลดไม่ได้ · {err} <button type="button" onClick={() => setNonce((n) => n + 1)} className="ml-2 font-semibold underline">ลองใหม่</button></div>}
         {!err && loading && !card && <KpiCards rev={{ target: 0, actual: 0, trucks: 0 }} q={{ target: 0, actual: 0, trucks: 0 }} stats={[]} points={[]} pass={{ pass: 0, of: 0 }} loading />}
         {!err && !loading && !card && <div className={`${CARD} p-8 text-center ${MUTED}`}>ยังไม่มีข้อมูลเดือนนี้</div>}
 
         {ready && series && (
           <>
-            <section aria-labelledby="t-target" className="flex flex-col gap-4">
-              <SectionHead id="t-target" group="target" title="เป้าหมาย" sub={`รายได้ · คิว · เที่ยว · วันทำงาน เทียบเป้าสะสม${period ? `ถึง ${ddmm(period.to)}` : ""}`} />
+            {/* tiles → strip → fleet chart + spread → trend → fleet table, as on HR's page */}
+            <section aria-label="เป้าหมาย" className="flex flex-col gap-5">
               <TargetCards rev={gauge.rev} q={gauge.q} groups={fleetGroups} perDay={perDay} budget={!!fromBudget} onFocus={pickFocus} prev={prevTotals} />
-              <div className="flex flex-wrap items-start gap-4">
-                <div className="min-w-0 flex-[2_1_560px]"><FleetOverview groups={fleetGroups} /></div>
-                <Distribution bands={bands} />
+              <StatusStrip stats={stats} a={warn} prev={prevStatus} onFocus={pickFocus} />
+              <div className="grid gap-5 lg:grid-cols-12">
+                <FleetBars groups={fleetGroups} className="lg:col-span-7" />
+                <Distribution bands={bands} className="lg:col-span-5" />
               </div>
             </section>
-            <section aria-labelledby="t-status" className="flex flex-col gap-4 border-t border-slate-200 pt-5 dark:border-white/10">
-              <SectionHead id="t-status" group="status" title="สถานะวันทำงาน" sub={`วันที่ไม่ได้วิ่งหายไปกับอะไร · คัน/วัน เฉลี่ยในช่วง ${dataText}`} />
-              <KpiCards group="status" a={warn} onFocus={pickFocus} prev={prevStatus} rev={gauge.rev} q={gauge.q} stats={stats} points={series.points} pass={{ pass: 0, of: 0 }} />
-              <p className={`-mt-2 text-[12px] ${MUTED}`}>ลูกศรข้างตัวเลข = วันล่าสุดเทียบวันก่อนหน้า{prevStatus ? ` · บรรทัดล่าง = เทียบ ${prevLabel} ของเดือนก่อน` : ""}</p>
-              {/* trucks per day by status: the earlier two-panel chart, kept as it was (user 7/12/69) */}
+            <section aria-labelledby="t-status" className="flex flex-col gap-3">
+              <div>
+                <h2 id="t-status" className="text-[16px] font-semibold">แนวโน้ม</h2>
+                <p className={`text-[12px] ${MUTED}`}>จำนวนรถของแต่ละวัน แยกตามสถานะ · {dataText} · รถซ่อมเป็นงานของยานยนต์ แสดงไว้ให้ทราบ</p>
+              </div>
+              <TrendTiles points={series.points} />
+              {/* one trend per status with the day's change written on it (user 7/12 and 10/12/69) */}
               <StatusChart points={series.points} avg={series.avg} />
             </section>
+            <FleetOverview groups={fleetGroups} />
           </>
         )}
 
@@ -496,24 +502,24 @@ export default function Page() {
               </div>
               <div className="flex flex-wrap items-center gap-2" role="group" aria-label="ระดับรายได้เทียบเป้า">
                 <button type="button" aria-pressed={!tones.length} onClick={() => setTones([])}
-                  className={`h-8 rounded-full border px-3 text-[13px] ${!tones.length ? "border-slate-900 bg-slate-900 text-white dark:border-white dark:bg-white dark:text-slate-900" : "border-slate-200 hover:bg-slate-50 dark:border-white/10 dark:hover:bg-white/5"}`}>
+                  className={`h-8 rounded-full border px-3 text-[13px] ${!tones.length ? "border-(--dash-ink) bg-(--dash-ink) text-(--dash-page)" : "border-(--dash-ring) hover:bg-(--dash-hover)"}`}>
                   ทั้งหมด <span className="opacity-70" style={NUM}>{fmtNum(base.length)}</span></button>
                 {(["bad", "warn", "good"] as const).map((t) => {
                   const on = tones.includes(t)
                   return (
                     <button key={t} type="button" aria-pressed={on} onClick={() => setTones((x) => (on ? x.filter((y) => y !== t) : [...x, t]))}
-                      className={`h-8 rounded-full border px-3 text-[13px] ${on ? "border-slate-900 bg-slate-900 text-white dark:border-white dark:bg-white dark:text-slate-900" : "border-slate-200 hover:bg-slate-50 dark:border-white/10 dark:hover:bg-white/5"}`}>
+                      className={`h-8 rounded-full border px-3 text-[13px] ${on ? "border-(--dash-ink) bg-(--dash-ink) text-(--dash-page)" : "border-(--dash-ring) hover:bg-(--dash-hover)"}`}>
                       <span className={on ? "" : TONE_TXT[t]}>{TONE_ICON[t]}</span> {TIER_LABEL[t]} <span className="opacity-70" style={NUM}>{fmtNum(tierCount[t] ?? 0)}</span>
                     </button>
                   )
                 })}
                 {focus && (
-                  <span className="inline-flex h-8 items-center gap-1.5 rounded-full bg-blue-50 pl-3 pr-1.5 text-[13px] font-medium text-blue-800 dark:bg-blue-500/15 dark:text-blue-200">
+                  <span className="inline-flex h-8 items-center gap-1.5 rounded-full bg-(--dash-hover) pl-3 pr-1.5 text-[13px] font-medium text-(--s1)">
                     {FOCUS_LABEL[focus]}
-                    <button type="button" aria-label="เลิกกรองเรื่องนี้" onClick={() => setFocus(null)} className="rounded-full p-0.5 hover:bg-blue-100 dark:hover:bg-white/10"><X className="size-3.5" /></button>
+                    <button type="button" aria-label="เลิกกรองเรื่องนี้" onClick={() => setFocus(null)} className="rounded-full p-0.5 hover:bg-(--dash-hover)"><X className="size-3.5" /></button>
                   </span>
                 )}
-                {(tones.length > 0 || focus || q || causes.length > 0) && <button type="button" onClick={clearTable} className="h-8 px-2 text-[13px] font-semibold text-blue-700 hover:underline dark:text-blue-300">ล้างทั้งหมด</button>}
+                {(tones.length > 0 || focus || q || causes.length > 0) && <button type="button" onClick={clearTable} className="h-8 px-2 text-[13px] font-semibold text-(--s1) hover:underline">ล้างทั้งหมด</button>}
               </div>
               <div className="flex flex-wrap items-center gap-2" role="group" aria-label="สาเหตุที่รถไม่ได้วิ่ง">
                 <span className={`text-[12px] font-medium ${MUTED}`}>สาเหตุ</span>
@@ -522,25 +528,25 @@ export default function Page() {
                   const code = { repair: "R", leave: "L", idle: "I", recruit: "S", no_status: "N" }[c.k as string] ?? "N"
                   return (
                     <button key={c.k} type="button" aria-pressed={on} onClick={() => toggleCause(c.k)} title={`รถที่มี${c.h}อย่างน้อย 1 วัน`}
-                      className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[13px] ${on ? "border-slate-900 bg-slate-900 text-white dark:border-white dark:bg-white dark:text-slate-900" : "border-slate-200 hover:bg-slate-50 dark:border-white/10 dark:hover:bg-white/5"}`}>
+                      className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[13px] ${on ? "border-(--dash-ink) bg-(--dash-ink) text-(--dash-page)" : "border-(--dash-ring) hover:bg-(--dash-hover)"}`}>
                       <span className="size-2 rounded-sm" style={{ background: STATUS_HEX[code] }} />{c.h} <span className="opacity-70" style={NUM}>{fmtNum(causeCount[c.k] ?? 0)}</span>
                     </button>
                   )
                 })}
               </div>
             </div>
-            <div ref={tableBox} className={`overflow-x-auto border-t border-slate-200 dark:border-white/10 ${loading ? "opacity-60" : ""}`}>
+            <div ref={tableBox} className={`overflow-x-auto border-t border-(--dash-ring) ${loading ? "opacity-60" : ""}`}>
               <table className="w-full border-collapse text-[13px]" style={NUM}>
                 <thead className="sticky top-0 z-10">
                   <tr>
                     <th rowSpan={2} scope="col" aria-sort={ariaSort("fleet")} className={`hidden ${SHOW.fleet} ${th}`}>{sortBtn("fleet", "ฟลีท")}</th>
                     <th rowSpan={2} scope="col" aria-sort={ariaSort("name")} className={th}>{sortBtn("name", "คัน")}</th>
-                    <th scope="colgroup" className={`${th} border-t-2 !border-t-blue-600 !pb-0 !pt-1.5 text-[11px] font-semibold !text-blue-700 dark:!text-blue-300`}>เทียบเป้า</th>
-                    <th aria-hidden className={`hidden ${SHOW.q} ${th} border-t-2 !border-t-blue-600 !pb-0 !pt-1.5 text-[11px] font-semibold !text-blue-700 dark:!text-blue-300`} />
-                    <th aria-hidden className={`hidden ${SHOW.trips} ${th} border-t-2 !border-t-blue-600 !pb-0 !pt-1.5 text-[11px] font-semibold !text-blue-700 dark:!text-blue-300`} />
-                    <th aria-hidden className={`hidden ${SHOW.trips} ${th} border-t-2 !border-t-blue-600 !pb-0 !pt-1.5 text-[11px] font-semibold !text-blue-700 dark:!text-blue-300`} />
-                    <th scope="colgroup" className={`hidden ${SHOW.trips} ${th} border-t-2 !border-t-teal-600 !pb-0 !pt-1.5 text-[11px] font-semibold !text-teal-700 dark:!text-teal-300 !px-2`}>สถานะวันทำงาน</th>
-                    <th colSpan={LOST_DAYS.length} scope="colgroup" className={`hidden ${SHOW.days} ${th} border-t-2 !border-t-teal-600 !pb-0 !pt-1.5 text-[11px] font-semibold !text-teal-700 dark:!text-teal-300`}>คัน·วัน ในช่วง</th>
+                    <th scope="colgroup" className={`${th} border-t-2 !border-t-blue-600 !pb-0 !pt-1.5 text-[11px] font-semibold !text-(--s1)`}>เทียบเป้า</th>
+                    <th aria-hidden className={`hidden ${SHOW.q} ${th} border-t-2 !border-t-blue-600 !pb-0 !pt-1.5 text-[11px] font-semibold !text-(--s1)`} />
+                    <th aria-hidden className={`hidden ${SHOW.trips} ${th} border-t-2 !border-t-blue-600 !pb-0 !pt-1.5 text-[11px] font-semibold !text-(--s1)`} />
+                    <th aria-hidden className={`hidden ${SHOW.trips} ${th} border-t-2 !border-t-blue-600 !pb-0 !pt-1.5 text-[11px] font-semibold !text-(--s1)`} />
+                    <th scope="colgroup" className={`hidden ${SHOW.trips} ${th} border-t-2 !border-t-teal-600 !pb-0 !pt-1.5 text-[11px] font-semibold !text-(--dash-ink-2) !px-2`}>สถานะวันทำงาน</th>
+                    <th colSpan={LOST_DAYS.length} scope="colgroup" className={`hidden ${SHOW.days} ${th} border-t-2 !border-t-teal-600 !pb-0 !pt-1.5 text-[11px] font-semibold !text-(--dash-ink-2)`}>คัน·วัน ในช่วง</th>
                     <th rowSpan={2} scope="col" className={th}><span className="sr-only">ดูรายละเอียด</span></th>
                   </tr>
                   <tr>
@@ -562,35 +568,35 @@ export default function Page() {
                   })}
                   {!rows.length && (
                     <tr><td colSpan={13} className={`p-10 text-center ${MUTED}`}>
-                      <div className="text-[14px] font-medium text-slate-700 dark:text-slate-200">ไม่พบรถที่ตรงกับเงื่อนไข</div>
-                      <button type="button" onClick={() => { clearTable(); clearAll() }} className="mt-2 text-[13px] font-semibold text-blue-700 hover:underline dark:text-blue-300">ล้างตัวกรองทั้งหมด</button>
+                      <div className="text-[14px] font-medium text-(--dash-ink-2)">ไม่พบรถที่ตรงกับเงื่อนไข</div>
+                      <button type="button" onClick={() => { clearTable(); clearAll() }} className="mt-2 text-[13px] font-semibold text-(--s1) hover:underline">ล้างตัวกรองทั้งหมด</button>
                     </td></tr>
                   )}
                 </tbody>
               </table>
             </div>
             {rows.length > 0 && (
-              <div className={`flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 px-4 py-3 text-[13px] dark:border-white/10 sm:px-5 ${MUTED}`} style={NUM}>
+              <div className={`flex flex-wrap items-center justify-between gap-3 border-t border-(--dash-ring) px-4 py-3 text-[13px] sm:px-5 ${MUTED}`} style={NUM}>
                 <label className="inline-flex items-center gap-2">แถวต่อหน้า
-                  <select value={pageSize} onChange={(e) => setPageSize(e.target.value as typeof pageSize)} className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-slate-900 dark:border-white/10 dark:bg-[#14161f] dark:text-slate-100">
+                  <select value={pageSize} onChange={(e) => setPageSize(e.target.value as typeof pageSize)} className="h-8 rounded-lg border border-(--dash-ring) bg-(--dash-surface) px-2 text-(--dash-ink)">
                     <option value="fit">พอดีจอ ({fitRows})</option><option value="10">10</option><option value="25">25</option><option value="50">50</option>
                   </select>
                 </label>
                 <span>{fmtNum(page * perPage + 1)}–{fmtNum(page * perPage + shownRows.length)} จาก {fmtNum(rows.length)} คัน</span>
                 <nav aria-label="หน้า" className="flex items-center gap-1">
-                  <button type="button" aria-label="หน้าก่อน" disabled={page === 0} onClick={() => go(page - 1)} className="inline-flex size-8 items-center justify-center rounded-lg border border-slate-200 bg-white disabled:opacity-40 dark:border-white/10 dark:bg-[#14161f]"><ChevronLeft className="size-4" /></button>
+                  <button type="button" aria-label="หน้าก่อน" disabled={page === 0} onClick={() => go(page - 1)} className="inline-flex size-8 items-center justify-center rounded-lg border border-(--dash-ring) bg-(--dash-surface) disabled:opacity-40"><ChevronLeft className="size-4" /></button>
                   {pageNums.map((n, i) => (
                     <span key={n} className="contents">
                       {i > 0 && n - pageNums[i - 1] > 1 && <span className="px-1">…</span>}
                       <button type="button" aria-current={n === page ? "page" : undefined} onClick={() => go(n)}
-                        className={`h-8 min-w-8 rounded-lg px-2 ${n === page ? "bg-blue-600 font-semibold text-white" : "border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-white/10 dark:bg-[#14161f] dark:text-slate-200"}`}>{n + 1}</button>
+                        className={`h-8 min-w-8 rounded-lg px-2 ${n === page ? "bg-(--dash-ink) font-semibold text-(--dash-page)" : "border border-(--dash-ring) bg-(--dash-surface) text-(--dash-ink-2) hover:bg-(--dash-hover)"}`}>{n + 1}</button>
                     </span>
                   ))}
-                  <button type="button" aria-label="หน้าถัดไป" disabled={page >= pages - 1} onClick={() => go(page + 1)} className="inline-flex size-8 items-center justify-center rounded-lg border border-slate-200 bg-white disabled:opacity-40 dark:border-white/10 dark:bg-[#14161f]"><ChevronRight className="size-4" /></button>
+                  <button type="button" aria-label="หน้าถัดไป" disabled={page >= pages - 1} onClick={() => go(page + 1)} className="inline-flex size-8 items-center justify-center rounded-lg border border-(--dash-ring) bg-(--dash-surface) disabled:opacity-40"><ChevronRight className="size-4" /></button>
                 </nav>
               </div>
             )}
-            <p className={`border-t border-slate-200 px-4 py-3 text-[12px] dark:border-white/10 sm:px-5 ${MUTED}`}>
+            <p className={`border-t border-(--dash-ring) px-4 py-3 text-[12px] sm:px-5 ${MUTED}`}>
               ● 100% ขึ้นไป · ◆ 80–99.9% · ▼ ต่ำกว่า 80% · ช่องสีส้ม = สาเหตุหลักที่รถไม่ได้วิ่ง · * มีเที่ยวรอคิดราคา · กดแถวหรือ “ดู” เพื่อดูตั๋วและวันทำงาน
             </p>
           </section>
