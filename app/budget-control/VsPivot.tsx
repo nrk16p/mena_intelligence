@@ -131,7 +131,7 @@ export default function VsPivot({ cells, month, bi, lines, closed }: { cells: Fl
         </table>
       </div>
 
-      {sel && <VsDocs title={sel.title} fleets={sel.fleets} lines={lines} closed={closed} />}
+      {sel && <VsDocs title={sel.title} fleets={sel.fleets} lines={lines} closed={closed} month={month} />}
     </div>
   )
 }

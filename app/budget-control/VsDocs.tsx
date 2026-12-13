@@ -1,7 +1,8 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import { Search } from "lucide-react"
+import { Download, Search } from "lucide-react"
+import { saveAs } from "file-saver"
 import { plateRows } from "@/lib/vs-plates"
 
 // ตาม VS → รายการเอกสาร (user 3/12/69: "แต่ละ VS ตรวจสอบข้อมูลตัวเองได้ทุกอย่าง"): every document behind the four money
@@ -29,7 +30,7 @@ const repairOf = (x: { split?: Record<string, number>; category: string }, whole
 
 type Tab = "wd" | "dd" | "pr" | "pend" | "plate"
 
-export default function VsDocs({ title, fleets, lines, closed }: { title: string; fleets: string[]; lines: VsLines; closed: boolean }) {
+export default function VsDocs({ title, fleets, lines, closed, month }: { title: string; fleets: string[]; lines: VsLines; closed: boolean; month?: string }) {
   const [tab, setTab] = useState<Tab>("wd")
   const [q, setQ] = useState("")
   const mine = useMemo(() => {
@@ -63,6 +64,21 @@ export default function VsDocs({ title, fleets, lines, closed }: { title: string
     ["pr", closed ? "PR อนุมัติ (ยกไป)" : "PR อนุมัติ", mine.pr.length, sum(mine.pr, (x) => x.mine)],
     ...(closed ? [] : [["pend", "PR รออนุมัติ", mine.pend.length, sum(mine.pend, (x) => x.mine)] as [Tab, string, number, number]]),
   ]
+  // Excel (user 13/12/69): one file, one sheet per tab, the rows the search leaves on screen
+  const r2 = (n: number) => Math.round(n * 100) / 100
+  async function exportExcel() {
+    const XLSX = await import("xlsx")
+    const wb = XLSX.utils.book_new()
+    const add = (name: string, rows: Record<string, string | number>[]) => XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), name)
+    add("รายทะเบียน", plates.map((x) => ({ ทะเบียน: x.plate, ฟลีท: x.fleet, เอกสาร: x.docs, "ตัดจ่ายแล้ว (WD)": r2(x.wd), "รอเบิก (DD)": r2(x.dd), "PR อนุมัติ": r2(x.pr), ...(closed ? {} : { "PR รออนุมัติ": r2(x.pend) }), รวมใช้: r2(x.used) })))
+    add("WD", wd.map((x) => ({ วันที่: x.date, WD: x.wd, ทะเบียน: x.plate, ฟลีท: x.fleet, รหัสอะไหล่: x.sku, อะไหล่: x.item, จุดประสงค์: x.purpose, จำนวน: x.qty, มูลค่า: r2(x.cost) })))
+    add("รอเบิก DD", dd.map((x) => ({ รับเข้า: x.received, DD: x.dd, PR: x.pr, ทะเบียน: x.plate, ฟลีท: x.fleet ?? "", อะไหล่: x.item, รับ: x.qty, ยังไม่เบิก: x.open_qty, มูลค่ารอเบิก: r2(x.open_amount) })))
+    add("PR อนุมัติ", pr.map((x) => ({ วันที่: x.date, PR: x.code, ทะเบียน: x.plate, ฟลีท: x.fleet ?? "", ยกมา: x.carry ? "ยกมา" : "", สถานะรับของ: x.status, PO: x.po, ผู้ขอ: x.requester, หมายเหตุ: x.note, "ยอด PR": r2(x.total), รับแล้ว: r2(x.received), "ค้าง (ซ่อม)": r2(x.mine) })))
+    if (!closed) add("PR รออนุมัติ", pend.map((x) => ({ วันที่: x.date, PR: x.code, ทะเบียน: x.plate, ฟลีท: x.fleet ?? "", "อนุมัติแล้ว (ระดับ)": x.levels_done, ผู้ขอ: x.requester, หมายเหตุ: x.note, "ยอด (ซ่อม)": r2(x.mine) })))
+    const buf = XLSX.write(wb, { bookType: "xlsx", type: "array" })
+    const name = ["รายการเอกสาร", title.replace(/[\\/:*?"<>|]/g, " ").trim(), month, s && "ตามคำค้น"].filter(Boolean).join("_")
+    saveAs(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), `${name}.xlsx`)
+  }
   const shownSum = tab === "plate" ? sum(plates, (x) => x.used) : tab === "wd" ? sum(wd, (x) => x.cost) : tab === "dd" ? sum(dd, (x) => x.open_amount) : tab === "pr" ? sum(pr, (x) => x.mine) : sum(pend, (x) => x.mine)
   const shownN = tab === "plate" ? plates.length : tab === "wd" ? wd.length : tab === "dd" ? dd.length : tab === "pr" ? pr.length : pend.length
 
@@ -78,6 +94,10 @@ export default function VsDocs({ title, fleets, lines, closed }: { title: string
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="เลขเอกสาร ทะเบียน อะไหล่"
             className="min-h-[36px] w-64 rounded-lg border border-gray-200 bg-white pl-8 pr-3 text-[13px] dark:border-white/10 dark:bg-[#14161f]" />
         </label>
+        <button type="button" onClick={exportExcel} disabled={!mine.wd.length && !mine.dd.length && !mine.pr.length && !mine.pend.length}
+          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 text-[13px] font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:border-white/10 dark:bg-[#14161f] dark:text-gray-200 dark:hover:bg-white/5">
+          <Download size={14} aria-hidden="true" /> ส่งออก Excel
+        </button>
       </div>
       <div role="tablist" aria-label="คอลัมน์" className="flex flex-wrap gap-1 px-3.5 pt-3">
         {tabs.map(([k, label, n, total]) => (
