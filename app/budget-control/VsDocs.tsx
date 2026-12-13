@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react"
 import { Search } from "lucide-react"
+import { plateRows } from "@/lib/vs-plates"
 
 // ตาม VS → รายการเอกสาร (user 3/12/69: "แต่ละ VS ตรวจสอบข้อมูลตัวเองได้ทุกอย่าง"): every document behind the four money
 // columns of the picked person or fleet, ซ่อม/อะไหล่ only like the table above. Each tab's total is the same number as
@@ -26,7 +27,7 @@ const TDR = "px-3 py-2 text-right"
 /** The ซ่อม part of a PR line: its split when the snapshot has one, else the whole line when its main category is ซ่อม. */
 const repairOf = (x: { split?: Record<string, number>; category: string }, whole: number) => (x.split ? x.split[CAT] ?? 0 : x.category === CAT ? whole : 0)
 
-type Tab = "wd" | "dd" | "pr" | "pend"
+type Tab = "wd" | "dd" | "pr" | "pend" | "plate"
 
 export default function VsDocs({ title, fleets, lines, closed }: { title: string; fleets: string[]; lines: VsLines; closed: boolean }) {
   const [tab, setTab] = useState<Tab>("wd")
@@ -41,12 +42,20 @@ export default function VsDocs({ title, fleets, lines, closed }: { title: string
       pend: (lines.pending ?? []).filter(ours).map((x) => ({ ...x, mine: repairOf(x, x.total) })).filter((x) => x.mine > 0.5),
     }
   }, [fleets, lines])
+  // รายทะเบียน (user 13/12/69): the same lines summed per truck; a click on a truck searches its plate in the document tabs
+  const allPlates = useMemo(() => plateRows({
+    wd: mine.wd.map((x) => ({ plate: x.plate, fleet: x.fleet, amount: x.cost, doc: x.wd })),
+    dd: mine.dd.map((x) => ({ plate: x.plate, fleet: x.fleet, amount: x.open_amount, doc: x.dd })),
+    pr: mine.pr.map((x) => ({ plate: x.plate, fleet: x.fleet, amount: x.mine, doc: x.code })),
+    pend: closed ? [] : mine.pend.map((x) => ({ plate: x.plate, fleet: x.fleet, amount: x.mine, doc: x.code })),
+  }), [mine, closed])
   const s = q.trim().toLowerCase()
   const has = (...xs: (string | undefined)[]) => !s || xs.some((x) => (x ?? "").toLowerCase().includes(s))
   const wd = mine.wd.filter((x) => has(x.wd, x.plate, x.item, x.sku, x.purpose))
   const dd = [...mine.dd].sort((a, b) => b.open_amount - a.open_amount).filter((x) => has(x.dd, x.pr, x.plate, x.item))
   const pr = [...mine.pr].sort((a, b) => b.mine - a.mine).filter((x) => has(x.code, x.plate, x.po, x.requester, x.note))
   const pend = [...mine.pend].sort((a, b) => b.mine - a.mine).filter((x) => has(x.code, x.plate, x.requester, x.note))
+  const plates = allPlates.filter((x) => has(x.plate, x.fleet))
   const sum = <T,>(xs: T[], f: (x: T) => number) => xs.reduce((a, x) => a + f(x), 0)
   const tabs: [Tab, string, number, number][] = [
     ["wd", "ตัดจ่ายแล้ว (WD)", mine.wd.length, sum(mine.wd, (x) => x.cost)],
@@ -54,8 +63,8 @@ export default function VsDocs({ title, fleets, lines, closed }: { title: string
     ["pr", closed ? "PR อนุมัติ (ยกไป)" : "PR อนุมัติ", mine.pr.length, sum(mine.pr, (x) => x.mine)],
     ...(closed ? [] : [["pend", "PR รออนุมัติ", mine.pend.length, sum(mine.pend, (x) => x.mine)] as [Tab, string, number, number]]),
   ]
-  const shownSum = tab === "wd" ? sum(wd, (x) => x.cost) : tab === "dd" ? sum(dd, (x) => x.open_amount) : tab === "pr" ? sum(pr, (x) => x.mine) : sum(pend, (x) => x.mine)
-  const shownN = tab === "wd" ? wd.length : tab === "dd" ? dd.length : tab === "pr" ? pr.length : pend.length
+  const shownSum = tab === "plate" ? sum(plates, (x) => x.used) : tab === "wd" ? sum(wd, (x) => x.cost) : tab === "dd" ? sum(dd, (x) => x.open_amount) : tab === "pr" ? sum(pr, (x) => x.mine) : sum(pend, (x) => x.mine)
+  const shownN = tab === "plate" ? plates.length : tab === "wd" ? wd.length : tab === "dd" ? dd.length : tab === "pr" ? pr.length : pend.length
 
   return (
     <section aria-label={`รายการเอกสาร ${title}`} className="rounded-xl border border-gray-200 bg-white dark:border-white/8 dark:bg-[#0d0f18]">
@@ -78,9 +87,34 @@ export default function VsDocs({ title, fleets, lines, closed }: { title: string
             <span className={`text-[16px] font-semibold ${k === "pend" ? "text-amber-700 dark:text-amber-400" : "text-gray-900 dark:text-white"}`}>{fmt(total)}</span>
           </button>
         ))}
+        <button type="button" role="tab" aria-selected={tab === "plate"} onClick={() => setTab("plate")}
+          className={`ml-auto flex min-h-[52px] flex-col items-start rounded-lg px-3.5 py-1.5 text-left ring-1 ${tab === "plate" ? "bg-emerald-50 ring-emerald-300 dark:bg-emerald-950/30 dark:ring-emerald-800/60" : "ring-gray-200 hover:bg-gray-50 dark:ring-white/10 dark:hover:bg-white/5"}`}>
+          <span className={`text-[12px] ${tab === "plate" ? "font-semibold text-emerald-800 dark:text-emerald-300" : "text-gray-600 dark:text-gray-400"}`}>รายทะเบียน · {allPlates.length} คัน</span>
+          <span className="text-[16px] font-semibold text-gray-900 dark:text-white">{fmt(sum(allPlates, (x) => x.used))}</span>
+        </button>
       </div>
       <div className="mt-3 max-h-[560px] overflow-auto">
         <table className="w-full min-w-[960px] border-collapse text-[13px]">
+          {tab === "plate" && (
+            <>
+              <thead className="sticky top-0 bg-gray-50 text-[12px] text-gray-600 dark:bg-[#14161f] dark:text-gray-400">
+                <tr><th className={TH}>ทะเบียน</th><th className={TH}>ฟลีท</th><th className={THR}>เอกสาร</th><th className={THR}>ตัดจ่ายแล้ว (WD)</th><th className={THR}>{closed ? "รอเบิก (ยกไป)" : "รอเบิก (DD)"}</th><th className={THR}>{closed ? "PR อนุมัติ (ยกไป)" : "PR อนุมัติ"}</th>{!closed && <th className={THR}>PR รออนุมัติ</th>}<th className={THR}>รวมใช้</th></tr>
+              </thead>
+              <tbody>
+                {plates.map((x) => (
+                  <tr key={x.plate} className="border-t border-gray-100 dark:border-white/5">
+                    <td className={`${TD} font-medium`}>
+                      <button type="button" onClick={() => { setQ(x.plate); setTab("wd") }} title="ดูเอกสารของคันนี้" className="rounded text-emerald-800 underline decoration-emerald-300 underline-offset-2 hover:decoration-emerald-600 dark:text-emerald-300">{x.plate}</button>
+                    </td>
+                    <td className={TD}>{x.fleet}</td><td className={`${TDR} text-gray-600 dark:text-gray-400`}>{x.docs}</td>
+                    <td className={TDR}>{x.wd ? fmt(x.wd) : "—"}</td><td className={TDR}>{x.dd ? fmt(x.dd) : "—"}</td><td className={TDR}>{x.pr ? fmt(x.pr) : "—"}</td>
+                    {!closed && <td className={`${TDR} text-amber-700 dark:text-amber-400`}>{x.pend ? fmt(x.pend) : "—"}</td>}
+                    <td className={`${TDR} font-semibold`}>{fmt(x.used)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </>
+          )}
           {tab === "wd" && (
             <>
               <thead className="sticky top-0 bg-gray-50 text-[12px] text-gray-600 dark:bg-[#14161f] dark:text-gray-400">
@@ -145,8 +179,13 @@ export default function VsDocs({ title, fleets, lines, closed }: { title: string
           )}
           <tfoot>
             <tr className="border-t-2 border-gray-200 bg-emerald-50/60 font-semibold dark:border-white/10 dark:bg-emerald-950/20">
-              <td className={TD} colSpan={2}>รวม {shownN} รายการ{s && " (ตามคำค้น)"}</td>
-              <td colSpan={tab === "pend" ? 5 : tab === "wd" ? 5 : 6} />
+              <td className={TD} colSpan={2}>รวม {shownN} {tab === "plate" ? "คัน" : "รายการ"}{s && " (ตามคำค้น)"}</td>
+              {tab === "plate" ? (
+                <>
+                  <td /><td className={TDR}>{fmt(sum(plates, (x) => x.wd))}</td><td className={TDR}>{fmt(sum(plates, (x) => x.dd))}</td><td className={TDR}>{fmt(sum(plates, (x) => x.pr))}</td>
+                  {!closed && <td className={`${TDR} text-amber-700 dark:text-amber-400`}>{fmt(sum(plates, (x) => x.pend))}</td>}
+                </>
+              ) : <td colSpan={tab === "pend" ? 5 : tab === "wd" ? 5 : 6} />}
               <td className={TDR}>{fmt(shownSum)}</td>
             </tr>
           </tfoot>
