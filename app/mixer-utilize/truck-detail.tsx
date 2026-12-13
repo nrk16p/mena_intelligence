@@ -5,7 +5,7 @@
 // Shown as a popup card over the page (user 7/12/69: "ทำเป็น pop up card"), closed by ✕, Esc or a click outside.
 import { useEffect, useRef, useState } from "react"
 import { X } from "lucide-react"
-import { DAY_TYPE_LABEL, ddmm, fmtNum, noQTruck, pctTone, transferOf, tripPct, tripTarget, truckDays, type RoundDoc, type TicketLine, type TruckDetail } from "@/lib/lkb-delivery"
+import { DAY_TYPE_LABEL, ddmm, fmtNum, noQTruck, pctTone, transferOf, transferSummary, tripPct, tripTarget, truckDays, type RoundDoc, type TicketLine, type TruckDetail } from "@/lib/lkb-delivery"
 import { STATUS_HEX, TONE_HEX, TONE_TXT } from "./ui"
 
 const KIND: Record<TicketLine["kind"], string> = { trip: "เที่ยว", lump: "บรรทัดเหมา", move_fee: "ค่าโอนย้าย" }
@@ -25,7 +25,18 @@ export function TruckDetailCard({ doc, plate, label, owner, from, to, onClose }:
     document.body.style.overflow = "hidden"
     return () => { window.removeEventListener("keydown", onKey); document.body.style.overflow = prev }
   }, [onClose])
+  const [data, setData] = useState<TruckDetail | null>(null)
+  const [err, setErr] = useState<string | null>(null)
+  useEffect(() => {
+    const ac = new AbortController()
+    fetch(`/api/lkb-delivery/truck?${new URLSearchParams({ plate, from, to })}`, { signal: ac.signal })
+      .then((r) => r.json())
+      .then((j) => { if (!j.success) throw new Error(j.error ?? "โหลดไม่ได้"); setData(j.data) })
+      .catch((e) => { if (!ac.signal.aborted) setErr(e.message) })
+    return () => ac.abort()
+  }, [plate, from, to])
   const d = doc
+  const moves = data ? transferSummary(truckDays(data), d.fleet) : null
   const stats: [string, string, number | null, string?][] = [
     ["รายได้", `ทำได้ ${fmtNum(d.actual.rev)} / เป้า ${fmtNum(d.target.rev_round)}`, d.pct.rev_cum],
     ...(noQTruck(d) ? [] : [["Q", `ทำได้ ${fmtNum(d.actual.q, 1)} / เป้า ${fmtNum(d.target.q_round)}`, d.pct.q_cum] as [string, string, number | null]]),
@@ -48,7 +59,7 @@ export function TruckDetailCard({ doc, plate, label, owner, from, to, onClose }:
           <button ref={closeBtn} type="button" aria-label="ปิด" onClick={onClose}
             className="ml-auto rounded-md p-1 text-(--dash-mut) hover:bg-(--dash-mid) hover:text-(--dash-ink-2)"><X className="size-4" /></button>
         </div>
-        <div className="grid grid-cols-2 gap-2 border-b border-(--dash-ring) px-5 py-3 sm:grid-cols-4" style={{ fontVariantNumeric: "tabular-nums" }}>
+        <div className={`grid grid-cols-2 gap-2 border-b border-(--dash-ring) px-5 py-3 ${stats.length > 3 ? "sm:grid-cols-5" : "sm:grid-cols-4"}`} style={{ fontVariantNumeric: "tabular-nums" }}>
           {stats.map(([k, v, p, sub]) => (
             <div key={k} className="flex flex-col gap-1 rounded-lg border border-(--dash-ring) px-3 py-2">
               <div className="flex items-baseline justify-between gap-2 text-[12px] text-(--dash-mut)"><span>{k}</span>
@@ -57,27 +68,22 @@ export function TruckDetailCard({ doc, plate, label, owner, from, to, onClose }:
               {!sub && <span className="block h-1 rounded-full bg-(--dash-mid)"><span className="block h-1 rounded-full" style={{ width: `${Math.min(1, p ?? 0) * 100}%`, background: TONE_HEX[pctTone(p)] }} /></span>}
             </div>
           ))}
+          <div className="flex flex-col gap-1 rounded-lg border border-(--dash-ring) px-3 py-2"
+            title="1 วันที่โอนย้าย = 1 ครั้ง · นับวันที่สถานะเป็นรถโอน (Aอ, Aอส) หรือวันที่ตั๋วทุกใบมาจากฟลีทหรือแพล้นท์อื่น">
+            <div className="text-[12px] text-(--dash-mut)">โอนย้าย</div>
+            <div className="text-[14px] font-semibold">{moves ? `${fmtNum(moves.times)} ครั้ง` : err ? "—" : "…"}</div>
+            {moves && moves.to.length > 0 && <div className="truncate text-[11.5px] text-(--dash-mut)" title={moves.to.join(", ")}>ไป {moves.to.join(", ")}</div>}
+          </div>
         </div>
         <div className="min-h-0 flex-1 overflow-auto">
-          <TruckDetailPanel plate={plate} from={from} to={to} mainFleet={d.fleet} />
+          <TruckDetailPanel data={data} err={err} from={from} to={to} mainFleet={d.fleet} />
         </div>
       </div>
     </div>
   )
 }
 
-export function TruckDetailPanel({ plate, from, to, mainFleet }: { plate: string; from: string; to: string; mainFleet?: string | null }) {
-  const [data, setData] = useState<TruckDetail | null>(null)
-  const [err, setErr] = useState<string | null>(null)
-  useEffect(() => {
-    const ac = new AbortController()
-    fetch(`/api/lkb-delivery/truck?${new URLSearchParams({ plate, from, to })}`, { signal: ac.signal })
-      .then((r) => r.json())
-      .then((j) => { if (!j.success) throw new Error(j.error ?? "โหลดไม่ได้"); setData(j.data) })
-      .catch((e) => { if (!ac.signal.aborted) setErr(e.message) })
-    return () => ac.abort()
-  }, [plate, from, to])
-
+function TruckDetailPanel({ data, err, from, to, mainFleet }: { data: TruckDetail | null; err: string | null; from: string; to: string; mainFleet?: string | null }) {
   if (err) return <div className="px-3 py-3 text-[12px] text-(--dash-down)">{err}</div>
   if (!data) return <div className="px-3 py-3 text-[12px] text-(--dash-mut)">กำลังโหลดตั๋วและวันทำงาน…</div>
   const days = truckDays(data)
@@ -85,11 +91,10 @@ export function TruckDetailPanel({ plate, from, to, mainFleet }: { plate: string
   const gpm = days.some((d) => d.src === "gpm")
   const lines = data.tickets.length
   const moved = days.map((d) => transferOf(d, mainFleet))
-  const nMoved = moved.filter((x) => x != null).length
   return (
     <div className="px-3 py-2">
       <div className="mb-1.5 flex flex-wrap items-baseline gap-x-3 text-[12px] text-(--dash-mut)">
-        <span>{fmtNum(days.length)} วัน · ตั๋ว {fmtNum(lines)} ใบ{nMoved ? ` · โอนย้าย ${fmtNum(nMoved)} วัน` : ""}</span>
+        <span>{fmtNum(days.length)} วัน · ตั๋ว {fmtNum(lines)} ใบ</span>
         {gpm && <span title="เดือนที่มี GPM ใช้ยอดเดือนจาก GPM แล้วกระจายลงวันตามสัดส่วนตั๋ว">รายได้ / คิว / เที่ยวต่อวัน = GPM กระจายตามตั๋ว · ค่าจัดส่งในตั๋ว = ATMS</span>}
       </div>
       <div className="rounded-lg border border-(--dash-ring)">

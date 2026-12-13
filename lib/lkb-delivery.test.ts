@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { truckDays, transferOf, allowlist, canSee, fmtCell, flatRows, matrixRows, totalsFor, plantsOf, isStale, pctTone, roundTabs, suggestions, tableRows, rangeTrucks, statusSeries, targetMix, statusStrip, gaugeTotals, budgetGauge, monthShares, tripTarget, tripPct, fillSeq, cutStatus, filteredTrucks, monthsBetween, rangeDays, cleanRows, isJunkPlate, targetBands, fleetOverview, type DailyDoc, type RoundDoc } from "@/lib/lkb-delivery"
+import { truckDays, transferOf, transferSummary, allowlist, canSee, fmtCell, flatRows, matrixRows, totalsFor, plantsOf, isStale, pctTone, roundTabs, suggestions, tableRows, rangeTrucks, statusSeries, targetMix, statusStrip, gaugeTotals, budgetGauge, monthShares, tripTarget, tripPct, fillSeq, cutStatus, filteredTrucks, monthsBetween, rangeDays, cleanRows, isJunkPlate, targetBands, fleetOverview, type DailyDoc, type RoundDoc } from "@/lib/lkb-delivery"
 
 const base = {
   month: "2026-11", round: "r4", start: "2026-11-01", end: "2026-11-30", data_until: "2026-11-30", complete: true, cal_days: 30,
@@ -386,5 +386,10 @@ describe("transferOf (วันโอนย้าย)", () => {
   it("takes the ATMS code Aอ / Aอส alone, and ignores a fleet carried over on a day without tickets", () => {
     expect(transferOf(day({ status: "Aอส", lines: [] , trips: 0 }), "SCCO")).toBe("")
     expect(transferOf(day({ status: "BA", fleet: "KPAC", trips: 0, lines: [] }), "SCCO")).toBeNull()
+  })
+  it("transferSummary counts a transfer day as one time and lists where to", () => {
+    const to = (plant: string) => day({ lines: [{ plant }] })
+    expect(transferSummary([day({}), to("วงศ์สว่าง"), to("แจ้งวัฒนะ 3"), to("แจ้งวัฒนะ 3"), day({ status: "Aอ" })], "SCCO")).toEqual({ times: 4, to: ["แจ้งวัฒนะ 3 ×2", "วงศ์สว่าง"] })
+    expect(transferSummary([day({})], "SCCO")).toEqual({ times: 0, to: [] })
   })
 })

@@ -439,6 +439,13 @@ export function transferOf(d: Pick<TruckDay, "status" | "plant" | "fleet" | "tri
   if (!fleetMoved && !plantMoved && code !== "Aอ" && code !== "Aอส") return null
   return [fleetMoved ? d.fleet : null, plantMoved ? plants.join(", ") : null].filter(Boolean).join(" · ")
 }
+/** จำนวนครั้งโอนย้าย for the popup's head (user 13/12/69): one transfer day = one time, and where to, most often first */
+export function transferSummary(days: Parameters<typeof transferOf>[0][], mainFleet?: string | null): { times: number; to: string[] } {
+  const moved = days.map((d) => transferOf(d, mainFleet)).filter((x): x is string => x != null)
+  const by = new Map<string, number>()
+  for (const x of moved) if (x) by.set(x, (by.get(x) ?? 0) + 1)
+  return { times: moved.length, to: [...by].sort((a, b) => b[1] - a[1]).map(([k, n]) => (n > 1 ? `${k} ×${n}` : k)) }
+}
 export const RANGE_MAX_DAYS = 62
 
 /** days in [from, to] inclusive; NaN when a date is bad */
