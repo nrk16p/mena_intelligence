@@ -112,6 +112,12 @@ describe("plant view and situation", () => {
     expect(f.ASIA.plants[0].why).toEqual(["เที่ยว 2.0/คัน/วันวิ่ง เป้า 4"])
     expect(f.ASIA.plants[0].own).toEqual(["จ่ายงานเพิ่ม หรือย้ายรถไปแพล้นท์ที่งานแน่น"])
   })
+  it("averages a truck: trips, Q and working days over target, and trips and Q a working day", () => {
+    const a = fleetSituation([{ ...groups[0], rows: [{ ...asia, qDays: 60 }, kpac] }])
+    expect(a[0].avg).toEqual({ trips: [12, 28], q: [6, 10], qDay: 1, days: [6, 6] })
+    expect(a[0].tripsDay).toBe(2)
+    expect(a[1].avg).toEqual({ trips: null, q: null, qDay: null, days: [5.8, 6] }) // no ticket yet: only the days are known
+  })
   it("trucks that ran with no ticket are named, and do not drag trips a day down", () => {
     // บางหญ้าแพรก 1–11/12/69: ME209 + ME226 did 45 trips in 22 days, ME202 + ME207 ran 22 days with no ticket
     const pl = row("บางหญ้าแพรก", { trucks: 4, trips: 45, moneyDays: 44, workDays: 44, workT: 38, tripT: 176, rev: 1000, silent: { days: 22, names: ["ME202", "ME207"] } })

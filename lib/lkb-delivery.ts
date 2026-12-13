@@ -659,6 +659,8 @@ export type FleetRow = {
   /** trucks the status says ran 3+ days with not one ticket (user 13/12/69, บางหญ้าแพรก: "เช็คตั๋วหน่อย · ข้อมูลไม่จริง"):
    *  their days must not drag trips-a-day down, and they are named so someone can chase the tickets */
   silent?: { days: number; names: string[] }
+  /** working days of the trucks whose Q counts, without the silent ones: what Q a truck a day divides by */
+  qDays?: number
 }
 const SILENT_DAYS = 3
 export type FleetGroup = { size: "ML" | "MS"; label: string; rows: FleetRow[]; total: FleetRow }
@@ -668,8 +670,11 @@ function fleetRow(fleet: string, ts: RoundDoc[]): FleetRow {
   r.lost = lost
   const silent = { days: 0, names: [] as string[] }
   r.silent = silent
+  r.qDays = 0
   for (const t of ts) {
-    if (!t.actual.trips && moneyWork(t) >= SILENT_DAYS) { silent.days += moneyWork(t); silent.names.push(t.truck_no || t.plate || "?") }
+    const noTicket = !t.actual.trips && moneyWork(t) >= SILENT_DAYS
+    if (!noTicket && !noQTruck(t)) r.qDays += moneyWork(t)
+    if (noTicket) { silent.days += moneyWork(t); silent.names.push(t.truck_no || t.plate || "?") }
     for (const k of Object.keys(lost) as (keyof typeof lost)[]) lost[k] += t.days[k] ?? 0
     r.rev += t.actual.rev; r.revT += t.target.rev_round
     if (!noQTruck(t)) { r.q += t.actual.q; r.qT += t.target.q_round; r.qTrucks++ }

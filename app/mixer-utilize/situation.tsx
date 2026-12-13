@@ -23,6 +23,17 @@ function Mark({ c }: { c: FleetSit["rev"] }) {
   )
 }
 
+/** under the %: a truck's average over its target, then the same a working day */
+function Avg({ v, day, dp = 1 }: { v: [number, number] | null; day?: number | null; dp?: number }) {
+  if (!v) return null
+  return (
+    <span className="mt-0.5 block text-[11.5px] leading-snug font-normal text-(--dash-mut)">
+      <span className="block"><span className="font-semibold text-(--dash-ink)">{fmtNum(v[0], dp)}</span> / {fmtNum(v[1], dp)}</span>
+      {day != null && <span className="block"><span className="font-semibold text-(--dash-ink)">{day.toFixed(1)}</span> ต่อวัน</span>}
+    </span>
+  )
+}
+
 /** per fleet, for the round or range the page is on; a fleet opens to its plants (user 13/12/69: "วิเคราะห์เป็นรายฟลีท" ·
  *  "วิเคราะห์เป็นรายรอบ" · "ดูรายแพล้นท์ได้ในแต่ละฟลีท" · "แยกเป็นสิ่งที่จัดส่งต้องทำเองและต้องไปตามต่อกับแผนกอื่น") */
 export function SituationTile({ items, period }: { items: FleetSit[]; period: string }) {
@@ -33,17 +44,16 @@ export function SituationTile({ items, period }: { items: FleetSit[]; period: st
   return (
     <DashCard no="1.1" tone="head" full title={`สถานการณ์รายฟลีท · ${period}`}
       action={<button type="button" onClick={() => setOpen(allOpen ? new Set() : new Set(all))} className="h-6 cursor-pointer rounded-md bg-white/10 px-2 text-[11.5px] text-white ring-1 ring-white/20 ring-inset hover:bg-white/20">{allOpen ? "หุบทุกฟลีท" : "เปิดทุกแพล้นท์"}</button>}
-      sub={`${fmtNum(items.length)} ฟลีท · ถึงเป้าครบ ${fmtNum(done)} ฟลีท · กดชื่อฟลีทเพื่อดูรายแพล้นท์ · เปลี่ยนรอบที่แถบบนแล้วช่องนี้คิดใหม่ตามรอบนั้น · อ่านตามกติกา: ตั๋วยังไม่เข้าหรือยังไม่ลงราคา → รถที่วิ่ง 3 วันขึ้นไปแต่ไม่มีตั๋ว (ไม่นับในเที่ยว/คัน/วัน) → เที่ยวต่อคันต่อวันวิ่งต่ำกว่า ${TRIPS_PER_DAY} เกิน 10% → วันทำงานที่ขาดแยกสาเหตุ`}>
+      sub={`${fmtNum(items.length)} ฟลีท · ถึงเป้าครบ ${fmtNum(done)} ฟลีท · กดชื่อฟลีทเพื่อดูรายแพล้นท์ · ใต้ % = เฉลี่ยต่อคัน ทำได้ / เป้า และเฉลี่ยต่อคันต่อวันวิ่ง · เปลี่ยนรอบที่แถบบนแล้วช่องนี้คิดใหม่ตามรอบนั้น · อ่านตามกติกา: ตั๋วยังไม่เข้าหรือยังไม่ลงราคา → รถที่วิ่ง 3 วันขึ้นไปแต่ไม่มีตั๋ว (ไม่นับในค่าต่อวัน) → เที่ยวต่อคันต่อวันวิ่งต่ำกว่า ${TRIPS_PER_DAY} เกิน 10% → วันทำงานที่ขาดแยกสาเหตุ`}>
       <div className="-mx-3 -mt-2.5 max-h-[620px] overflow-auto">
         <table className="table-fixed @[900px]:table-auto w-full border-collapse text-[12.5px]" style={NUMS}>
           <thead>
             <tr>
-              <th className={`${TH} w-[29%] @[900px]:w-auto left-0 z-20 text-left`}>ฟลีท › แพล้นท์</th>
+              <th className={`${TH} w-[27%] @[900px]:w-auto left-0 z-20 text-left`}>ฟลีท › แพล้นท์</th>
               <th className={`${TH} text-right`}>รายได้</th>
-              <th className={`${TH} text-right`}>คิว</th>
-              <th className={`${TH} text-right`}>เที่ยว</th>
-              <th className={`${TH} text-right`}>วันทำงาน</th>
-              <th className={`${TH} hidden text-right @[900px]:table-cell`} title={`เที่ยวต่อคันต่อวันวิ่ง เป้า ${TRIPS_PER_DAY}`}>เที่ยว/คัน/วัน</th>
+              <th className={`${TH} text-right`}>คิว<span className="block font-normal">เฉลี่ย/คัน</span></th>
+              <th className={`${TH} text-right`}>เที่ยว<span className="block font-normal">เฉลี่ย/คัน</span></th>
+              <th className={`${TH} text-right`}>วันทำงาน<span className="block font-normal">เฉลี่ย/คัน</span></th>
               <th className={`${TH} hidden @[900px]:table-cell text-left`}>ยังเพราะ</th>
               <th className={`${TH} hidden @[900px]:table-cell text-left`}>จัดส่งทำเอง</th>
               <th className={`${TH} hidden @[900px]:table-cell text-left`}>ตามต่อกับแผนกอื่น</th>
@@ -88,10 +98,9 @@ function SitRow({ x, plant, open, onToggle }: { x: FleetSit; plant?: boolean; op
         <span className={`block text-[11.5px] font-normal text-(--dash-mut) ${onToggle ? "pl-5" : ""}`}>{fmtNum(x.trucks)} คัน{!plant && x.plants.length ? ` · ${fmtNum(x.plants.length)} แพล้นท์` : ""}</span>
       </th>
       <td className={`${TD} text-right`}><Mark c={x.rev} /></td>
-      <td className={`${TD} text-right`}><Mark c={x.q} /></td>
-      <td className={`${TD} text-right`}><Mark c={x.trips} /></td>
-      <td className={`${TD} text-right`}><Mark c={x.days} /></td>
-      <td className={`${TD} hidden text-right font-semibold @[900px]:table-cell ${x.tripsDay == null ? "text-(--dash-axis)" : TONE_TXT[pctTone(x.tripsDay / TRIPS_PER_DAY)]}`}>{x.tripsDay == null ? "–" : x.tripsDay.toFixed(1)}</td>
+      <td className={`${TD} text-right`}><Mark c={x.q} /><Avg v={x.avg.q} day={x.avg.qDay} dp={0} /></td>
+      <td className={`${TD} text-right`}><Mark c={x.trips} /><Avg v={x.avg.trips} day={x.tripsDay} /></td>
+      <td className={`${TD} text-right`}><Mark c={x.days} /><Avg v={x.avg.days} /></td>
       <td className={`${TD} hidden w-[27%] !whitespace-normal @[900px]:table-cell`}>{why}</td>
       <td className={`${TD} hidden w-[21%] !whitespace-normal @[900px]:table-cell`}>{own ?? none}</td>
       <td className={`${TD} hidden w-[19%] !whitespace-normal @[900px]:table-cell`}>{follow ?? none}</td>

@@ -93,17 +93,17 @@ export function TruckDetailPanel({ plate, from, to, mainFleet }: { plate: string
         {gpm && <span title="เดือนที่มี GPM ใช้ยอดเดือนจาก GPM แล้วกระจายลงวันตามสัดส่วนตั๋ว">รายได้ / คิว / เที่ยวต่อวัน = GPM กระจายตามตั๋ว · ค่าจัดส่งในตั๋ว = ATMS</span>}
       </div>
       <div className="rounded-lg border border-(--dash-ring)">
-        <table className="w-full border-collapse text-[12px]" style={{ fontVariantNumeric: "tabular-nums" }}>
+        <table className="w-full table-fixed border-collapse text-[12px]" style={{ fontVariantNumeric: "tabular-nums" }}>
           <thead className="sticky top-0 bg-(--dash-surface) text-[11px] text-(--dash-mut)">
             <tr>
-              <th className="px-2 py-1 text-left font-normal">วันที่</th>
-              <th className="px-2 py-1 text-left font-normal">สถานะ</th>
-              <th className="px-2 py-1 text-left font-normal">แพล้นท์ / บริการ</th>
-              <th className="px-2 py-1 text-left font-normal">LDT</th>
+              <th className="w-[7%] px-2 py-1 text-left font-normal">วันที่</th>
+              <th className="w-[21%] px-2 py-1 text-left font-normal">สถานะ</th>
+              <th className="w-[24%] px-2 py-1 text-left font-normal">แพล้นท์ / บริการ</th>
+              <th className="w-[14%] px-2 py-1 text-left font-normal">LDT</th>
               <th className="px-2 py-1 text-left font-normal">ปลายทาง</th>
-              <th className={`${td} font-normal`}>เที่ยว</th>
-              <th className={`${td} font-normal`}>Q</th>
-              <th className={`${td} font-normal`}>รายได้ ฿</th>
+              <th className={`${td} w-[6%] font-normal`}>เที่ยว</th>
+              <th className={`${td} w-[6%] font-normal`}>Q</th>
+              <th className={`${td} w-[9%] font-normal`}>รายได้ ฿</th>
             </tr>
           </thead>
           <tbody>
@@ -122,7 +122,7 @@ function DayRows({ d, moved }: { d: ReturnType<typeof truckDays>[number]; moved:
     <>
       <tr className="border-t border-(--dash-ring) bg-(--dash-surface)">
         <td className="whitespace-nowrap px-2 py-1 font-medium">{ddmm(d.date)}</td>
-        <td className="whitespace-nowrap px-2 py-1">
+        <td className="px-2 py-1">
           <span className="mr-1.5 inline-block size-2 rounded-sm align-middle" style={{ background: STATUS_HEX[TYPE_CODE[d.day_type] ?? "N"] }} />{DAY_TYPE_LABEL[d.day_type]}{d.status ? <span className="ml-1 text-(--dash-mut)">{d.status}</span> : null}
           {d.work_frac > 0 && d.work_frac < 1 ? <span className="ml-1 text-(--dash-mut)">({d.work_frac} วัน)</span> : null}
           {moved != null && (
@@ -132,8 +132,9 @@ function DayRows({ d, moved }: { d: ReturnType<typeof truckDays>[number]; moved:
             </span>
           )}
         </td>
-        <td className="max-w-[240px] truncate px-2 py-1 text-(--dash-ink-2)">{d.plant}</td>
-        <td /><td />
+        <td className="truncate px-2 py-1 text-(--dash-ink-2)">{d.plant}</td>
+        {/* every day with trips must show its LDT (user 13/12/69); say so when the lines are missing, never leave it blank */}
+        <td colSpan={2} className="whitespace-nowrap px-2 py-1 text-[11px] text-(--dash-warn)">{d.trips > 0 && !d.lines.length ? "ไม่พบ LDT ของวันนี้" : null}</td>
         <td className={td}>{d.trips ? fmtNum(d.trips) : ""}</td>
         <td className={td}>{d.q ? fmtNum(d.q, 1) : ""}</td>
         <td className={td}>{d.rev ? fmtNum(d.rev) : ""}{d.unpriced_trips ? <span className="ml-0.5 text-(--dash-warn)" title={`รอคิดราคา ${d.unpriced_trips} เที่ยว`}>*</span> : null}</td>
@@ -142,9 +143,9 @@ function DayRows({ d, moved }: { d: ReturnType<typeof truckDays>[number]; moved:
         <tr key={i} className="bg-(--dash-surface)/60 text-(--dash-mut)">
           <td />
           <td className="whitespace-nowrap px-2 py-0.5 pl-4 text-[11px]">{KIND[t.kind]}</td>
-          <td className="max-w-[240px] truncate px-2 py-0.5 text-[11px]" title={`${t.service} · ${t.plant ?? ""}`}>{t.plant ?? "—"} · {t.service}</td>
+          <td className="truncate px-2 py-0.5 text-[11px]" title={`${t.service} · ${t.plant ?? ""}`}>{t.plant ?? "—"} · {t.service}</td>
           <td className="whitespace-nowrap px-2 py-0.5 text-[11px]">{t.ldt ?? "—"}</td>
-          <td className="max-w-[220px] truncate px-2 py-0.5 text-[11px]" title={[t.shipto, t.province].filter(Boolean).join(" · ")}>{[t.shipto, t.province].filter(Boolean).join(" · ") || "—"}</td>
+          <td className="truncate px-2 py-0.5 text-[11px]" title={[t.shipto, t.province].filter(Boolean).join(" · ")}>{[t.shipto, t.province].filter(Boolean).join(" · ") || "—"}</td>
           <td className={`${td} py-0.5 text-[11px]`}>{t.trip ? 1 : ""}</td>
           <td className={`${td} py-0.5 text-[11px]`}>{t.q ? fmtNum(t.q, 1) : t.weight && t.kind === "trip" ? <span title="ไม่นับ Q (โม่เล็ก / UMO / เกิน 12)">({fmtNum(t.weight, 1)})</span> : ""}</td>
           <td className={`${td} py-0.5 text-[11px]`}>{t.amount ? fmtNum(t.amount) : t.kind === "trip" ? <span className="text-(--dash-warn)">รอคิดราคา</span> : "0"}</td>

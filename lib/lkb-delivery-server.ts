@@ -128,9 +128,9 @@ export async function readRange(from: string, to: string, owner: OwnerScope): Pr
  * Read-only and bounded: index (plate, month), projection, maxTimeMS, ≤ 62 days and ≤ 2,000 ticket lines.
  */
 export async function readTruck(plate: string, from: string, to: string): Promise<TruckDetail> {
-  // local preview: the build's --out file has the daily rows but no ticket lines, so the days show without their tickets
+  // local preview: the build's --out file has the daily rows; its ticket lines only when the file was given a `tickets` list
   const dev = devFile()
-  if (dev) return { plate, from, to, tickets: [], days: (dev.daily ?? []).filter((d) => d.plate === plate && d.date >= from && d.date <= to) as unknown as TruckDay[] }
+  if (dev) return { plate, from, to, tickets: ((dev as { tickets?: (TicketLine & { plate: string })[] }).tickets ?? []).filter((t) => t.plate === plate && t.date >= from && t.date <= to), days: (dev.daily ?? []).filter((d) => d.plate === plate && d.date >= from && d.date <= to) as unknown as TruckDay[] }
   const db = (await clientPromise).db(DB)
   const months = monthsBetween(from, to)
   const q = { plate, month: { $in: months }, date: { $gte: from, $lte: to } }

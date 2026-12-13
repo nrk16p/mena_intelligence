@@ -137,6 +137,9 @@ export function plantRows(groups: FleetGroup[]): PlantRow[] {
 
 type Cell = { pct: number | null; wait: string | null; reached: boolean }
 export type FleetSit = {
+  /** a truck's average in the period, [done, target] (user 13/12/69: "อยากเห็นเที่ยวเฉลี่ย เที่ยวต่อวันต่อคัน คิวเฉลี่ย คิวต่อคันต่อวัน วันทำงานเฉลี่ยต่อคัน").
+   *  Over every truck, as the % are; a day = a working day, trucks that ran with no ticket left out (as `tripsDay`) */
+  avg: { trips: [number, number] | null; q: [number, number] | null; qDay: number | null; days: [number, number] | null }
   key: string; name: string; size: "ML" | "MS"; trucks: number; parked: boolean
   rev: Cell; q: Cell; trips: Cell; days: Cell
   /** trips per truck per working day */
@@ -159,8 +162,15 @@ const tripDays = (r: FleetRow) => r.moneyDays - (r.silent?.days ?? 0)
 function read(r: FleetRow, key: string, name: string, size: "ML" | "MS", parked: boolean, plants?: FleetRow[]): FleetSit {
   const wait = waitOf(r), waitRev = waitOf(r, true)
   const cell = (a: number, t: number, w: string | null): Cell => { const pct = w ? null : div(a, t); return { pct, wait: t > 0 ? w : null, reached: hit(pct) } }
+  const perTruck: FleetSit["avg"] = {
+    trips: r.trips ? [r.trips / r.trucks, r.tripT / r.trucks] : null,
+    q: r.trips && r.qTrucks ? [r.q / r.qTrucks, r.qT / r.qTrucks] : null,
+    qDay: r.trips && r.qTrucks ? div(r.q, r.qDays ?? 0) : null,
+    days: r.workT > 0 ? [r.workDays / r.trucks, r.workT / r.trucks] : null,
+  }
   const base = { key, name, size, trucks: r.trucks, parked,
     rev: cell(r.rev, r.revT, waitRev), q: cell(r.q, r.qT, wait), trips: cell(r.trips, r.tripT, wait), days: cell(r.workDays, r.workT, null),
+    avg: perTruck,
     tripsDay: dayRate(r),
     plants: (plants ?? []).filter((p) => p.trucks > 0).map((p) => read(p, `${key}|${p.fleet}`, p.fleet, size, parked))
       .sort((a, b) => (a.tripsDay == null ? 1 : 0) - (b.tripsDay == null ? 1 : 0) || (a.tripsDay ?? 0) - (b.tripsDay ?? 0) || b.trucks - a.trucks) }
