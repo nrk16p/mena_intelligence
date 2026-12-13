@@ -15,7 +15,7 @@ import VsDocs, { type VsLines } from "./VsDocs"
 const NOBODY = "ยังไม่มีคนดูแล"
 const cellOf = (r: FleetPivotRow): Cell => sumCell([r.cats.ซ่อม])
 
-export default function VsPivot({ cells, month, bi, lines, closed }: { cells: FleetCellIn[] | undefined; month: string; bi: boolean; lines: VsLines; closed: boolean }) {
+export default function VsPivot({ cells, month, bi, lines, closed, truckNos }: { cells: FleetCellIn[] | undefined; month: string; bi: boolean; lines: VsLines; closed: boolean; truckNos?: Record<string, string> }) {
   const [pick, setPick] = useState<{ nick: string | null; fleet?: string } | null>(null)
   const rows = useMemo(() => fleetPivot(cells ?? [], fleetBudget as FleetBudgetFile, month, false, ["ML", "MS"]), [cells, month])
   const [saved, setSaved] = useState<Owner[] | null>(null)
@@ -131,7 +131,7 @@ export default function VsPivot({ cells, month, bi, lines, closed }: { cells: Fl
         </table>
       </div>
 
-      {sel && <VsDocs title={sel.title} fleets={sel.fleets} lines={lines} closed={closed} month={month} />}
+      {sel && <VsDocs title={sel.title} fleets={sel.fleets} lines={lines} closed={closed} month={month} truckNos={truckNos} />}
     </div>
   )
 }

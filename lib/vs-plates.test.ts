@@ -9,10 +9,10 @@ describe("plateRows", () => {
       dd: [{ plate: "สบ.71-0001", fleet: "Asia", amount: 200, doc: "D1" }],
       pr: [{ plate: "สบ.71-0002", fleet: "Acon", amount: 5000, doc: "P1" }],
       pend: [{ plate: "สบ.71-0001", fleet: "Asia", amount: 900, doc: "P2" }],
-    })
+    }, { "สบ.71-0001": "A15" })
     expect(rows).toEqual([
-      { plate: "สบ.71-0002", fleet: "Acon", wd: 300, dd: 0, pr: 5000, pend: 0, used: 5300, docs: 2 },
-      { plate: "สบ.71-0001", fleet: "Asia", wd: 1500, dd: 200, pr: 0, pend: 900, used: 1700, docs: 3 },
+      { plate: "สบ.71-0002", no: "", fleet: "Acon", wd: 300, dd: 0, pr: 5000, pend: 0, used: 5300, docs: 2 },
+      { plate: "สบ.71-0001", no: "A15", fleet: "Asia", wd: 1500, dd: 200, pr: 0, pend: 900, used: 1700, docs: 3 },
     ])
   })
   it("treats the same plate typed with spaces as one truck", () => {

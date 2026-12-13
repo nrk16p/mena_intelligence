@@ -30,7 +30,7 @@ const repairOf = (x: { split?: Record<string, number>; category: string }, whole
 
 type Tab = "wd" | "dd" | "pr" | "pend" | "plate"
 
-export default function VsDocs({ title, fleets, lines, closed, month }: { title: string; fleets: string[]; lines: VsLines; closed: boolean; month?: string }) {
+export default function VsDocs({ title, fleets, lines, closed, month, truckNos }: { title: string; fleets: string[]; lines: VsLines; closed: boolean; month?: string; truckNos?: Record<string, string> }) {
   const [tab, setTab] = useState<Tab>("wd")
   const [q, setQ] = useState("")
   const mine = useMemo(() => {
@@ -49,14 +49,15 @@ export default function VsDocs({ title, fleets, lines, closed, month }: { title:
     dd: mine.dd.map((x) => ({ plate: x.plate, fleet: x.fleet, amount: x.open_amount, doc: x.dd })),
     pr: mine.pr.map((x) => ({ plate: x.plate, fleet: x.fleet, amount: x.mine, doc: x.code })),
     pend: closed ? [] : mine.pend.map((x) => ({ plate: x.plate, fleet: x.fleet, amount: x.mine, doc: x.code })),
-  }), [mine, closed])
+  }, truckNos), [mine, closed, truckNos])
+  const noOf = (plate: string) => truckNos?.[(plate ?? "").replace(/\s/gu, "")] ?? ""
   const s = q.trim().toLowerCase()
   const has = (...xs: (string | undefined)[]) => !s || xs.some((x) => (x ?? "").toLowerCase().includes(s))
   const wd = mine.wd.filter((x) => has(x.wd, x.plate, x.item, x.sku, x.purpose))
   const dd = [...mine.dd].sort((a, b) => b.open_amount - a.open_amount).filter((x) => has(x.dd, x.pr, x.plate, x.item))
   const pr = [...mine.pr].sort((a, b) => b.mine - a.mine).filter((x) => has(x.code, x.plate, x.po, x.requester, x.note))
   const pend = [...mine.pend].sort((a, b) => b.mine - a.mine).filter((x) => has(x.code, x.plate, x.requester, x.note))
-  const plates = allPlates.filter((x) => has(x.plate, x.fleet))
+  const plates = allPlates.filter((x) => has(x.plate, x.no, x.fleet))
   const sum = <T,>(xs: T[], f: (x: T) => number) => xs.reduce((a, x) => a + f(x), 0)
   const tabs: [Tab, string, number, number][] = [
     ["wd", "ตัดจ่ายแล้ว (WD)", mine.wd.length, sum(mine.wd, (x) => x.cost)],
@@ -70,11 +71,11 @@ export default function VsDocs({ title, fleets, lines, closed, month }: { title:
     const XLSX = await import("xlsx")
     const wb = XLSX.utils.book_new()
     const add = (name: string, rows: Record<string, string | number>[]) => XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), name)
-    add("รายทะเบียน", plates.map((x) => ({ ทะเบียน: x.plate, ฟลีท: x.fleet, เอกสาร: x.docs, "ตัดจ่ายแล้ว (WD)": r2(x.wd), "รอเบิก (DD)": r2(x.dd), "PR อนุมัติ": r2(x.pr), ...(closed ? {} : { "PR รออนุมัติ": r2(x.pend) }), รวมใช้: r2(x.used) })))
-    add("WD", wd.map((x) => ({ วันที่: x.date, WD: x.wd, ทะเบียน: x.plate, ฟลีท: x.fleet, รหัสอะไหล่: x.sku, อะไหล่: x.item, จุดประสงค์: x.purpose, จำนวน: x.qty, มูลค่า: r2(x.cost) })))
-    add("รอเบิก DD", dd.map((x) => ({ รับเข้า: x.received, DD: x.dd, PR: x.pr, ทะเบียน: x.plate, ฟลีท: x.fleet ?? "", อะไหล่: x.item, รับ: x.qty, ยังไม่เบิก: x.open_qty, มูลค่ารอเบิก: r2(x.open_amount) })))
-    add("PR อนุมัติ", pr.map((x) => ({ วันที่: x.date, PR: x.code, ทะเบียน: x.plate, ฟลีท: x.fleet ?? "", ยกมา: x.carry ? "ยกมา" : "", สถานะรับของ: x.status, PO: x.po, ผู้ขอ: x.requester, หมายเหตุ: x.note, "ยอด PR": r2(x.total), รับแล้ว: r2(x.received), "ค้าง (ซ่อม)": r2(x.mine) })))
-    if (!closed) add("PR รออนุมัติ", pend.map((x) => ({ วันที่: x.date, PR: x.code, ทะเบียน: x.plate, ฟลีท: x.fleet ?? "", "อนุมัติแล้ว (ระดับ)": x.levels_done, ผู้ขอ: x.requester, หมายเหตุ: x.note, "ยอด (ซ่อม)": r2(x.mine) })))
+    add("รายทะเบียน", plates.map((x) => ({ เบอร์รถ: x.no, ทะเบียน: x.plate, ฟลีท: x.fleet, เอกสาร: x.docs, "ตัดจ่ายแล้ว (WD)": r2(x.wd), "รอเบิก (DD)": r2(x.dd), "PR อนุมัติ": r2(x.pr), ...(closed ? {} : { "PR รออนุมัติ": r2(x.pend) }), รวมใช้: r2(x.used) })))
+    add("WD", wd.map((x) => ({ วันที่: x.date, WD: x.wd, เบอร์รถ: noOf(x.plate), ทะเบียน: x.plate, ฟลีท: x.fleet, รหัสอะไหล่: x.sku, อะไหล่: x.item, จุดประสงค์: x.purpose, จำนวน: x.qty, มูลค่า: r2(x.cost) })))
+    add("รอเบิก DD", dd.map((x) => ({ รับเข้า: x.received, DD: x.dd, PR: x.pr, เบอร์รถ: noOf(x.plate), ทะเบียน: x.plate, ฟลีท: x.fleet ?? "", อะไหล่: x.item, รับ: x.qty, ยังไม่เบิก: x.open_qty, มูลค่ารอเบิก: r2(x.open_amount) })))
+    add("PR อนุมัติ", pr.map((x) => ({ วันที่: x.date, PR: x.code, เบอร์รถ: noOf(x.plate), ทะเบียน: x.plate, ฟลีท: x.fleet ?? "", ยกมา: x.carry ? "ยกมา" : "", สถานะรับของ: x.status, PO: x.po, ผู้ขอ: x.requester, หมายเหตุ: x.note, "ยอด PR": r2(x.total), รับแล้ว: r2(x.received), "ค้าง (ซ่อม)": r2(x.mine) })))
+    if (!closed) add("PR รออนุมัติ", pend.map((x) => ({ วันที่: x.date, PR: x.code, เบอร์รถ: noOf(x.plate), ทะเบียน: x.plate, ฟลีท: x.fleet ?? "", "อนุมัติแล้ว (ระดับ)": x.levels_done, ผู้ขอ: x.requester, หมายเหตุ: x.note, "ยอด (ซ่อม)": r2(x.mine) })))
     const buf = XLSX.write(wb, { bookType: "xlsx", type: "array" })
     const name = ["รายการเอกสาร", title.replace(/[\\/:*?"<>|]/g, " ").trim(), month, s && "ตามคำค้น"].filter(Boolean).join("_")
     saveAs(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), `${name}.xlsx`)
@@ -91,7 +92,7 @@ export default function VsDocs({ title, fleets, lines, closed, month }: { title:
         <label className="relative">
           <span className="sr-only">ค้นหาเลขเอกสาร ทะเบียน หรือชื่ออะไหล่</span>
           <Search size={14} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="เลขเอกสาร ทะเบียน อะไหล่"
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="เลขเอกสาร ทะเบียน เบอร์รถ อะไหล่"
             className="min-h-[36px] w-64 rounded-lg border border-gray-200 bg-white pl-8 pr-3 text-[13px] dark:border-white/10 dark:bg-[#14161f]" />
         </label>
         <button type="button" onClick={exportExcel} disabled={!mine.wd.length && !mine.dd.length && !mine.pr.length && !mine.pend.length}
@@ -118,11 +119,12 @@ export default function VsDocs({ title, fleets, lines, closed, month }: { title:
           {tab === "plate" && (
             <>
               <thead className="sticky top-0 bg-gray-50 text-[12px] text-gray-600 dark:bg-[#14161f] dark:text-gray-400">
-                <tr><th className={TH}>ทะเบียน</th><th className={TH}>ฟลีท</th><th className={THR}>เอกสาร</th><th className={THR}>ตัดจ่ายแล้ว (WD)</th><th className={THR}>{closed ? "รอเบิก (ยกไป)" : "รอเบิก (DD)"}</th><th className={THR}>{closed ? "PR อนุมัติ (ยกไป)" : "PR อนุมัติ"}</th>{!closed && <th className={THR}>PR รออนุมัติ</th>}<th className={THR}>รวมใช้</th></tr>
+                <tr><th className={TH}>เบอร์รถ</th><th className={TH}>ทะเบียน</th><th className={TH}>ฟลีท</th><th className={THR}>เอกสาร</th><th className={THR}>ตัดจ่ายแล้ว (WD)</th><th className={THR}>{closed ? "รอเบิก (ยกไป)" : "รอเบิก (DD)"}</th><th className={THR}>{closed ? "PR อนุมัติ (ยกไป)" : "PR อนุมัติ"}</th>{!closed && <th className={THR}>PR รออนุมัติ</th>}<th className={THR}>รวมใช้</th></tr>
               </thead>
               <tbody>
                 {plates.map((x) => (
                   <tr key={x.plate} className="border-t border-gray-100 dark:border-white/5">
+                    <td className={`${TD} font-semibold`}>{x.no || <span className="font-normal text-gray-400">—</span>}</td>
                     <td className={`${TD} font-medium`}>
                       <button type="button" onClick={() => { setQ(x.plate); setTab("wd") }} title="ดูเอกสารของคันนี้" className="rounded text-emerald-800 underline decoration-emerald-300 underline-offset-2 hover:decoration-emerald-600 dark:text-emerald-300">{x.plate}</button>
                     </td>
@@ -202,7 +204,7 @@ export default function VsDocs({ title, fleets, lines, closed, month }: { title:
               <td className={TD} colSpan={2}>รวม {shownN} {tab === "plate" ? "คัน" : "รายการ"}{s && " (ตามคำค้น)"}</td>
               {tab === "plate" ? (
                 <>
-                  <td /><td className={TDR}>{fmt(sum(plates, (x) => x.wd))}</td><td className={TDR}>{fmt(sum(plates, (x) => x.dd))}</td><td className={TDR}>{fmt(sum(plates, (x) => x.pr))}</td>
+                  <td colSpan={2} /><td className={TDR}>{fmt(sum(plates, (x) => x.wd))}</td><td className={TDR}>{fmt(sum(plates, (x) => x.dd))}</td><td className={TDR}>{fmt(sum(plates, (x) => x.pr))}</td>
                   {!closed && <td className={`${TDR} text-amber-700 dark:text-amber-400`}>{fmt(sum(plates, (x) => x.pend))}</td>}
                 </>
               ) : <td colSpan={tab === "pend" ? 5 : tab === "wd" ? 5 : 6} />}

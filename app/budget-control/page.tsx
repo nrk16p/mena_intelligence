@@ -31,7 +31,7 @@ type Snapshot = {
   branch: string; month: string; cut: string; computed_at: string; pace: number
   sources: { wd_at: string | null; pr_at: string | null; po_at: string | null; dd_at: string | null; dd_scraped_at?: string | null; budget_at: string | null; plates_from: string | null; daily_to?: string | null; budget_lines: number }
   // the API sends pending_prs / dd_open_lines / by_plate / by_fleet / owner_switched to the BI team only
-  rows: Row[]; pending_prs?: Pending[]; approved_prs?: ApprovedPr[]; dd_open_lines?: OpenLine[]; by_plate?: PlateRow[]; by_fleet?: FleetCellIn[]; wd_lines?: WdLine[]
+  rows: Row[]; pending_prs?: Pending[]; approved_prs?: ApprovedPr[]; dd_open_lines?: OpenLine[]; by_plate?: PlateRow[]; by_fleet?: FleetCellIn[]; wd_lines?: WdLine[]; truck_nos?: Record<string, string>
   owner_switched?: Switched[]
 }
 type Switched = { plate: string; changes: { from: string; group: string }[] }
@@ -260,7 +260,7 @@ export default function BudgetControlPage() {
           {tab === "overview" && bi && shown === "fleet" && <FleetPivot cells={data.by_fleet} month={data.month} groupIds={BRANCH_GROUPS[data.branch] ?? ["ML", "MS"]} />}
           {tab === "overview" && shown === "vs" && (
             <VsPivot cells={data.by_fleet} month={data.month} bi={bi} closed={closedNext !== null}
-              lines={{ wd: data.wd_lines, dd: data.dd_open_lines, approved: data.approved_prs, pending: data.pending_prs }} />
+              lines={{ wd: data.wd_lines, dd: data.dd_open_lines, approved: data.approved_prs, pending: data.pending_prs }} truckNos={data.truck_nos} />
           )}
           {tab === "overview" && <TierLegend />}
           {tab === "tirepm" && <TirePmTab rows={data.rows} groupIds={BRANCH_GROUPS[data.branch] ?? ["ML", "MS"]} groupName={(g) => TRAILER_NAME[g] ?? g}
