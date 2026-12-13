@@ -1,26 +1,42 @@
 /**
- * Tone of /mixer-utilize: the same neutral dashboard look as HR's "แดชบอร์ด พนักงานจัดส่ง" (user 11/12/69).
- * Every colour on the page reads from these variables; chart series keep the order s1..s5.
+ * Tone of /mixer-utilize: the same tokens as HR's "แดชบอร์ด พนักงานจัดส่ง" (hr-service components/dashboard/dashboard.css,
+ * its 10/12/69 one-page design), kept apart from the app theme on purpose. Every colour on the page reads from here.
  */
 .dash {
   color-scheme: light;
-  --dash-page: #f4f4f1;
-  --dash-surface: #fcfcfb;
+  --dash-page: #f4f6f7;
+  --dash-surface: #ffffff;
   --dash-raise: #ffffff;
-  --dash-ink: #0b0b0b;
-  --dash-ink-2: #52514e;
-  --dash-mut: #898781;
-  --dash-grid: #e1e0d9;
-  --dash-axis: #c3c2b7;
-  --dash-ring: rgba(11, 11, 11, 0.1);
-  --dash-hover: rgba(11, 11, 11, 0.04);
-  --dash-up: #006300;
+  --dash-sunken: #f7f9fa;
+  --dash-ink: #101828;
+  --dash-ink-2: #475467;
+  --dash-mut: #8a94a6;
+  --dash-grid: #eaecf0;
+  --dash-axis: #d0d5dd;
+  --dash-ring: rgba(16, 24, 40, 0.08);
+  --dash-hover: rgba(16, 24, 40, 0.035);
+  --dash-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 1px 3px rgba(16, 24, 40, 0.04);
+  --dash-accent: #0f766e;
+  --dash-up: #067647;
   --dash-down: #d03b3b;
-  --dash-warn: #9a6700;
-  --dash-mid: #ebeae6;
-  --dash-up-bg: rgba(0, 99, 0, 0.09);
+  --dash-good: #067647;
+  --dash-warn: #b54708;
+  --dash-bad: #c01048;
+  --dash-mid: #eef0f3;
+  --dash-up-bg: rgba(6, 118, 71, 0.09);
   --dash-down-bg: rgba(208, 59, 59, 0.1);
   --dash-warn-bg: rgba(237, 161, 0, 0.16);
+
+  /* report header, KPI groups and tile bars: forest green = against target, brown = still short, navy = day status */
+  --mp-head: #0b4f3c;
+  --mp-force: #0e5a45;
+  --mp-gap: #8a3b12;
+  --mp-move: #1e3a6e;
+  --mp-kpi: #e9f6ef;
+  --mp-kpi-ink: #0b4f3c;
+  --mp-total: #d8efe3;
+  --mp-c1: #0f7b5a;
+  --mp-c2: #7fcfaa;
 
   --s1: #2a78d6;
   --s2: #eb6834;
@@ -34,23 +50,38 @@
 
 .dark .dash {
   color-scheme: dark;
-  --dash-page: #0d0d0d;
-  --dash-surface: #1a1a19;
-  --dash-raise: #222220;
-  --dash-ink: #ffffff;
-  --dash-ink-2: #c3c2b7;
-  --dash-mut: #898781;
-  --dash-grid: #2c2c2a;
-  --dash-axis: #383835;
-  --dash-ring: rgba(255, 255, 255, 0.1);
-  --dash-hover: rgba(255, 255, 255, 0.05);
+  --dash-page: #0c0e10;
+  --dash-surface: #16191c;
+  --dash-raise: #1d2125;
+  --dash-sunken: #1b1f22;
+  --dash-ink: #f5f7f9;
+  --dash-ink-2: #c1c8d1;
+  --dash-mut: #85909c;
+  --dash-grid: #262b30;
+  --dash-axis: #353b42;
+  --dash-ring: rgba(255, 255, 255, 0.08);
+  --dash-hover: rgba(255, 255, 255, 0.045);
+  --dash-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --dash-accent: #2dd4bf;
+  --dash-good: #3ccb7f;
+  --dash-warn: #f5a524;
+  --dash-bad: #f2638a;
   --dash-up: #0ca30c;
   --dash-down: #e66767;
-  --dash-warn: #e0a000;
-  --dash-mid: #383835;
+  --dash-mid: #2b3036;
   --dash-up-bg: rgba(12, 163, 12, 0.16);
   --dash-down-bg: rgba(230, 103, 103, 0.16);
   --dash-warn-bg: rgba(224, 160, 0, 0.18);
+
+  --mp-head: #145e48;
+  --mp-force: #17664f;
+  --mp-gap: #8c4620;
+  --mp-move: #2b4d88;
+  --mp-kpi: #17291f;
+  --mp-kpi-ink: #bfead5;
+  --mp-total: #1b3028;
+  --mp-c1: #3cc492;
+  --mp-c2: #1f7a5c;
 
   --s1: #3987e5;
   --s2: #d95926;

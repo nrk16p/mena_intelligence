@@ -17,8 +17,8 @@ export function Distribution({ bands, className = "" }: { bands: Record<Metric, 
   const shown = b.pass + b.fail
   const COLORS = ["var(--dash-down)", "color-mix(in srgb, var(--dash-down) 62%, var(--dash-surface))", "color-mix(in srgb, var(--dash-down) 34%, var(--dash-surface))", "color-mix(in srgb, var(--dash-up) 50%, var(--dash-surface))", "var(--dash-up)"]
   return (
-    <DashCard title="การกระจายผลงานรายคัน" className={className} sub={`${fmtNum(shown)} คันมีเป้า${b.noTarget ? ` · ${fmtNum(b.noTarget)} คันไม่มีเป้า` : ""}`}
-      action={<Seg label="ตัววัด" size="sm" value={m} set={setM} items={[["rev", "รายได้"], ["q", "คิว"], ["days", "วันทำงาน"]]} />}
+    <DashCard no="1.3" tone="gap" wide title="รถถึงเป้ากี่คัน · การกระจายรายคัน" className={className} sub={`${fmtNum(shown)} คันมีเป้า${b.noTarget ? ` · ${fmtNum(b.noTarget)} คันไม่มีเป้า` : ""}`}
+      action={<Seg dark label="ตัววัด" size="sm" value={m} set={setM} items={[["rev", "รายได้"], ["q", "คิว"], ["days", "วันทำงาน"]]} />}
       table={{ columns: [{ label: "ช่วง" }, { label: "คัน", num: true }], rows: b.bands.map((x) => [x.label || "—", x.count]) }}>
      <div className="flex h-full flex-col gap-4">
       <div className="flex gap-3" style={NUM}>
@@ -146,9 +146,9 @@ export function FleetBars({ groups, className = "" }: { groups: FleetGroup[]; cl
   const max = Math.ceil((Math.max(100, ...data.map((d) => d.pct)) + 20) / 25) * 25
   const cell = (r: FleetGroup["total"], k: FM) => fleetWait(r, k) ?? pctTxt(fleetPct(r, k))
   return (
-    <DashCard title="ผลงานต่อเป้า แยกฟลีท" sub={`${FM_LABEL[m]}ที่ทำได้ ÷ เป้า · เส้นประ = เป้า 100% · ตัวเลขใต้ชื่อ = จำนวนคัน`} className={className}
-      action={<><ChartLegend items={[{ label: "ถึงเป้า", color: "var(--dash-up)" }, { label: "80–99.9%", color: "var(--s4)" }, { label: "ต่ำกว่า 80%", color: "var(--dash-down)" }]} />
-        <Seg label="ตัววัด" size="sm" value={m} set={setM} items={[["rev", "รายได้"], ["q", "คิว"], ["trips", "เที่ยว"], ["days", "วันทำงาน"]]} /></>}
+    <DashCard no="1.2" tone="force" wide title="ผลงานต่อเป้า · ฟลีท" sub={`${FM_LABEL[m]}ที่ทำได้ ÷ เป้า · เส้นประ = เป้า 100% · ตัวเลขใต้ชื่อ = จำนวนคัน`} className={className}
+      legend={<ChartLegend items={[{ label: "ถึงเป้า", color: "var(--dash-up)" }, { label: "80–99.9%", color: "var(--s4)" }, { label: "ต่ำกว่า 80%", color: "var(--dash-down)" }]} />}
+      action={<Seg dark label="ตัววัด" size="sm" value={m} set={setM} items={[["rev", "รายได้"], ["q", "คิว"], ["trips", "เที่ยว"], ["days", "วันทำงาน"]]} />}
       table={{ columns: [{ label: "ฟลีท" }, { label: "คัน", num: true }, { label: "รายได้", num: true }, { label: "คิว", num: true }, { label: "เที่ยว", num: true }, { label: "วันทำงาน", num: true }],
         rows: rows.map(({ r, name }) => [name, r.trucks, cell(r, "rev"), cell(r, "q"), cell(r, "trips"), cell(r, "days")]) }}>
       {data.length ? (

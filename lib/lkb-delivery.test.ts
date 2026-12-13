@@ -91,6 +91,11 @@ describe("roundTabs", () => {
     expect(t.map((x) => x.disabled)).toEqual([false, true, true, false])
     expect(t[3].label).toBe("ถึงล่าสุด (1–9/12)")
   })
+  it("status a day ahead of tickets: the tab runs to the status day and names the ticket day", () => {
+    const t = roundTabs({ _id: "2026-12", built_at: "", ticket_until: "2026-12-11", data_until: "2026-12-11", status_until: "2026-12-12", day_until: "2026-12-12", trucks: 1, rounds })
+    expect(t[3].label).toBe("ถึงล่าสุด (1–12/12) · ตั๋วถึง 11/12")
+    expect(t.map((x) => x.disabled)).toEqual([false, true, true, false])
+  })
   it("past month: plain labels", () => {
     const t = roundTabs({ _id: "2026-12", built_at: "", ticket_until: "2026-12-31", status_until: null, trucks: 1, rounds })
     expect(t.every((x) => !x.disabled)).toBe(true)

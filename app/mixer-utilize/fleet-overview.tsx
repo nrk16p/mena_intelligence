@@ -13,7 +13,6 @@ import { fmtNum, pctTone, TRIPS_PER_DAY, type FleetGroup, type FleetRow } from "
  */
 const TONE = { good: "text-(--dash-up)", warn: "text-(--dash-warn)", bad: "text-(--dash-down)", none: "text-(--dash-mut)" } as const
 const pct = (a: number, t: number) => (t > 0 ? a / t : null)
-const Pct = ({ p }: { p: number | null }) => <span className={TONE[pctTone(p)]}>{p == null ? "—" : `${(p * 100).toFixed(1)}%`}</span>
 const BAR = { good: "var(--dash-up)", warn: "var(--s4)", bad: "var(--dash-down)", none: "var(--dash-axis)" } as const
 
 /** one target for one fleet: % of target, a slim bar to 100%, and trucks that pass */
@@ -38,7 +37,7 @@ function Row({ r, total, sub, open, onToggle }: { r: FleetRow; total?: boolean; 
   const none = <span className="text-(--dash-mut)">—</span>
   const noTicket = !!wait && !r.trips
   return (
-    <tr className={total ? "border-t border-(--dash-axis) bg-(--dash-hover) font-medium" : sub ? "border-t border-(--dash-grid) bg-(--dash-hover) text-[12px] text-(--dash-ink-2)" : "border-t border-(--dash-grid)"}>
+    <tr className={total ? "border-t border-(--dash-axis) bg-(--mp-total) font-semibold" : sub ? "border-t border-(--dash-grid) bg-(--dash-hover) text-[12px] text-(--dash-ink-2)" : "border-t border-(--dash-grid)"}>
       <th scope="row" className={`whitespace-nowrap py-2 pr-3 text-left align-top ${sub ? "pl-9" : "pl-3"} ${total ? "font-semibold" : "font-normal"}`} title={r.fleet}>
         {onToggle ? (
           <button type="button" onClick={onToggle} aria-expanded={open} className="-ml-1 inline-flex items-center gap-1 rounded px-1 hover:bg-(--dash-mid)" title={open ? "ซ่อนแพล้นท์" : "ดูรายแพล้นท์"}>
@@ -72,21 +71,21 @@ export function FleetOverview({ groups }: { groups: FleetGroup[] }) {
   const allOpen = keys.length > 0 && keys.every((k) => plants.has(k))
   const flip = (k: string) => setPlants((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n })
   return (
-    <DashCard title="ผลงานรายฟลีท · แพล้นท์" sub="กดแถวฟลีทเพื่อดูรายแพล้นท์ · % = ทำได้ ÷ เป้า · ผ่าน = จำนวนคันที่ถึงเป้า"
+    <DashCard no="3.1" tone="force" full title="ผลงานรายฟลีท › แพล้นท์" sub="กดแถวฟลีทเพื่อดูรายแพล้นท์ · % = ทำได้ ÷ เป้า · ผ่าน = จำนวนคันที่ถึงเป้า"
       action={<>
         {groups.map((g) => {
           const p = g.total.revT > 0 ? g.total.rev / g.total.revT : null
           return (
-            <span key={g.size} className="inline-flex h-6 items-center gap-1.5 rounded-full bg-(--dash-mid) px-2.5 text-[12px] text-(--dash-ink-2)" style={{ fontVariantNumeric: "tabular-nums" }}>
-              {g.size} {g.rows.length} ฟลีท · {fmtNum(g.total.trucks)} คัน · รายได้ <Pct p={p} />
+            <span key={g.size} className="hidden h-6 items-center gap-1.5 rounded-full bg-white/10 px-2.5 text-[11.5px] text-white/90 ring-1 ring-white/20 ring-inset sm:inline-flex" style={{ fontVariantNumeric: "tabular-nums" }}>
+              {g.size} {g.rows.length} ฟลีท · {fmtNum(g.total.trucks)} คัน · รายได้ {p == null ? "—" : `${(p * 100).toFixed(1)}%`}
             </span>
           )
         })}
-        <button type="button" onClick={toggle} aria-expanded={open} className="h-8 cursor-pointer rounded-lg border border-(--dash-ring) px-2.5 text-[12px] text-(--dash-ink-2) hover:bg-(--dash-hover)">{open ? "ซ่อนตาราง" : "ดูตาราง"}</button>
+        <button type="button" onClick={toggle} aria-expanded={open} className="h-6 cursor-pointer rounded-md bg-white/10 px-2 text-[11.5px] text-white ring-1 ring-white/20 ring-inset hover:bg-white/20">{open ? "ซ่อนตาราง" : "ดูตาราง"}</button>
       </>}>
-      {open && <div className="@container overflow-x-auto rounded-lg border border-(--dash-grid)"><table className="w-full min-w-[560px] border-collapse text-[13px]" style={{ fontVariantNumeric: "tabular-nums" }}>
+      {open && <div className="@container -mx-3 -my-2.5 overflow-x-auto"><table className="w-full min-w-[560px] border-collapse text-[13px]" style={{ fontVariantNumeric: "tabular-nums" }}>
         <thead>
-          <tr className="text-[12px] text-(--dash-mut) [&>th]:border-b [&>th]:border-(--dash-grid) [&>th]:py-2">
+          <tr className="text-[11.5px] text-(--dash-mut) [&>th]:border-b [&>th]:border-(--dash-grid) [&>th]:bg-(--dash-sunken) [&>th]:py-2 [&>th]:font-semibold">
             <th className="px-3 pb-2 text-left align-bottom font-normal">
               Fleet › แพล้นท์
               <button type="button" onClick={() => setPlants(allOpen ? new Set() : new Set(keys))} className="ml-2 text-(--s1) hover:underline">
@@ -103,7 +102,7 @@ export function FleetOverview({ groups }: { groups: FleetGroup[] }) {
         {groups.map((g) => (
           <tbody key={g.size}>
             <tr className="border-t border-(--dash-ring)">
-              <th colSpan={6} scope="rowgroup" className="bg-(--dash-hover)/50 px-3 py-1.5 text-left text-[12px] font-medium text-(--s1)">{g.label}</th>
+              <th colSpan={6} scope="rowgroup" className="bg-[color-mix(in_oklab,var(--mp-c1),var(--dash-surface)_92%)] px-3 py-1.5 text-left text-[12px] font-semibold text-(--mp-c1)">{g.label}</th>
             </tr>
             {g.rows.map((r) => {
               const k = `${g.size}|${r.fleet}`, on = plants.has(k)

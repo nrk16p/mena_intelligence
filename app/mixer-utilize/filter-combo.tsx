@@ -1,5 +1,6 @@
 "use client"
 
+import { pill } from "./dash"
 import { useMemo, useRef, useState } from "react"
 import { Check, ChevronDown, Search, X } from "lucide-react"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -8,7 +9,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
  * Fleet / แพล้นท์ filter as a type-to-search list (user 6/12/69: "ตัวกรองทั้งหมดเป็น auto completed search").
  * Opens with an Animate UI popover; type to narrow, ↑↓ Enter to pick, Esc to close. "" = all.
  */
-export function FilterCombo({ label, value, set, all, items }: { label: string; value: string; set: (v: string) => void; all: string; items: string[] }) {
+export function FilterCombo({ label, value, set, all, items, dark }: { label: string; value: string; set: (v: string) => void; all: string; items: string[]; dark?: boolean }) {
   const [open, setOpen] = useState(false)
   const [q, setQ] = useState("")
   const [hi, setHi] = useState(0)
@@ -28,13 +29,14 @@ export function FilterCombo({ label, value, set, all, items }: { label: string; 
     <Popover open={open} onOpenChange={(o) => { setOpen(o); if (!o) { setQ(""); setHi(0) } }}>
       <PopoverTrigger asChild>
         <button type="button" aria-label={label}
-          className={`inline-flex h-10 min-w-[150px] max-w-[220px] items-center justify-between gap-1.5 rounded-lg border px-3 text-[14px] ${on
+          className={dark ? `${pill(on)} max-w-72` : `inline-flex h-9 min-w-[150px] max-w-[220px] items-center justify-between gap-1.5 rounded-lg border px-3 text-[13px] ${on
             ? "border-(--dash-ink-2) bg-(--dash-hover) text-(--s1)"
             : "border-(--dash-ring) bg-(--dash-surface) text-(--dash-ink)"}`}>
-          <span className="truncate">{value || all}</span>
+          {dark && <span className={on ? "text-(--dash-mut)" : "text-white/65"}>{label}</span>}
+          <span className={`truncate ${dark ? "font-semibold" : ""}`}>{value || all}</span>
           {on
-            ? <X className="size-3.5 shrink-0 text-(--s1)" aria-label={`ล้าง ${label}`} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); set("") }} />
-            : <ChevronDown className="size-3.5 shrink-0 text-(--dash-mut)" />}
+            ? <X className={`size-3.5 shrink-0 ${dark ? "text-(--dash-mut)" : "text-(--s1)"}`} aria-label={`ล้าง ${label}`} onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); set("") }} />
+            : <ChevronDown className={`size-3.5 shrink-0 ${dark ? "text-white/70" : "text-(--dash-mut)"}`} />}
         </button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-64 p-0">

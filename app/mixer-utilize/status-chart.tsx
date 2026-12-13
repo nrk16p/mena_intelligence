@@ -73,13 +73,13 @@ export function StatusChart({ points, avg }: { points: StatusPoint[]; avg: Recor
   const val = (k: string) => (h.point ? h.point[k] ?? 0 : avg[k] ?? 0)
   const offVal = h.point ? OFF.reduce((t, l) => t + (h.point![l.k] ?? 0), 0) : offAvg
   const cursor = h.date ? <ReferenceLine x={h.date} stroke="currentColor" strokeOpacity={0.35} /> : null
-  if (!points.length) return <div className="rounded-[14px] border border-(--dash-ring) bg-(--dash-surface) py-16 text-center text-[12.5px] text-(--dash-mut)">ยังไม่มีสถานะรายวัน (รอคำนวณรอบถัดไป)</div>
+  if (!points.length) return <div className="rounded-xl border border-(--dash-ring) bg-(--dash-surface) py-16 md:col-span-2 xl:col-span-4 text-center text-[12.5px] text-(--dash-mut)">ยังไม่มีสถานะรายวัน (รอคำนวณรอบถัดไป)</div>
   const wrap = "text-[12px]"
   const day = (d: string) => ddmm(d)
   return (
-    <div className="grid gap-5 lg:grid-cols-2">
-      <DashCard title="วิ่งงาน เทียบ ไม่ได้วิ่ง" sub={`${fmtNum(trucks)} คัน · เส้นประ = ค่าเฉลี่ยของช่วง · แต่ละแถวใช้สเกลของตัวเอง`}
-        action={<ChartLegend items={[{ label: RUN.label, color: RUN.color }, { label: "ไม่ได้วิ่ง", color: OFF_COLOR }]} />}
+    <>
+      <DashCard no="2.1" tone="move" wide title="วิ่งงาน เทียบ ไม่ได้วิ่ง · รายวัน" sub={`${fmtNum(trucks)} คัน · เส้นประ = ค่าเฉลี่ยของช่วง · แต่ละแถวใช้สเกลของตัวเอง`}
+        legend={<ChartLegend items={[{ label: RUN.label, color: RUN.color }, { label: "ไม่ได้วิ่ง", color: OFF_COLOR }]} />}
         table={{ columns: [{ label: "วันที่" }, { label: "วิ่งงาน", num: true }, { label: "ไม่ได้วิ่ง", num: true }], rows: [...points].reverse().map((p, i) => [day(p.date), p[RUN.k] ?? 0, offDay[points.length - 1 - i]]) }}>
         <div className={wrap} style={{ fontVariantNumeric: "tabular-nums" }}>
           <div className={`${GRID} text-[10px] text-(--dash-mut)`}>
@@ -140,8 +140,8 @@ export function StatusChart({ points, avg }: { points: StatusPoint[]; avg: Recor
           </div>
         </div>
       </DashCard>
-      <DashCard title="ไม่ได้วิ่ง แยกสาเหตุ" sub="▲ = เพิ่มจากวันก่อน กี่คัน · ▼ = ลดลง · ทุกสาเหตุใช้สเกลเดียวกัน"
-        action={<ChartLegend items={OFF.map((l) => ({ label: l.label, color: l.color }))} />}
+      <DashCard no="2.2" tone="move" wide title="ไม่ได้วิ่ง แยกสาเหตุ · รายวัน" sub="▲ = เพิ่มจากวันก่อน กี่คัน · ▼ = ลดลง · ทุกสาเหตุใช้สเกลเดียวกัน"
+        legend={<ChartLegend items={OFF.map((l) => ({ label: l.label, color: l.color }))} />}
         table={{ columns: [{ label: "วันที่" }, ...OFF.map((l) => ({ label: l.label, num: true }))], rows: [...points].reverse().map((p) => [day(p.date), ...OFF.map((l) => p[l.k] ?? 0)]) }}>
         <div className={wrap} style={{ fontVariantNumeric: "tabular-nums" }}>
           <div className={`${GRID} text-[10px] text-(--dash-mut)`}>
@@ -186,6 +186,6 @@ export function StatusChart({ points, avg }: { points: StatusPoint[]; avg: Recor
           </div>
         </div>
       </DashCard>
-    </div>
+    </>
   )
 }

@@ -98,7 +98,7 @@ export type TableRow = { kind: Kind; plate?: string; pct: number | null; cells: 
 const isSmall = (d: Pick<RoundDoc, "truck_type" | "fleet">) => d.truck_type === "MIXS" || !!d.fleet?.startsWith("(Mixer S)")
 // trucks the build could not give a fleet (no priced ticket, no fleet last month) come in as "ไม่มีเป้า";
 // the page shows them as รถจอดซ่อม (user 6/12/69) — cleanRows renames them
-const NO_TARGET = "รถจอดซ่อม"
+export const NO_TARGET = "รถจอดซ่อม"
 const NO_TARGET_IN = "ไม่มีเป้า"
 /** placeholder plates from the status system, สบ.00-xxxx: no ticket, no status (user 6/12/69: "เอาออก") */
 export const isJunkPlate = (plate?: string | null) => !!plate && /^สบ\.00-/.test(plate.trim())
@@ -315,7 +315,7 @@ export function suggestions(rows: RoundDoc[], q: string, limit = 8): Suggest[] {
 export type RoundTab = { round: Round; label: string; disabled: boolean }
 /**
  * Round tabs. Past months: รอบ 1–3 + ทั้งเดือน. Current month: rounds already over keep their name, the month tab reads
- * "ถึงล่าสุด (1–3/12)" (numbers and target cut at the last ticket day), rounds not reached yet are disabled — they would
+ * "ถึงล่าสุด (1–4/12) · ตั๋วถึง 3/12" (to the last status day; numbers and target cut at the last ticket day), rounds not reached yet are disabled — they would
  * only repeat the "ถึงล่าสุด" numbers.
  */
 export function roundTabs(meta: Meta | null | undefined): RoundTab[] {
@@ -323,8 +323,12 @@ export function roundTabs(meta: Meta | null | undefined): RoundTab[] {
   const ends = Object.fromEntries((meta?.rounds ?? []).map((r) => [r.round, r.end]))
   const monthEnd = ends.r4
   const live = !!until && !!monthEnd && until < monthEnd
+  // the tab follows the newest day on the page (day status, yesterday at most), and says so when tickets are behind it:
+  // revenue, Q, trips and their targets still stop at the last ticket day (user 13/12/69: "ถึงล่าสุดต้องปรับตาม อัปเดต")
+  const shown = until && meta?.day_until && meta.day_until > until ? meta.day_until : until
+  const late = !!until && shown !== until
   return ROUNDS.map((r) => {
-    if (r === "r4") return { round: r, label: live ? `ถึงล่าสุด (1–${ddmm(until)})` : ROUND_LABEL.r4, disabled: false }
+    if (r === "r4") return { round: r, label: live ? `ถึงล่าสุด (1–${ddmm(shown!)})${late ? ` · ตั๋วถึง ${ddmm(until)}` : ""}` : ROUND_LABEL.r4, disabled: false }
     return { round: r, label: ROUND_LABEL[r], disabled: live && !!ends[r] && ends[r] > until! }
   })
 }
@@ -650,11 +654,23 @@ export type FleetRow = {
   workDays: number; moneyDays: number; trips: number; tripT: number; workT: number; unpriced: number // trips whose ticket has no price yet (revenue 0 until it does)
   pass: { rev: [number, number]; q: [number, number]; days: [number, number]; trips: [number, number] } // [ผ่าน, คันที่มีเป้า]
   plants?: FleetRow[] // the fleet split by plant, same columns (user 7/12/69: "สามารถดูรายแพล้นท์ได้")
+  /** truck·days not worked, by cause: what the per-fleet reading names (user 13/12/69: "วิเคราะห์เป็นรายฟลีท") */
+  lost?: { repair: number; leave: number; idle: number; recruit: number; no_status: number }
+  /** trucks the status says ran 3+ days with not one ticket (user 13/12/69, บางหญ้าแพรก: "เช็คตั๋วหน่อย · ข้อมูลไม่จริง"):
+   *  their days must not drag trips-a-day down, and they are named so someone can chase the tickets */
+  silent?: { days: number; names: string[] }
 }
+const SILENT_DAYS = 3
 export type FleetGroup = { size: "ML" | "MS"; label: string; rows: FleetRow[]; total: FleetRow }
 function fleetRow(fleet: string, ts: RoundDoc[]): FleetRow {
   const r: FleetRow = { fleet, trucks: ts.length, rev: 0, revT: 0, q: 0, qT: 0, qTrucks: 0, workDays: 0, moneyDays: 0, trips: 0, tripT: 0, workT: 0, unpriced: 0, pass: { rev: [0, 0], q: [0, 0], days: [0, 0], trips: [0, 0] } }
+  const lost = { repair: 0, leave: 0, idle: 0, recruit: 0, no_status: 0 }
+  r.lost = lost
+  const silent = { days: 0, names: [] as string[] }
+  r.silent = silent
   for (const t of ts) {
+    if (!t.actual.trips && moneyWork(t) >= SILENT_DAYS) { silent.days += moneyWork(t); silent.names.push(t.truck_no || t.plate || "?") }
+    for (const k of Object.keys(lost) as (keyof typeof lost)[]) lost[k] += t.days[k] ?? 0
     r.rev += t.actual.rev; r.revT += t.target.rev_round
     if (!noQTruck(t)) { r.q += t.actual.q; r.qT += t.target.q_round; r.qTrucks++ }
     r.workDays += t.days.work ?? 0; r.moneyDays += moneyWork(t); r.trips += t.actual.trips; r.unpriced += t.actual.unpriced_trips ?? 0

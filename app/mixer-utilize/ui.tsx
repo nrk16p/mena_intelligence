@@ -8,7 +8,7 @@ import type { ReactNode } from "react"
 import { pctTone } from "@/lib/lkb-delivery"
 
 export type Tone = ReturnType<typeof pctTone>
-export const CARD = "rounded-[14px] border border-(--dash-ring) bg-(--dash-surface) "
+export const CARD = "rounded-xl border border-(--dash-ring) bg-(--dash-surface) shadow-(--dash-shadow) "
 export const MUTED = "text-(--dash-mut)"
 export const NUM = { fontVariantNumeric: "tabular-nums" } as const
 
@@ -48,19 +48,19 @@ export function Pill({ tone, children }: { tone: Tone; children: ReactNode }) {
 }
 
 /** segmented control: grey track, the picked one white with a soft shadow */
-export function Seg<T extends string>({ label, value, set, items, disabled, size = "md" }: {
-  label: string; value: T; set: (v: T) => void; items: [T, string, boolean?][]; disabled?: boolean; size?: "sm" | "md"
+export function Seg<T extends string>({ label, value, set, items, disabled, size = "md", dark }: {
+  label: string; value: T; set: (v: T) => void; items: [T, string, boolean?][]; disabled?: boolean; size?: "sm" | "md"; dark?: boolean
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className="inline-flex max-w-full flex-wrap rounded-lg border border-(--dash-ring) bg-(--dash-surface) p-0.5">
+    <div role="radiogroup" aria-label={label} className={`inline-flex max-w-full flex-wrap rounded-lg p-0.5 ring-1 ring-inset ${dark ? "bg-black/20 ring-white/20" : "bg-(--dash-sunken) ring-(--dash-ring)"}`}>
       {items.map(([v, l, off]) => {
         const i = l.indexOf(" (") // phones: "(1–7)" drops so four rounds fit
         const on = value === v
         return (
           <button key={v} type="button" role="radio" aria-checked={on} aria-label={l} disabled={off || disabled} onClick={() => set(v)} title={off ? "ยังไม่ถึงรอบนี้" : l}
-            className={`${size === "sm" ? "h-7 px-2.5 text-[12px]" : "h-8 px-3 text-[13px]"} cursor-pointer whitespace-nowrap rounded-md transition-colors ${on
-              ? "bg-(--dash-hover) font-semibold text-(--dash-ink)"
-              : "text-(--dash-mut) hover:text-(--dash-ink)"} disabled:cursor-not-allowed disabled:text-(--dash-axis)`}>
+            className={`${size === "sm" ? "h-6 px-2 text-[11.5px]" : "h-8 px-3 text-[12.5px]"} cursor-pointer whitespace-nowrap rounded-md transition-colors disabled:cursor-not-allowed ${dark
+              ? `${on ? "bg-white font-semibold text-[#1f2937]" : "text-white/75 hover:text-white"} disabled:text-white/30`
+              : `${on ? "bg-(--dash-surface) font-semibold text-(--dash-ink) shadow-(--dash-shadow)" : "text-(--dash-mut) hover:text-(--dash-ink)"} disabled:text-(--dash-axis)`}`}>
             {i < 0 ? l : <>{l.slice(0, i)}<span className="hidden sm:inline">{l.slice(i)}</span></>}
           </button>
         )

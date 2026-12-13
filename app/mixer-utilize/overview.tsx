@@ -5,7 +5,7 @@
 import { fmtMoney, fmtNum, pctTone, TRIPS_PER_DAY, type FleetGroup, type GaugeSum, type PerDay, type StatusPoint } from "@/lib/lkb-delivery"
 import { dayTotal, type Alerts, type Focus, type StatusStat } from "@/lib/lkb-delivery-view"
 import { MUTED, Meter, NUM, Pill, Spark, STATUS_HEX, TONE_WORD, pctTxt, type Tone } from "./ui"
-import { Delta, Mini, StatTile } from "./dash"
+import { KpiGroup, type Kpi as Cell } from "./dash"
 
 export type Group = "target" | "status"
 
@@ -150,66 +150,52 @@ export function TargetCards({ rev, q, groups, perDay, budget, onFocus, prev }: {
     { k: "days", label: "วันทำงาน", p: div(work, workT), gap: workT - work, gapTxt: (v) => `${fmtNum(v, 1)} คัน·วัน`, main: `ทำได้ ${fmtNum(work, 1)} / เป้า ${fmtNum(workT, 1)} คัน·วัน`,
       per: `ทำได้ ${trucks ? fmtNum(work / trucks, 1) : "—"} / เป้า ${trucks ? fmtNum(workT / trucks, 1) : "—"} วัน ต่อคัน`, pass: pass("days"), link: { label: "ดูรถวันทำงานต่ำ", focus: "lowwork" }, now: work, was: prev?.work, fmt: (v) => fmtNum(v, 1) },
   ]
+  const vs = (c: TargetCardData) => {
+    const d = c.was ? (c.now - c.was) / c.was : null
+    return prev && d != null ? { text: `${d >= 0 ? "▲" : "▼"} ${pctTxt(Math.abs(d))}`, bad: d < 0 } : undefined
+  }
+  const [rv, qq, tr, dy] = cards
+  const short = (c: TargetCardData, unit: string): Cell => ({
+    label: c.gap > 0 ? `ขาด${c.label}` : `${c.label}เกินเป้า`, value: c.p == null ? "–" : c.gapTxt(Math.abs(c.gap)).replace(` ${unit}`, ""), warn: c.p != null && c.gap > 0,
+    sub: { text: c.main.replace(/ (บาท|คิว|เที่ยว|คัน·วัน)$/, "").replace("ทำได้ ", "").replace(/ \/ เป้า(งบ)? /, " / ") }, title: `${c.main} · ${c.per}`, onClick: c.link ? () => onFocus(c.link!.focus) : undefined,
+  })
   return (
-    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-      {cards.map((c) => {
-        const d = c.was ? (c.now - c.was) / c.was : null
-        return (
-          <StatTile key={c.k} label={`${c.label} เทียบเป้า`} value={pctTxt(c.p)} unit="ของเป้า"
-            delta={prev && d != null ? <Delta d={d} text={pctTxt(Math.abs(d))} label={`เทียบ ${prev.label}`} /> : undefined}>
-            <span title={`${c.per}${prev && c.was != null ? ` · ${prev.label} ทำได้ ${c.fmt(c.was)}` : ""}`}>{c.main}</span>
-            <span>
-              {/* the gap first: what OP still has to close (user 10/12/69: "ให้ OP ดูง่ายเพื่อทำให้ถึงเป้า") */}
-              {c.p != null && <b className={`font-semibold ${c.gap > 0 ? "text-(--dash-down)" : "text-(--dash-up)"}`}>{c.gap > 0 ? `ขาดอีก ${c.gapTxt(c.gap)}` : `เกินเป้า ${c.gapTxt(-c.gap)}`}</b>}
-              {" · "}ผ่านเป้า <b className="font-semibold text-(--dash-ink)">{fmtNum(c.pass[0])}</b> / {fmtNum(c.pass[1])} คัน
-            </span>
-            {c.link && <button type="button" onClick={() => onFocus(c.link!.focus)} className={LINK}>{c.link.label} →</button>}
-          </StatTile>
-        )
-      })}
-    </div>
+    <>
+      {/* against target: the four targets side by side, each with the same days of last month under it (user 10/12/69) */}
+      <KpiGroup tone="force" items={[
+        ...cards.map((c): Cell => ({ label: `${c.label} % เป้า`, value: pctTxt(c.p), accent: c.k === "rev", sub: vs(c), title: `${c.main} · ${c.per}${prev && c.was != null ? ` · ${prev.label} ทำได้ ${c.fmt(c.was)}` : ""}` })),
+        { label: "ผ่านเป้ารายได้", value: `${fmtNum(rv.pass[0])}/${fmtNum(rv.pass[1])}`, sub: { text: "คัน" }, title: `คิว ${qq.pass[0]}/${qq.pass[1]} · เที่ยว ${tr.pass[0]}/${tr.pass[1]} · วันทำงาน ${dy.pass[0]}/${dy.pass[1]} คัน` },
+      ]} />
+      {/* still short: what the delivery team has left to close (user 10/12/69: "ให้ OP ดูง่ายเพื่อทำให้ถึงเป้า") */}
+      <KpiGroup tone="gap" items={[
+        short(rv, "บาท"), short(qq, "คิว"), short(tr, "เที่ยว"), short(dy, "คัน·วัน"),
+        { label: "เที่ยว/คัน/วันวิ่ง", value: pd.trips?.value == null ? "–" : fmtNum(pd.trips.value, 1), warn: pd.trips?.value != null && pd.trips.value < TRIPS_PER_DAY, sub: { text: `เป้า ${fmtNum(TRIPS_PER_DAY, 1)}` } },
+      ]} />
+    </>
   )
 }
 
-/** strip of small numbers under the tiles: where the working days went, average trucks a day in the period */
+/** day status group of the strip: average trucks a day in the period, last month's same days under each */
 export function StatusStrip({ stats, a, prev, onFocus }: { stats: StatusStat[]; a: Alerts; prev?: { label: string; stats: StatusStat[] } | null; onFocus: (f: Focus) => void }) {
   const s = Object.fromEntries(stats.map((x) => [x.k, x]))
   const total = stats.reduce((t, x) => t + x.avg, 0)
   const ps = prev ? Object.fromEntries(prev.stats.map((x) => [x.k, x])) : null
   const pTotal = prev ? prev.stats.reduce((t, x) => t + x.avg, 0) : 0
-  const was = (v: number | null, f: (n: number) => string) => (v == null || !prev ? "" : ` · ${prev.label} ${f(v)}`)
   const f1 = (v: number) => fmtNum(v, 1)
   const av = (k: string) => s[k]?.avg ?? 0
+  /** more trucks off the road than last month = bad; `up` flips it for the running share */
+  const was = (now: number, before: number | null, fmt: (v: number) => string, up = false) =>
+    before == null || !prev ? undefined : { text: `เดิม ${fmt(before)}`, bad: up ? now < before : now > before }
   const pv = (k: string) => (ps && pTotal ? ps[k]?.avg ?? 0 : null)
+  const run = total ? av("W") / total : null
   return (
-    <dl className="grid grid-cols-2 overflow-hidden rounded-[14px] border border-(--dash-ring) bg-(--dash-surface) sm:grid-cols-3 lg:grid-cols-5">
-      <Mini label="รถวิ่งงาน" value={total ? pctTxt(av("W") / total) : "—"} note={`${f1(av("W"))} / ${fmtNum(total, 0)} คัน/วัน${was(ps && pTotal ? (ps.W?.avg ?? 0) / pTotal : null, (v) => pctTxt(v))}`} />
-      <Mini label="รถซ่อม (ยานยนต์)" value={f1(av("R"))} note={`คัน/วัน · สูงสุด ${fmtNum(s.R?.max ?? 0)}${was(pv("R"), f1)}`} />
-      <Mini label="คนขับไม่พร้อม" value={f1(a.driver.perDay)} onClick={() => onFocus("driver")} note={`ลา ${f1(a.driver.leave)} · รอสรรหา ${f1(a.driver.recruit)}${was(ps && pTotal ? (ps.L?.avg ?? 0) + (ps.S?.avg ?? 0) : null, f1)}`} />
-      <Mini label="ว่าง OP" value={f1(a.idle.perDay)} onClick={() => onFocus("idle")} note={`คัน/วัน · สูงสุด ${fmtNum(a.idle.max)}${was(pv("I"), f1)}`} />
-      <Mini label="ไม่ลงสถานะ" value={f1(av("N"))} note={`คัน/วัน · สูงสุด ${fmtNum(s.N?.max ?? 0)}${was(pv("N"), f1)}`} />
-    </dl>
-  )
-}
-
-/** the last day against the day before, one tile per status the delivery team watches */
-export function TrendTiles({ points }: { points: StatusPoint[] }) {
-  const n = points.length
-  if (!n) return null
-  const last = points[n - 1], before = n > 1 ? points[n - 2] : null
-  const day = `${Number(last.date.slice(8))}/${Number(last.date.slice(5, 7))}`
-  const tiles: { label: string; k: string[]; color: string; good: "up" | "down" }[] = [
-    { label: "วิ่งงาน", k: ["W"], color: STATUS_HEX.W, good: "up" }, { label: "ซ่อม", k: ["R"], color: STATUS_HEX.R, good: "down" },
-    { label: "คนขับไม่พร้อม", k: ["L", "S"], color: STATUS_HEX.L, good: "down" }, { label: "ว่าง OP", k: ["I"], color: STATUS_HEX.I, good: "down" },
-  ]
-  const sum = (p: StatusPoint, k: string[]) => k.reduce((t, x) => t + (p[x] ?? 0), 0)
-  return (
-    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-      {tiles.map((t) => {
-        const v = sum(last, t.k), d = before ? v - sum(before, t.k) : null
-        return <StatTile key={t.label} label={`${t.label} · ${day}`} value={fmtNum(v)} unit="คัน" swatch={t.color}
-          delta={d != null ? <Delta d={d} text={fmtNum(Math.abs(d))} label="เทียบวันก่อน" good={t.good} /> : undefined} />
-      })}
-    </div>
+    <KpiGroup tone="move" items={[
+      { label: "รถวิ่งงาน", value: pctTxt(run), accent: true, sub: was(run ?? 0, ps && pTotal ? (ps.W?.avg ?? 0) / pTotal : null, (v) => pctTxt(v), true), title: `${f1(av("W"))} / ${fmtNum(total, 0)} คัน/วัน` },
+      { label: "รถซ่อม (ยานยนต์)", value: f1(av("R")), sub: was(av("R"), pv("R"), f1), title: `คัน/วัน · สูงสุด ${fmtNum(s.R?.max ?? 0)} · งานของฝ่ายยานยนต์ แสดงไว้ให้ทราบ` },
+      { label: "คนขับลา", value: f1(av("L")), warn: av("L") > 0, onClick: () => onFocus("leave"), sub: was(av("L"), pv("L"), f1), title: `คัน/วัน · สูงสุด ${fmtNum(s.L?.max ?? 0)} · จัดส่งจัดคนขับแทน` },
+      { label: "รอสรรหา (HR)", value: f1(av("S")), warn: av("S") > 0, onClick: () => onFocus("recruit"), sub: was(av("S"), pv("S"), f1), title: `คัน/วัน · สูงสุด ${fmtNum(s.S?.max ?? 0)} · ตามต่อกับ HR` },
+      { label: "ว่าง OP", value: f1(a.idle.perDay), warn: a.idle.perDay > 0, onClick: () => onFocus("idle"), sub: was(a.idle.perDay, pv("I"), f1), title: `คัน/วัน · สูงสุด ${fmtNum(a.idle.max)}` },
+      { label: "ไม่ลงสถานะ", value: f1(av("N")), sub: was(av("N"), pv("N"), f1), title: `คัน/วัน · สูงสุด ${fmtNum(s.N?.max ?? 0)}` },
+    ]} />
   )
 }
