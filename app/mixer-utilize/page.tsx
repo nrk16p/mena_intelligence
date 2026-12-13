@@ -5,7 +5,7 @@ import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Download, RefreshCw, Rot
 import {
   RANGE_MAX_DAYS, ROUND_LABEL, ddmm, filteredTrucks, rangeDays, statusSeries, gaugeTotals, budgetGauge, noQTruck, tripTarget, tripPct, TRIPS_PER_DAY, targetBands, perTruckDay, fleetOverview, fleetsOf, flatRows, fmtNum, isStale, monthLabel, pctTone, plantsOf, roundTabs, suggestions,
   type Filters, type FlatRow, type TruckSize, type Level, type OwnerScope, type Round, type RoundDoc, type Scorecard, type Suggest,
-  moneyWork, STATUS_LINES, workDayTarget } from "@/lib/lkb-delivery"
+  OWNER_LABEL, moneyWork, STATUS_LINES, workDayTarget } from "@/lib/lkb-delivery"
 import { FOCUS_LABEL, alerts, inFocus, latestStatus, fleetSituation, plantRows, prevPeriod, statusStats, type Focus } from "@/lib/lkb-delivery-view"
 import { liveOf, type LiveStatus, type LiveStatusResult } from "@/lib/lkb-live-status"
 import { downloadXlsx } from "@/app/loss-making-truck/excel"
@@ -16,6 +16,8 @@ import { KpiCards, StatusStrip, TargetCards } from "./overview"
 import { Distribution, FleetBars } from "./charts"
 import { StatusChart } from "./status-chart"
 import { PlantTile, SituationTile } from "./situation"
+import { DataNote, TodoTile } from "./todo"
+import { dataNotes, stillOpen, type Todo } from "@/lib/lkb-todo"
 import "./dash.css"
 import { DarkSeg, DashTabs, HEAD_BTN, TONE, VIEW_OPTS, ViewCtx, pill, type View } from "./dash"
 import { CARD, MUTED, NUM, Seg, STATUS_HEX, TONE_HEX, TONE_ICON, TONE_TXT, pctTxt, type Tone } from "./ui"
@@ -105,7 +107,8 @@ function Row({ r, late, open, onOpen, live }: { r: FlatRow; late?: string; open?
       <td className={`hidden ${SHOW.fleet} ${td}`}>
         <span className="block max-w-[130px] truncate font-medium" title={d.fleet ?? "รถจอดซ่อม"}>{(d.fleet ?? "รถจอดซ่อม").replace(/^\(Mixer S\)\s*/, "")}</span>
         <span className={`text-[11px] ${MUTED}`}>{sizeOf(d)}</span>
-        {late && <span className="ml-1 rounded bg-(--dash-warn-bg) px-1 text-[11px] text-(--dash-warn)" title="ตั๋วฟลีทนี้ยังมาไม่ครบ % อาจต่ำกว่าจริง">ตั๋วถึง {ddmm(late)}</span>}
+        {late && <span className="ml-1 rounded bg-(--dash-warn-bg) px-1 text-[11px] text-(--dash-warn)" title="ตั๋วฟลีทนี้มาช้ากว่าฟลีทอื่น เป้านับถึงวันนี้">ตั๋วถึง {ddmm(late)}</span>}
+        {d.no_ticket && <span className="ml-1 rounded bg-(--dash-warn-bg) px-1 text-[11px] text-(--dash-warn)" title="ฟลีทนี้ยังไม่มีตั๋วในช่วงนี้ เลยยังไม่คิดเป้า">ยังไม่มีตั๋ว</span>}
       </td>
       {/* เบอร์รถ is the name of the row; the plate is the second line, smaller, and never stands in for the number
           (user 13/12/69: "เน้นโชว์เบอร์รถ และรองมาเป็นทะเบียน"). Not in the ATMS daily report or tickets = "ไม่มีเบอร์รถ". */}
@@ -239,6 +242,16 @@ export default function Page() {
       .catch(() => {})
     return () => ac.abort()
   }, [nonce])
+  // "วันนี้ต้องทำอะไร": the newest status day, whatever month or round is picked
+  const [todo, setTodo] = useState<{ data: Todo | null; failed: boolean }>({ data: null, failed: false })
+  useEffect(() => {
+    const ac = new AbortController()
+    fetch("/api/lkb-delivery/todo", { signal: ac.signal, cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (!ac.signal.aborted) setTodo({ data: j?.data ?? null, failed: !j?.data }) })
+      .catch(() => { if (!ac.signal.aborted) setTodo({ data: null, failed: true }) })
+    return () => ac.abort()
+  }, [nonce])
   const liveTrucks = useMemo(() => atms?.trucks ?? {}, [atms])
 
   const card = res?.data ?? null
@@ -293,17 +306,19 @@ export default function Page() {
   const warn = useMemo(() => alerts(onScreen, stats, perDay, fleetGroups), [onScreen, stats, perDay, fleetGroups])
   // overall target = the budget sheet's totals for this period (user 6/12/69); per-truck targets when a filter the sheet can't split is on
   const period = card?.range ?? (all[0] ? { from: all[0].start, to: all[0].data_until < all[0].end ? all[0].data_until : all[0].end } : null)
-  const fromBudget = card && period ? budgetGauge(card.budget ?? [], onScreen, period, { ...f, q: "", tones: [] }) : null
+  const fromBudget = card && period ? budgetGauge(card.budget ?? [], onScreen, period, { ...f, q: "", tones: [] }, card.lag) : null
   const gauge = fromBudget ?? gaugeTotals(onScreen)
   // the same days of the month before, whatever round or range is on screen (user 10/12/69: "เทียบช่วงเวลาเดียวกันของเดือนที่แล้ว … ตามรอบ").
   // One more read of the same route; the page filters apply to it too, so a fleet is compared with itself.
   const before = useMemo(() => (period ? prevPeriod(period) : null), [period?.from, period?.to]) // eslint-disable-line react-hooks/exhaustive-deps
   const [prevRes, setPrevRes] = useState<{ key: string; rows: RoundDoc[] } | null>(null)
-  const prevKey = before ? `${before.from}|${before.to}|${owner}` : ""
+  // months still taking tickets: last month's fleets stop at the same days as this month's, so ▲▼ compares like with like
+  const like = period && period.from.slice(0, 7) === period.to.slice(0, 7) && card?.lag?.[period.to.slice(0, 7)] ? period.to.slice(0, 7) : ""
+  const prevKey = before ? `${before.from}|${before.to}|${owner}|${like}` : ""
   useEffect(() => {
     if (!before) return
     const ac = new AbortController()
-    fetch(`/api/lkb-delivery?${new URLSearchParams({ from: before.from, to: before.to, owner })}`, { signal: ac.signal, cache: "no-store" })
+    fetch(`/api/lkb-delivery?${new URLSearchParams({ from: before.from, to: before.to, owner, ...(like ? { like } : {}) })}`, { signal: ac.signal, cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((j: Api | null) => { if (!ac.signal.aborted) setPrevRes({ key: prevKey, rows: j?.success && j.data ? j.data.rows : [] }) })
       .catch(() => { if (!ac.signal.aborted) setPrevRes({ key: prevKey, rows: [] }) })
@@ -319,6 +334,14 @@ export default function Page() {
     return { label: prevLabel, rev: g.rev.actual, q: g.q.actual, trips: prevTrucks.reduce((t, d) => t + d.actual.trips, 0), work: prevTrucks.reduce((t, d) => t + (d.days.work ?? 0), 0) }
   }, [prevTrucks, prevLabel])
   const prevStatus = useMemo(() => (prevTrucks.length && before ? { label: prevLabel, stats: statusStats(statusSeries(prevTrucks, before.from).points) } : undefined), [prevTrucks, before, prevLabel])
+
+  const todoMine = useMemo(() => (todo.data?.items ?? []).filter((x) => (owner === "all" || x.owner === owner) && (!fl || x.fleet === fl) && (!pl || x.plant === pl) && (size === "all" || x.size === size)), [todo, owner, fl, pl, size])
+  const todoOpen = useMemo(() => todoMine.filter((x) => stillOpen(x, liveOf(liveTrucks, x.plate))), [todoMine, liveTrucks])
+  const notes = card && period ? dataNotes(onScreen, card.lag, period, (todo.data?.missing ?? []).filter((m) => !!card.range && m.date >= period.from && m.date <= period.to), card.range ? null : card.meta?.day_until) : []
+  const openPlate = (plate: string) => {
+    const doc = all.find((d) => d.level === "truck" && d.plate === plate)
+    if (doc) setOpenRow({ id: plate, level: "truck", label: doc.truck_no || plate, plate, owner: OWNER_LABEL[doc.owner ?? ""], fleet: doc.fleet ?? "", sub: doc.plant ?? "", doc })
+  }
 
   // rows per page: "พอดีจอ" fits one screen (user 6/12/69), or a fixed 10 / 25 / 50
   const tableBox = useRef<HTMLDivElement>(null)
@@ -485,7 +508,9 @@ export default function Page() {
           <>
             {/* row 1 against target · row 2 day status, one trend per status with the day's change on it (user 7/12 and 10/12/69)
                 · row 3 fleet › plant table */}
+            <DataNote lines={notes} />
             <div className="grid grid-flow-row-dense gap-3 md:grid-cols-2 xl:grid-cols-4">
+              <TodoTile todo={todo.data} failed={todo.failed} items={todoOpen} moved={todoMine.length - todoOpen.length} onOpen={openPlate} />
               <SituationTile items={fleetSituation(fleetGroups)} period={range && shown ? `${ddmm(shown.from)}–${ddmm(shown.to)}` : tab?.label ?? "ช่วงที่เลือก"} />
               <FleetBars groups={fleetGroups} />
               <Distribution bands={bands} />

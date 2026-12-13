@@ -161,7 +161,7 @@ const tripDays = (r: FleetRow) => r.moneyDays - (r.silent?.days ?? 0)
 /** one row read: `plants` given = a fleet (names the plants that pull it down), missing = a plant */
 function read(r: FleetRow, key: string, name: string, size: "ML" | "MS", parked: boolean, plants?: FleetRow[]): FleetSit {
   const wait = waitOf(r), waitRev = waitOf(r, true)
-  const cell = (a: number, t: number, w: string | null): Cell => { const pct = w ? null : div(a, t); return { pct, wait: t > 0 ? w : null, reached: hit(pct) } }
+  const cell = (a: number, t: number, w: string | null): Cell => { const pct = w ? null : div(a, t); return { pct, wait: t > 0 || r.noTicket ? w : null, reached: hit(pct) } }
   const perTruck: FleetSit["avg"] = {
     trips: r.trips ? [r.trips / r.trucks, r.tripT / r.trucks] : null,
     q: r.trips && r.qTrucks ? [r.q / r.qTrucks, r.qT / r.qTrucks] : null,
@@ -175,9 +175,9 @@ function read(r: FleetRow, key: string, name: string, size: "ML" | "MS", parked:
     plants: (plants ?? []).filter((p) => p.trucks > 0).map((p) => read(p, `${key}|${p.fleet}`, p.fleet, size, parked))
       .sort((a, b) => (a.tripsDay == null ? 1 : 0) - (b.tripsDay == null ? 1 : 0) || (a.tripsDay ?? 0) - (b.tripsDay ?? 0) || b.trucks - a.trucks) }
   const l = r.lost ?? { repair: 0, leave: 0, idle: 0, recruit: 0, no_status: 0 }
-  // days in the period, from the trip target (trucks × days × TRIPS_PER_DAY); truck·days read better as trucks a day
+  // days in the period that have a status (the trip target stops earlier, at the fleet's last ticket day); truck·days read better as trucks a day
   // (user 13/12/69: "ตามรถซ่อม 193 คัน·วัน → เฉลี่ยต่อคันต่อวัน")
-  const days = r.trucks > 0 && r.tripT > 0 ? r.tripT / TRIPS_PER_DAY / r.trucks : 0
+  const days = r.trucks > 0 ? (r.calDays ?? r.tripT / TRIPS_PER_DAY) / r.trucks : 0
   const avg = (v: number) => (days ? `เฉลี่ย ${n1(v / days)} คัน/วัน` : `${n1(v)} คัน·วัน`)
   if (parked) return { ...base, why: ["รถจอดซ่อม ยังไม่มีงานให้วิ่ง"], own: [], follow: [{ dept: "ยานยนต์", text: `ตามกำหนดซ่อมเสร็จ ${avg(l.repair || r.workT - r.workDays)}` }] }
   const why: string[] = [], own: string[] = [], follow: FleetSit["follow"] = []

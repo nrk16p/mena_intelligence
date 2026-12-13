@@ -22,8 +22,10 @@ export async function GET(req: NextRequest) {
     const n = rangeDays(from, to)
     if (!(n >= 1 && n <= RANGE_MAX_DAYS)) return NextResponse.json({ success: false, error: `เลือกได้ 1–${RANGE_MAX_DAYS} วัน` }, { status: 400 })
   }
+  const like = sp.get("like")
+  if (like && !MONTH_RE.test(like)) return NextResponse.json({ success: false, error: "like ต้องเป็น YYYY-MM" }, { status: 400 })
   try {
-    const { months, card } = from && to ? await readRange(from, to, owner) : await readScorecard(m, round, owner)
+    const { months, card } = from && to ? await readRange(from, to, owner, like) : await readScorecard(m, round, owner)
     return NextResponse.json({ success: true, months, data: card })
   } catch (error: unknown) {
     console.error("lkb-delivery API error:", error)

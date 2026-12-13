@@ -4,7 +4,8 @@ import { authOptions } from "@/lib/auth"
 import { getUserPermissions } from "@/lib/permissions"
 import type { Filter } from "mongodb"
 import clientPromise from "@/lib/mongo"
-import { COL_BUDGET, COL_DAILY, COL_TICKET, TICKET_FIELDS, TRUCK_DAY_FIELDS, type TicketLine, type TruckDay, type TruckDetail, COL_META, COL_ROUND, DAILY_FIELDS, DB, type BudgetRow, allowlist, canSee, cleanRows, cutStatus, fillSeq, monthsBetween, rangeTrucks, type DailyDoc, type Meta, type OwnerScope, type Round, type RoundDoc, type Scorecard } from "@/lib/lkb-delivery"
+import { buildTodo, TODO_FIELDS, TODO_WINDOW, type Todo, type TodoDay } from "@/lib/lkb-todo"
+import { COL_BUDGET, COL_DAILY, COL_TICKET, TICKET_FIELDS, TRUCK_DAY_FIELDS, type TicketLine, type TruckDay, type TruckDetail, COL_META, COL_ROUND, DAILY_FIELDS, DB, type BudgetRow, allowlist, canSee, cleanRows, countsDay, cutStatus, dropMissingStatus, fillSeq, lagOf, arrived, monthsBetween, rangeTrucks, settleRounds, type DailyDoc, type Meta, type OwnerScope, type Round, type RoundDoc, type Scorecard } from "@/lib/lkb-delivery"
 
 /** Local preview without Google sign-in: only when NOT production and LKB_DEV_NOAUTH=1. */
 export const devNoAuth = () => process.env.NODE_ENV !== "production" && process.env.LKB_DEV_NOAUTH === "1"
@@ -62,12 +63,14 @@ export async function readScorecard(month: string | null, round: Round, owner: O
   let months: string[]
   let meta: Meta | null
   let rows: RoundDoc[]
+  let daily: DailyDoc[] = []
   if (dev) {
     months = dev.meta.map((m) => m._id).sort().reverse()
     const m = pickMonth(month, months)
     meta = dev.meta.find((x) => x._id === m) ?? null
     rows = dev.rounds.filter((d) => d.month === m && d.round === round && (d.level === "truck" ? owner === "all" || d.owner === owner : d.owner_scope === owner))
-    rows = cutStatus(rows, (dev.daily ?? []).filter((d) => d.month === m))
+    daily = (dev.daily ?? []).filter((d) => d.month === m)
+    rows = cutStatus(rows, daily)
   } else {
     const db = (await clientPromise).db(DB)
     months = (await db.collection<Meta>(COL_META).find({}, { projection: { _id: 1 }, maxTimeMS: 10000 }).sort({ _id: -1 }).limit(24).toArray()).map((d) => d._id)
@@ -80,37 +83,45 @@ export async function readScorecard(month: string | null, round: Round, owner: O
     // rounds built before the build wrote `seq`: rebuild it from the daily docs; rounds whose status ran past the last
     // ticket day: cut the days there, so the whole page stops at the day the filter shows (index month+plate, 4 fields, capped)
     const pastTickets = rows.some((d) => d.status_until && d.data_until && d.status_until > d.data_until)
-    if (pastTickets || rows.some((d) => d.level === "truck" && d.seq == null)) {
-      const daily = await db.collection<DailyDoc>(COL_DAILY)
-        .find({ month: m } as Filter<DailyDoc>, { projection: { _id: 0, plate: 1, date: 1, day_type: 1, work_frac: 1 }, maxTimeMS: 15000 })
+    // a month whose tickets are still coming in also needs the day targets, to count each fleet to its own last ticket day
+    const late = !!meta && Object.keys(lagOf([meta])).length > 0
+    if (late || pastTickets || rows.some((d) => d.level === "truck" && d.seq == null)) {
+      daily = await db.collection<DailyDoc>(COL_DAILY)
+        .find({ month: m } as Filter<DailyDoc>, { projection: { _id: 0, plate: 1, date: 1, day_type: 1, work_frac: 1, ...(late ? { fleet: 1, tickets: 1, tgt_rev_work: 1, tgt_q_work: 1, tgt_rev_day: 1, tgt_q_day: 1 } : {}) }, maxTimeMS: 15000 })
         .limit(40000).toArray() as DailyDoc[]
       rows = cutStatus(fillSeq(rows, daily), daily)
     }
   }
   const m = pickMonth(month, months)
   if (!m || !meta) return { months, card: null }
-  return { months, card: { month: m, round, owner, meta, rows: cleanRows(rows).map(allowlist), budget: await readBudget([m]) } }
+  const lag = lagOf([meta])
+  return { months, card: { month: m, round, owner, meta, lag, rows: cleanRows(settleRounds(rows, daily, lag)).map(allowlist), budget: await readBudget([m]) } }
 }
 
 /**
  * Any date range (≤ RANGE_MAX_DAYS, checked by the route): truck rows added up from analytics.lkb_delivery_daily.
  * Read-only and bounded: index (month, plate) narrows to the months touched, projection keeps only the fields summed,
  * maxTimeMS caps it. About 16k docs a month, so two months stay well under the limit.
+ * `like` = the month this range is compared with: each fleet stops at the same day of the month its tickets reach there, so
+ * "เดิม" and the figure above it cover the same fleets and days.
  */
-export async function readRange(from: string, to: string, owner: OwnerScope): Promise<{ months: string[]; card: Scorecard | null }> {
+export async function readRange(from: string, to: string, owner: OwnerScope, like?: string | null): Promise<{ months: string[]; card: Scorecard | null }> {
   const dev = devFile()
   const touched = monthsBetween(from, to)
   let months: string[]
   let metas: Meta[]
   let daily: DailyDoc[]
+  let likeMeta: Meta | null = null
   if (dev) {
     months = dev.meta.map((m) => m._id).sort().reverse()
     metas = dev.meta.filter((m) => touched.includes(m._id))
+    likeMeta = dev.meta.find((m) => m._id === like) ?? null
     daily = (dev.daily ?? []).filter((d) => d.date >= from && d.date <= to)
   } else {
     const db = (await clientPromise).db(DB)
     months = (await db.collection<Meta>(COL_META).find({}, { projection: { _id: 1 }, maxTimeMS: 10000 }).sort({ _id: -1 }).limit(24).toArray()).map((d) => d._id)
     metas = await db.collection<Meta>(COL_META).find({ _id: { $in: touched } }, { maxTimeMS: 10000 }).toArray()
+    if (like) likeMeta = await db.collection<Meta>(COL_META).findOne({ _id: like }, { maxTimeMS: 10000 })
     const projection = Object.fromEntries([...DAILY_FIELDS.map((k) => [k, 1]), ["_id", 0]])
     daily = await db.collection<DailyDoc>(COL_DAILY)
       .find({ month: { $in: touched }, date: { $gte: from, $lte: to } } as Filter<DailyDoc>, { projection, maxTimeMS: 15000 })
@@ -119,8 +130,10 @@ export async function readRange(from: string, to: string, owner: OwnerScope): Pr
   // the newest month touched speaks for freshness (ticket_until, late fleets)
   const meta = metas.sort((a, b) => b._id.localeCompare(a._id))[0] ?? null
   if (!meta) return { months, card: null }
-  const rows = rangeTrucks(daily, from, to, meta.data_until ?? meta.ticket_until).filter((d) => owner === "all" || d.owner === owner)
-  return { months, card: { month: to.slice(0, 7), round: "r4", owner, meta, rows: cleanRows(rows).map(allowlist), range: { from, to }, budget: await readBudget(touched) } }
+  const lag = lagOf(metas), likeLag = likeMeta ? lagOf([likeMeta]) : {}
+  const counts = Object.keys(likeLag).length ? (d: DailyDoc) => arrived(likeLag, d.fleet, `${like}${d.date.slice(7)}`) : countsDay(lag)
+  const rows = rangeTrucks(dropMissingStatus(daily, lag).daily, from, to, meta.data_until ?? meta.ticket_until, counts as ReturnType<typeof countsDay>).filter((d) => owner === "all" || d.owner === owner)
+  return { months, card: { month: to.slice(0, 7), round: "r4", owner, meta, lag, rows: cleanRows(rows).map(allowlist), range: { from, to }, budget: await readBudget(touched) } }
 }
 
 /**
@@ -140,4 +153,27 @@ export async function readTruck(plate: string, from: string, to: string): Promis
     db.collection(COL_TICKET).find(q, { projection: proj(TICKET_FIELDS), maxTimeMS: 10000 }).sort({ date: 1 }).limit(2000).toArray(),
   ])
   return { plate, from, to, days: days as unknown as TruckDay[], tickets: tickets as unknown as TicketLine[] }
+}
+
+/**
+ * "วันนี้ต้องทำอะไร": always the newest month, whatever round is on screen. Read-only and bounded: index (month), the last
+ * TODO_WINDOW days, 10 short fields, maxTimeMS. null = no daily rows to read (a build is rewriting them), not "nothing to do".
+ */
+export async function readTodo(): Promise<Todo | null> {
+  const since = (until: string) => new Date(Date.parse(until) - (TODO_WINDOW - 1) * 86400_000).toISOString().slice(0, 10)
+  const dev = devFile()
+  if (dev) {
+    const meta = [...dev.meta].sort((a, b) => b._id.localeCompare(a._id))[0]
+    const until = meta?.day_until ?? meta?.data_until ?? meta?.ticket_until
+    return until ? buildTodo((dev.daily ?? []).filter((d) => d.date >= since(until)) as TodoDay[], meta) : null
+  }
+  const db = (await clientPromise).db(DB)
+  const [meta] = await db.collection<Meta>(COL_META).find({}, { maxTimeMS: 10000 }).sort({ _id: -1 }).limit(1).toArray()
+  const until = meta?.day_until ?? meta?.data_until ?? meta?.ticket_until
+  if (!until) return null
+  const daily = await db.collection<DailyDoc>(COL_DAILY)
+    .find({ month: { $in: monthsBetween(since(until), until) }, date: { $gte: since(until) } } as Filter<DailyDoc>,
+      { projection: { _id: 0, ...Object.fromEntries(TODO_FIELDS.map((k) => [k, 1])) }, maxTimeMS: 15000 })
+    .limit(40000).toArray() as unknown as TodoDay[]
+  return buildTodo(daily, meta)
 }

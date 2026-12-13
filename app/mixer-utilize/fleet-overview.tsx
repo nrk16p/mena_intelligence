@@ -32,7 +32,7 @@ function Cell({ p, pass, wait }: { p: number | null; pass: [number, number]; wai
 
 function Row({ r, total, sub, open, onToggle }: { r: FleetRow; total?: boolean; sub?: boolean; open?: boolean; onToggle?: () => void }) {
   // no tickets yet / all tickets still unpriced: say so in grey instead of a red 0.0% (the fleet isn't at 0, its data isn't in)
-  const wait = r.revT > 0 && (!r.trips ? "ตั๋วยังไม่เข้า" : r.unpriced >= r.trips ? "รอคิดราคา" : null)
+  const wait = (r.revT > 0 || !!r.noTicket) && (!r.trips ? "ตั๋วยังไม่เข้า" : r.unpriced >= r.trips ? "รอคิดราคา" : null)
   const W = <span className="whitespace-nowrap text-(--dash-mut)" title={wait === "รอคิดราคา" ? `${fmtNum(r.unpriced)} เที่ยวยังไม่มีราคา` : "ตั๋วของช่วงนี้ยังไม่เข้า"}>{wait}</span>
   const none = <span className="text-(--dash-mut)">—</span>
   const noTicket = !!wait && !r.trips
@@ -47,7 +47,7 @@ function Row({ r, total, sub, open, onToggle }: { r: FleetRow; total?: boolean; 
       </th>
       <td className="px-2 py-2 text-right align-top">{fmtNum(r.trucks)}</td>
       <Cell p={pct(r.rev, r.revT)} pass={r.pass.rev} wait={wait ? W : r.revT > 0 ? undefined : none} />
-      <Cell p={pct(r.q, r.qT)} pass={r.pass.q} wait={!r.qTrucks || !(r.qT > 0) ? none : noTicket ? W : undefined} />
+      <Cell p={pct(r.q, r.qT)} pass={r.pass.q} wait={!r.qTrucks ? none : noTicket ? W : !(r.qT > 0) ? none : undefined} />
       <Cell p={pct(r.trips, r.tripT)} pass={r.pass.trips} wait={noTicket ? W : undefined} />
       <Cell p={pct(r.workDays, r.workT)} pass={r.pass.days} />
     </tr>

@@ -156,7 +156,7 @@ export function TargetCards({ rev, q, groups, perDay, budget, onFocus, prev }: {
   }
   const [rv, qq, tr, dy] = cards
   const short = (c: TargetCardData, unit: string): Cell => ({
-    label: c.gap > 0 ? `ขาด${c.label}` : `${c.label}เกินเป้า`, value: c.p == null ? "–" : c.gapTxt(Math.abs(c.gap)).replace(` ${unit}`, ""), warn: c.p != null && c.gap > 0,
+    label: c.p == null || c.gap > 0 ? `ขาด${c.label}` : `${c.label}เกินเป้า`, value: c.p == null ? "–" : c.gapTxt(Math.abs(c.gap)).replace(` ${unit}`, ""), warn: c.p != null && c.gap > 0,
     sub: { text: c.main.replace(/ (บาท|คิว|เที่ยว|คัน·วัน)$/, "").replace("ทำได้ ", "").replace(/ \/ เป้า(งบ)? /, " / ") }, title: `${c.main} · ${c.per}`, onClick: c.link ? () => onFocus(c.link!.focus) : undefined,
   })
   return (

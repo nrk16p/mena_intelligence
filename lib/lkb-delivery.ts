@@ -56,6 +56,8 @@ export type RoundDoc = {
   revised_after_close?: boolean
   /** daily revenue and calendar-day target from day 1 of the round (row sparkline) */
   spark?: { rev: number[]; tgt: number[] }
+  /** no ticket of this truck's fleet has come in yet: no target is counted for it, it is waiting for data, not at 0% */
+  no_ticket?: boolean
   /** truck rows: one status letter per day from start to status_until (W R L I S N, "-" = no row) — the status chart counts these */
   seq?: string
 }
@@ -78,12 +80,12 @@ export type Meta = {
 }
 /** one budget-sheet row for one month: "ASIA รถใหม่" has its own row but shows under fleet "ASIA" */
 export type BudgetRow = { month: string; row: string; fleet: string; truck_type: "MIXB" | "MIXS"; rev_total: number; trucks: number; q_per_truck: number }
-export type Scorecard = { month: string; round: Round; owner: OwnerScope; meta: Meta | null; rows: RoundDoc[]; range?: { from: string; to: string }; budget?: BudgetRow[] }
+export type Scorecard = { month: string; round: Round; owner: OwnerScope; meta: Meta | null; rows: RoundDoc[]; range?: { from: string; to: string }; budget?: BudgetRow[]; lag?: Lag }
 
 /** Only these keys leave the API (no GPM / EBIT / profit ever reaches a staff page or the Excel file). */
 const ALLOWED = new Set(["_id", "month", "round", "level", "owner_scope", "key", "start", "end", "data_until", "status_until", "complete", "plate", "truck_no",
   "owner", "fleet", "plant", "truck_type", "trucks", "cal_days", "target_days", "target_work", "days", "actual", "target", "pct", "main_cause", "closed_at", "closed_by",
-  "revised_after_close", "spark", "seq"])
+  "revised_after_close", "spark", "seq", "no_ticket"])
 export function allowlist<T extends object>(d: T): T {
   return Object.fromEntries(Object.entries(d).filter(([k]) => ALLOWED.has(k))) as T
 }
@@ -482,8 +484,74 @@ function mainOf(g: DailyDoc[], col: "fleet" | "plant"): string {
   return byDate[0][col]
 }
 
+// ── each fleet up to its own last data day (user 13/12/69: gap 1 approved) ──
+// Fleets' tickets don't land on the same day: on 13/12 ASIA stood at 10/12, UMO at 9/12, KPAC had none, while the target ran
+// to 11/12 for all of them, so a fleet waiting for tickets read as a fleet behind. A day counts (target, work days the money
+// divides by) only once that fleet's tickets have reached it.
+/** month → fleet → last ticket day, only for months whose tickets are still coming in; a fleet missing from it has no ticket yet */
+export type Lag = Record<string, Record<string, string>>
+export function lagOf(metas: Meta[]): Lag {
+  const out: Lag = {}
+  for (const m of metas) {
+    const ready = m.rounds?.find((r) => r.round === "r4")?.ready
+    const until = m.fleet_ticket_until
+    if (ready && until && Object.keys(until).length && m.built_at.slice(0, 10) < ready) out[m._id] = until
+  }
+  return out
+}
+/** has this fleet's data reached this day? Months past their ready date, and trucks with no fleet, always have */
+export function arrived(lag: Lag | undefined, fleet: string | null | undefined, date: string): boolean {
+  const u = lag?.[date.slice(0, 7)]
+  if (!u || !fleet || fleet === NO_TARGET || fleet === NO_TARGET_IN) return true
+  return !!u[fleet] && date <= u[fleet]
+}
+type Counts = (d: Pick<DailyDoc, "fleet" | "date" | "tickets">) => boolean
+/** a day that has a ticket counts whatever the fleet's date says, so no ticket is ever left out of the sums */
+export const countsDay = (lag: Lag): Counts => (d) => d.tickets > 0 || arrived(lag, d.fleet, d.date)
+
+/** truck rows of a round: target and money work days added up again over the days that count; rows with every day in are untouched */
+export function settleRounds(rows: RoundDoc[], daily: DailyDoc[], lag: Lag): RoundDoc[] {
+  if (!Object.keys(lag).length) return rows
+  const counts = countsDay(lag), by = new Map<string, DailyDoc[]>()
+  for (const d of daily) (by.get(d.plate) ?? by.set(d.plate, []).get(d.plate)!).push(d)
+  return rows.map((t) => {
+    if (t.level !== "truck") return t
+    const g = (by.get(t.plate ?? t.key) ?? []).filter((d) => d.date >= t.start && d.date <= t.data_until)
+    const keep = g.filter(counts)
+    if (keep.length === g.length) return t
+    const sum = (k: keyof DailyDoc) => keep.reduce((s, d) => s + (Number(d[k]) || 0), 0)
+    const trw = sum("tgt_rev_work"), tqw = sum("tgt_q_work"), hasDay = keep.some((d) => d.tgt_rev_day != null)
+    const tr = hasDay ? sum("tgt_rev_day") : trw, tq = hasDay ? sum("tgt_q_day") : tqw
+    return { ...t, target_days: keep.length, target_work: r2(sum("work_frac")), no_ticket: !keep.length || undefined,
+      target: { rev_round: r2(tr), q_round: r2(tq), rev_work: r2(trw), q_work: r2(tqw) },
+      pct: { rev_cum: ratio(t.actual.rev, tr), q_cum: ratio(t.actual.q, tq), rev_day: ratio(t.actual.rev, trw), q_day: ratio(t.actual.q, tqw) } }
+  })
+}
+
+export type MissingStatus = { fleet: string; date: string; trucks: number }
+/**
+ * The newest days of a fleet where most trucks have no status: the status has not been sent in yet, so those trucks' days are
+ * left out instead of read as days lost (12/12: 163 of 167 ASIA trucks). Earlier blanks stay, they are real "ไม่ลงสถานะ".
+ */
+export function dropMissingStatus<T extends Pick<DailyDoc, "fleet" | "date" | "day_type">>(daily: T[], lag: Lag): { daily: T[]; missing: MissingStatus[] } {
+  const n = new Map<string, Map<string, [number, number]>>()
+  for (const d of daily) {
+    const f = n.get(d.fleet) ?? n.set(d.fleet, new Map()).get(d.fleet)!
+    const c = f.get(d.date) ?? f.set(d.date, [0, 0]).get(d.date)!
+    c[1]++; if (d.day_type === "none") c[0]++
+  }
+  const missing: MissingStatus[] = []
+  for (const [fleet, days] of n) for (const date of [...days.keys()].sort().reverse()) {
+    const [none, all] = days.get(date)!
+    if (!lag[date.slice(0, 7)] || none * 2 <= all) break
+    missing.push({ fleet, date, trucks: none })
+  }
+  const out = new Set(missing.map((m) => `${m.fleet}|${m.date}`))
+  return { daily: out.size ? daily.filter((d) => d.day_type !== "none" || !out.has(`${d.fleet}|${d.date}`)) : daily, missing }
+}
+
 /** Truck rows for any date range, added up the same way the build sums a round (summarise in build_lkb_delivery.py). */
-export function rangeTrucks(daily: DailyDoc[], from: string, to: string, moneyUntil?: string): RoundDoc[] {
+export function rangeTrucks(daily: DailyDoc[], from: string, to: string, moneyUntil?: string, counts: Counts = () => true): RoundDoc[] {
   const by = new Map<string, DailyDoc[]>()
   for (const d of daily) if (d.date >= from && d.date <= to) (by.get(d.plate) ?? by.set(d.plate, []).get(d.plate)!).push(d)
   // day status runs to the last daily row; revenue / Q / trips and their target stop at the last ticket day (user 7/12/69)
@@ -493,7 +561,8 @@ export function rangeTrucks(daily: DailyDoc[], from: string, to: string, moneyUn
   const out: RoundDoc[] = []
   for (const [plate, g] of by) {
     const n = (k: DailyDoc["day_type"]) => g.filter((d) => d.day_type === k).length
-    const gm = g.filter((d) => d.date <= cut)
+    const gm = g.filter((d) => d.date <= cut && counts(d))
+    const waiting = !gm.length && g.some((d) => d.date <= cut)
     const sum = (k: keyof DailyDoc, x: DailyDoc[] = gm) => x.reduce((s, d) => s + (Number(d[k]) || 0), 0)
     const work = sum("work_frac", g), lost = g.length - work
     const days: Days = { work: r2(work), lost: r2(lost), repair: n("repair"), leave: n("leave"), idle: n("idle"), recruit: n("recruit"), no_status: n("none") }
@@ -508,7 +577,7 @@ export function rangeTrucks(daily: DailyDoc[], from: string, to: string, moneyUn
       start: from, end: to, data_until: until, status_until: statusUntil, complete: until >= to, plate, truck_no: g[0].truck_no ?? null, owner: g[0].owner ?? "company",
       fleet: mainOf(g, "fleet"), plant: mainOf(g, "plant"),
       truck_type: types.length ? types.sort((a, b) => types.filter((x) => x === b).length - types.filter((x) => x === a).length)[0] : null,
-      trucks: 1, cal_days: g.length, target_days: gm.length, target_work: r2(sum("work_frac")), days,
+      trucks: 1, no_ticket: waiting || undefined, cal_days: g.length, target_days: gm.length, target_work: r2(sum("work_frac")), days,
       actual: { rev: r2(rev), q: r2(q), trips: sum("trips"), tickets: sum("tickets"), unpriced_trips: sum("unpriced_trips") },
       target: { rev_round: r2(tr), q_round: r2(tq), rev_work: r2(trw), q_work: r2(tqw) },
       pct: { rev_cum: ratio(rev, tr), q_cum: ratio(q, tq), rev_day: ratio(rev, trw), q_day: ratio(q, tqw) },
@@ -668,6 +737,10 @@ export type FleetRow = {
   silent?: { days: number; names: string[] }
   /** working days of the trucks whose Q counts, without the silent ones: what Q a truck a day divides by */
   qDays?: number
+  /** trucks whose fleet has no ticket yet: in the truck count, out of every target */
+  noTicket?: number
+  /** truck·days with a status in the period */
+  calDays?: number
 }
 const SILENT_DAYS = 3
 export type FleetGroup = { size: "ML" | "MS"; label: string; rows: FleetRow[]; total: FleetRow }
@@ -678,7 +751,10 @@ function fleetRow(fleet: string, ts: RoundDoc[]): FleetRow {
   const silent = { days: 0, names: [] as string[] }
   r.silent = silent
   r.qDays = 0
+  r.noTicket = 0; r.calDays = 0
   for (const t of ts) {
+    if (t.no_ticket) r.noTicket++
+    r.calDays += t.cal_days ?? 0
     const noTicket = !t.actual.trips && moneyWork(t) >= SILENT_DAYS
     if (!noTicket && !noQTruck(t)) r.qDays += moneyWork(t)
     if (noTicket) { silent.days += moneyWork(t); silent.names.push(t.truck_no || t.plate || "?") }
@@ -829,11 +905,12 @@ export const tripPct = (d: Pick<RoundDoc, "cal_days" | "target_days" | "actual">
 // ── overall target from the budget sheet (user 6/12/69: "ตัวเลขต้องโชว์ อิงจาก target ตรงนี้เป็นหลักเสมอ") ──
 const daysInMonth = (ym: string) => { const [y, m] = ym.split("-").map(Number); return new Date(Date.UTC(y, m, 0)).getUTCDate() }
 /** share of each month a period covers: 1–31 Oct → {2026-10: 1}; 1–3 Dec → {2026-12: 3/31} */
-export function monthShares(from: string, to: string): Record<string, number> {
+export function monthShares(from: string, to: string, has: (date: string) => boolean = () => true): Record<string, number> {
   const out: Record<string, number> = {}
   if (to < from) return out
   for (let t = Date.parse(from); t <= Date.parse(to); t += 86400_000) {
-    const ym = new Date(t).toISOString().slice(0, 7)
+    const day = new Date(t).toISOString().slice(0, 10), ym = day.slice(0, 7)
+    if (!has(day)) continue
     out[ym] = (out[ym] ?? 0) + 1
   }
   for (const ym in out) out[ym] = out[ym] === daysInMonth(ym) ? 1 : out[ym] / daysInMonth(ym)
@@ -846,7 +923,7 @@ export type BudgetGauge = GaugeSum & { budgetTrucks: number }
  * without its own target, so it matches the monthly deck (ม.ค.–ส.ค. checked to within 0.1 point).
  * null when a filter the sheet can't split is on (บริษัท/ร่วม, แพล้นท์, ▼◆●, search) — the page then falls back to per-truck targets.
  */
-export function budgetGauge(budget: BudgetRow[], trucks: RoundDoc[], period: { from: string; to: string }, f: Filters): { rev: BudgetGauge; q: BudgetGauge } | null {
+export function budgetGauge(budget: BudgetRow[], trucks: RoundDoc[], period: { from: string; to: string }, f: Filters, lag?: Lag): { rev: BudgetGauge; q: BudgetGauge } | null {
   if (!budget.length || f.owner !== "all" || f.plant || f.tones.length || f.q.trim()) return null
   const sz = f.size ?? "all"
   const inScope = (fleet: string, type: string) => (!f.fleet || fleet === f.fleet) && (sz === "all" || (type === "MIXS") === (sz === "MS"))
@@ -854,13 +931,22 @@ export function budgetGauge(budget: BudgetRow[], trucks: RoundDoc[], period: { f
   const rows = budget.filter((b) => share[b.month] && inScope(b.fleet, b.truck_type))
   if (!rows.length) return null
   const rev = { target: 0, actual: 0, trucks: 0, budgetTrucks: 0 }, q = { target: 0, actual: 0, trucks: 0, budgetTrucks: 0 }
+  // the sheet's target runs to each fleet's own last ticket day, as the truck targets do; a row whose fleet has no truck on
+  // screen can't be told late from missing, so it keeps the whole period
+  const known = new Set(trucks.map((t) => t.fleet))
+  const fleetShare = new Map<string, Record<string, number>>()
+  const shareOf = (fleet: string) => {
+    if (!lag || !Object.keys(lag).length || !known.has(fleet)) return share
+    return fleetShare.get(fleet) ?? fleetShare.set(fleet, monthShares(period.from, period.to, (d) => arrived(lag, fleet, d))).get(fleet)!
+  }
   const months = Object.keys(share).filter((m) => rows.some((b) => b.month === m))
   const last = months.sort().at(-1)
   for (const b of rows) {
-    rev.target += b.rev_total * share[b.month]
+    const part = shareOf(b.fleet)[b.month] ?? 0
+    rev.target += b.rev_total * part
     if (b.month === last) rev.budgetTrucks += b.trucks
     if (b.truck_type === "MIXB" && b.fleet !== "UMO" && b.q_per_truck) {
-      q.target += b.q_per_truck * b.trucks * share[b.month]
+      q.target += b.q_per_truck * b.trucks * part
       if (b.month === last) q.budgetTrucks += b.trucks
     }
   }
