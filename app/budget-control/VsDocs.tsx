@@ -51,12 +51,13 @@ export default function VsDocs({ title, fleets, lines, closed, month, truckNos }
     pend: closed ? [] : mine.pend.map((x) => ({ plate: x.plate, fleet: x.fleet, amount: x.mine, doc: x.code })),
   }, truckNos), [mine, closed, truckNos])
   const noOf = (plate: string) => truckNos?.[(plate ?? "").replace(/\s/gu, "")] ?? ""
+  const noCell = (plate: string) => <td className={`${TD} font-semibold`}>{noOf(plate) || <span className="font-normal text-gray-400">—</span>}</td>
   const s = q.trim().toLowerCase()
   const has = (...xs: (string | undefined)[]) => !s || xs.some((x) => (x ?? "").toLowerCase().includes(s))
-  const wd = mine.wd.filter((x) => has(x.wd, x.plate, x.item, x.sku, x.purpose))
-  const dd = [...mine.dd].sort((a, b) => b.open_amount - a.open_amount).filter((x) => has(x.dd, x.pr, x.plate, x.item))
-  const pr = [...mine.pr].sort((a, b) => b.mine - a.mine).filter((x) => has(x.code, x.plate, x.po, x.requester, x.note))
-  const pend = [...mine.pend].sort((a, b) => b.mine - a.mine).filter((x) => has(x.code, x.plate, x.requester, x.note))
+  const wd = mine.wd.filter((x) => has(x.wd, x.plate, noOf(x.plate), x.item, x.sku, x.purpose))
+  const dd = [...mine.dd].sort((a, b) => b.open_amount - a.open_amount).filter((x) => has(x.dd, x.pr, x.plate, noOf(x.plate), x.item))
+  const pr = [...mine.pr].sort((a, b) => b.mine - a.mine).filter((x) => has(x.code, x.plate, noOf(x.plate), x.po, x.requester, x.note))
+  const pend = [...mine.pend].sort((a, b) => b.mine - a.mine).filter((x) => has(x.code, x.plate, noOf(x.plate), x.requester, x.note))
   const plates = allPlates.filter((x) => has(x.plate, x.no, x.fleet))
   const sum = <T,>(xs: T[], f: (x: T) => number) => xs.reduce((a, x) => a + f(x), 0)
   const tabs: [Tab, string, number, number][] = [
@@ -140,12 +141,12 @@ export default function VsDocs({ title, fleets, lines, closed, month, truckNos }
           {tab === "wd" && (
             <>
               <thead className="sticky top-0 bg-gray-50 text-[12px] text-gray-600 dark:bg-[#14161f] dark:text-gray-400">
-                <tr><th className={TH}>วันที่</th><th className={TH}>WD</th><th className={TH}>ทะเบียน</th><th className={TH}>ฟลีท</th><th className={TH}>อะไหล่</th><th className={TH}>จุดประสงค์</th><th className={THR}>จำนวน</th><th className={THR}>มูลค่า</th></tr>
+                <tr><th className={TH}>วันที่</th><th className={TH}>WD</th><th className={TH}>เบอร์รถ</th><th className={TH}>ทะเบียน</th><th className={TH}>ฟลีท</th><th className={TH}>อะไหล่</th><th className={TH}>จุดประสงค์</th><th className={THR}>จำนวน</th><th className={THR}>มูลค่า</th></tr>
               </thead>
               <tbody>
                 {wd.map((x, i) => (
                   <tr key={`${x.wd}|${x.sku}|${i}`} className="border-t border-gray-100 dark:border-white/5">
-                    <td className={TD}>{ddmm(x.date)}</td><td className={`${TD} font-medium`}>{x.wd}</td><td className={TD}>{x.plate}</td><td className={TD}>{x.fleet}</td>
+                    <td className={TD}>{ddmm(x.date)}</td><td className={`${TD} font-medium`}>{x.wd}</td>{noCell(x.plate)}<td className={TD}>{x.plate}</td><td className={TD}>{x.fleet}</td>
                     <td className={TDW}><span className="text-gray-500">{x.sku}</span> {x.item}</td><td className={`${TD} text-gray-600 dark:text-gray-400`}>{x.purpose}</td>
                     <td className={TDR}>{x.qty}</td><td className={TDR}>{fmt(x.cost)}</td>
                   </tr>
@@ -156,12 +157,12 @@ export default function VsDocs({ title, fleets, lines, closed, month, truckNos }
           {tab === "dd" && (
             <>
               <thead className="sticky top-0 bg-gray-50 text-[12px] text-gray-600 dark:bg-[#14161f] dark:text-gray-400">
-                <tr><th className={TH}>รับเข้า</th><th className={TH}>DD</th><th className={TH}>PR</th><th className={TH}>ทะเบียน</th><th className={TH}>ฟลีท</th><th className={TH}>อะไหล่</th><th className={THR}>รับ</th><th className={THR}>ยังไม่เบิก</th><th className={THR}>มูลค่ารอเบิก</th></tr>
+                <tr><th className={TH}>รับเข้า</th><th className={TH}>DD</th><th className={TH}>PR</th><th className={TH}>เบอร์รถ</th><th className={TH}>ทะเบียน</th><th className={TH}>ฟลีท</th><th className={TH}>อะไหล่</th><th className={THR}>รับ</th><th className={THR}>ยังไม่เบิก</th><th className={THR}>มูลค่ารอเบิก</th></tr>
               </thead>
               <tbody>
                 {dd.map((x, i) => (
                   <tr key={`${x.dd}|${i}`} className="border-t border-gray-100 dark:border-white/5">
-                    <td className={TD}>{ddmm(x.received)}</td><td className={`${TD} font-medium`}>{x.dd}</td><td className={TD}>{x.pr}</td><td className={TD}>{x.plate}</td><td className={TD}>{x.fleet}</td>
+                    <td className={TD}>{ddmm(x.received)}</td><td className={`${TD} font-medium`}>{x.dd}</td><td className={TD}>{x.pr}</td>{noCell(x.plate)}<td className={TD}>{x.plate}</td><td className={TD}>{x.fleet}</td>
                     <td className={TDW}>{x.item}</td><td className={TDR}>{x.qty}</td><td className={TDR}>{x.open_qty}</td><td className={TDR}>{fmt(x.open_amount)}</td>
                   </tr>
                 ))}
@@ -171,13 +172,13 @@ export default function VsDocs({ title, fleets, lines, closed, month, truckNos }
           {tab === "pr" && (
             <>
               <thead className="sticky top-0 bg-gray-50 text-[12px] text-gray-600 dark:bg-[#14161f] dark:text-gray-400">
-                <tr><th className={TH}>วันที่</th><th className={TH}>PR</th><th className={TH}>ทะเบียน</th><th className={TH}>ฟลีท</th><th className={TH}>สถานะรับของ</th><th className={TH}>PO</th><th className={THR}>ยอด PR</th><th className={THR}>รับแล้ว</th><th className={THR}>ค้าง (ซ่อม)</th></tr>
+                <tr><th className={TH}>วันที่</th><th className={TH}>PR</th><th className={TH}>เบอร์รถ</th><th className={TH}>ทะเบียน</th><th className={TH}>ฟลีท</th><th className={TH}>สถานะรับของ</th><th className={TH}>PO</th><th className={THR}>ยอด PR</th><th className={THR}>รับแล้ว</th><th className={THR}>ค้าง (ซ่อม)</th></tr>
               </thead>
               <tbody>
                 {pr.map((x) => (
                   <tr key={x.code} className="border-t border-gray-100 dark:border-white/5" title={x.note}>
                     <td className={TD}>{ddmm(x.date)}{x.carry && <span className="ml-1.5 rounded bg-gray-100 px-1 text-[11px] text-gray-600 dark:bg-white/5 dark:text-gray-400">ยกมา</span>}</td>
-                    <td className={`${TD} font-medium`}>{x.code}</td><td className={TD}>{x.plate}</td><td className={TD}>{x.fleet}</td><td className={TD}>{x.status}</td>
+                    <td className={`${TD} font-medium`}>{x.code}</td>{noCell(x.plate)}<td className={TD}>{x.plate}</td><td className={TD}>{x.fleet}</td><td className={TD}>{x.status}</td>
                     <td className={`${TD} text-gray-600 dark:text-gray-400`}>{x.po || "—"}</td><td className={TDR}>{fmt(x.total)}</td><td className={TDR}>{fmt(x.received)}</td><td className={TDR}>{fmt(x.mine)}</td>
                   </tr>
                 ))}
@@ -187,12 +188,12 @@ export default function VsDocs({ title, fleets, lines, closed, month, truckNos }
           {tab === "pend" && (
             <>
               <thead className="sticky top-0 bg-gray-50 text-[12px] text-gray-600 dark:bg-[#14161f] dark:text-gray-400">
-                <tr><th className={TH}>วันที่</th><th className={TH}>PR</th><th className={TH}>ทะเบียน</th><th className={TH}>ฟลีท</th><th className={TH}>อนุมัติแล้ว</th><th className={TH}>ผู้ขอ</th><th className={TH}>หมายเหตุ</th><th className={THR}>ยอด (ซ่อม)</th></tr>
+                <tr><th className={TH}>วันที่</th><th className={TH}>PR</th><th className={TH}>เบอร์รถ</th><th className={TH}>ทะเบียน</th><th className={TH}>ฟลีท</th><th className={TH}>อนุมัติแล้ว</th><th className={TH}>ผู้ขอ</th><th className={TH}>หมายเหตุ</th><th className={THR}>ยอด (ซ่อม)</th></tr>
               </thead>
               <tbody>
                 {pend.map((x) => (
                   <tr key={x.code} className="border-t border-gray-100 dark:border-white/5">
-                    <td className={TD}>{ddmm(x.date)}</td><td className={`${TD} font-medium`}>{x.code}</td><td className={TD}>{x.plate}</td><td className={TD}>{x.fleet}</td>
+                    <td className={TD}>{ddmm(x.date)}</td><td className={`${TD} font-medium`}>{x.code}</td>{noCell(x.plate)}<td className={TD}>{x.plate}</td><td className={TD}>{x.fleet}</td>
                     <td className={TD}>{x.levels_done} ระดับ</td><td className={TD}>{x.requester}</td><td className={`${TD} max-w-[320px] truncate text-gray-600 dark:text-gray-400`} title={x.note}>{x.note}</td><td className={TDR}>{fmt(x.mine)}</td>
                   </tr>
                 ))}
@@ -207,7 +208,7 @@ export default function VsDocs({ title, fleets, lines, closed, month, truckNos }
                   <td colSpan={2} /><td className={TDR}>{fmt(sum(plates, (x) => x.wd))}</td><td className={TDR}>{fmt(sum(plates, (x) => x.dd))}</td><td className={TDR}>{fmt(sum(plates, (x) => x.pr))}</td>
                   {!closed && <td className={`${TDR} text-amber-700 dark:text-amber-400`}>{fmt(sum(plates, (x) => x.pend))}</td>}
                 </>
-              ) : <td colSpan={tab === "pend" ? 5 : tab === "wd" ? 5 : 6} />}
+              ) : <td colSpan={tab === "pend" || tab === "wd" ? 6 : 7} />}
               <td className={TDR}>{fmt(shownSum)}</td>
             </tr>
           </tfoot>
