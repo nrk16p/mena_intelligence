@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState } from "react"
 import { X } from "lucide-react"
 import { DAY_TYPE_LABEL, ddmm, fmtNum, noQTruck, pctTone, transferOf, transferSummary, tripPct, tripTarget, truckDays, type RoundDoc, type TicketLine, type TruckDetail } from "@/lib/lkb-delivery"
+import { statusName } from "@/lib/lkb-status-name"
 import { STATUS_HEX, TONE_HEX, TONE_TXT } from "./ui"
 
 const KIND: Record<TicketLine["kind"], string> = { trip: "เที่ยว", lump: "บรรทัดเหมา", move_fee: "ค่าโอนย้าย" }
@@ -128,7 +129,7 @@ function DayRows({ d, moved }: { d: ReturnType<typeof truckDays>[number]; moved:
       <tr className="border-t border-(--dash-ring) bg-(--dash-surface)">
         <td className="whitespace-nowrap px-2 py-1 font-medium">{ddmm(d.date)}</td>
         <td className="px-2 py-1">
-          <span className="mr-1.5 inline-block size-2 rounded-sm align-middle" style={{ background: STATUS_HEX[TYPE_CODE[d.day_type] ?? "N"] }} />{DAY_TYPE_LABEL[d.day_type]}{d.status ? <span className="ml-1 text-(--dash-mut)">{d.status}</span> : null}
+          <span className="mr-1.5 inline-block size-2 rounded-sm align-middle" style={{ background: STATUS_HEX[TYPE_CODE[d.day_type] ?? "N"] }} />{DAY_TYPE_LABEL[d.day_type]}
           {d.work_frac > 0 && d.work_frac < 1 ? <span className="ml-1 text-(--dash-mut)">({d.work_frac} วัน)</span> : null}
           {moved != null && (
             <span className="ml-1.5 rounded bg-(--dash-mid) px-1.5 py-px text-[11px] font-medium text-(--dash-ink-2)"
@@ -136,6 +137,7 @@ function DayRows({ d, moved }: { d: ReturnType<typeof truckDays>[number]; moved:
               โอนย้าย{moved ? ` → ${moved}` : ""}
             </span>
           )}
+          {d.status ? <span className="block pl-3.5 text-[11px] text-(--dash-mut)"><b className="font-semibold text-(--dash-ink-2)">{d.status}</b> {statusName(d.status) ?? "ไม่มีในตารางรหัส"}</span> : null}
         </td>
         <td className="truncate px-2 py-1 text-(--dash-ink-2)">{d.plant}</td>
         {/* every day with trips must show its LDT (user 13/12/69); say so when the lines are missing, never leave it blank */}

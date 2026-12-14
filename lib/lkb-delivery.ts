@@ -104,8 +104,10 @@ export const isSmall = (d: Pick<RoundDoc, "truck_type" | "fleet">) => d.truck_ty
 // the page shows them as รถจอดซ่อม (user 6/12/69) — cleanRows renames them
 export const NO_TARGET = "รถจอดซ่อม"
 const NO_TARGET_IN = "ไม่มีเป้า"
-/** placeholder plates from the status system, สบ.00-xxxx: no ticket, no status (user 6/12/69: "เอาออก") */
-export const isJunkPlate = (plate?: string | null) => !!plate && /^สบ\.00-/.test(plate.trim())
+/** placeholder plates from the status system, not trucks: สบ.00-xxxx (user 6/12/69: "เอาออก") and the spare rows C001-01-01,
+ *  F001-…, KP001-… that ATMS marks S (user 14/12/69: "เอา S ออก"). Those two shapes are the only plates that ever carry S,
+ *  so the plate decides: a spare row's days with no status go too. */
+export const isJunkPlate = (plate?: string | null) => !!plate && /^(สบ\.00-|[A-Z]+\d+-\d+-\d+$)/.test(plate.trim())
 /** drop junk-plate trucks; rename the no-fleet group; drop the build's no-fleet group docs so their totals are summed again from the trucks left */
 export function cleanRows(rows: RoundDoc[]): RoundDoc[] {
   return rows

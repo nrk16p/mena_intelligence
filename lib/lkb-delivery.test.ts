@@ -322,10 +322,12 @@ describe("budgetGauge", () => {
 })
 
 describe("cleanRows (user 6/12/69: เอาทะเบียนหลอกออก, รถไม่มีฟลีท = รถจอดซ่อม)", () => {
-  it("spots สบ.00- placeholder plates only", () => {
+  it("spots placeholder plates only", () => {
     expect(isJunkPlate("6441")).toBe(false)
     expect(isJunkPlate("สบ.00-1000")).toBe(true)
     expect(isJunkPlate("สบ.71-1953")).toBe(false)
+    for (const p of ["C001-01-01", "F001-01-03", "KP001-01-02"]) expect(isJunkPlate(p)).toBe(true)
+    for (const p of ["70-6295", "สบ. 70-6295", "3ฒฬ-5517"]) expect(isJunkPlate(p)).toBe(false)
     expect(isJunkPlate(null)).toBe(false)
   })
   it("drops junk trucks and the build's no-fleet group docs, renames the rest", () => {
