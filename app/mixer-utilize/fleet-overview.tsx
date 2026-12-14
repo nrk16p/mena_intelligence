@@ -71,7 +71,7 @@ export function FleetOverview({ groups }: { groups: FleetGroup[] }) {
   const allOpen = keys.length > 0 && keys.every((k) => plants.has(k))
   const flip = (k: string) => setPlants((s) => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n })
   return (
-    <DashCard no="3.1" tone="force" full title="ผลงานรายฟลีท › แพล้นท์" sub="กดแถวฟลีทเพื่อดูรายแพล้นท์ · % = ทำได้ ÷ เป้า · ผ่าน = จำนวนคันที่ถึงเป้า"
+    <DashCard no="4.3" tone="head" full title="ผลงานรายฟลีท › แพล้นท์" sub="กดแถวฟลีทเพื่อดูรายแพล้นท์ · % = ทำได้ ÷ เป้า · ผ่าน = จำนวนคันที่ถึงเป้า"
       action={<>
         {groups.map((g) => {
           const p = g.total.revT > 0 ? g.total.rev / g.total.revT : null

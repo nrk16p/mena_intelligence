@@ -60,6 +60,8 @@ export type RoundDoc = {
   no_ticket?: boolean
   /** truck rows: one status letter per day from start to status_until (W R L I S N, "-" = no row) — the status chart counts these */
   seq?: string
+  /** beside `seq`, for its ซ่อม days: B = ซ่อมไม่มีพจส.ประจำ · A = BA ซ่อมมีพจส.ประจำ · O = BY / PM / อุบัติเหตุ · "-" = any other day */
+  rep?: string
 }
 export type Meta = {
   _id: string
@@ -85,7 +87,7 @@ export type Scorecard = { month: string; round: Round; owner: OwnerScope; meta: 
 /** Only these keys leave the API (no GPM / EBIT / profit ever reaches a staff page or the Excel file). */
 const ALLOWED = new Set(["_id", "month", "round", "level", "owner_scope", "key", "start", "end", "data_until", "status_until", "complete", "plate", "truck_no",
   "owner", "fleet", "plant", "truck_type", "trucks", "cal_days", "target_days", "target_work", "days", "actual", "target", "pct", "main_cause", "closed_at", "closed_by",
-  "revised_after_close", "spark", "seq", "no_ticket"])
+  "revised_after_close", "spark", "seq", "rep", "no_ticket"])
 export function allowlist<T extends object>(d: T): T {
   return Object.fromEntries(Object.entries(d).filter(([k]) => ALLOWED.has(k))) as T
 }
@@ -97,7 +99,7 @@ export type Kind = "truck" | "plant" | "fleet" | "team"
 export type Cell = string | number | null
 export type TableRow = { kind: Kind; plate?: string; pct: number | null; cells: Cell[]; unpriced: number; owner?: string }
 
-const isSmall = (d: Pick<RoundDoc, "truck_type" | "fleet">) => d.truck_type === "MIXS" || !!d.fleet?.startsWith("(Mixer S)")
+export const isSmall = (d: Pick<RoundDoc, "truck_type" | "fleet">) => d.truck_type === "MIXS" || !!d.fleet?.startsWith("(Mixer S)")
 // trucks the build could not give a fleet (no priced ticket, no fleet last month) come in as "ไม่มีเป้า";
 // the page shows them as รถจอดซ่อม (user 6/12/69) — cleanRows renames them
 export const NO_TARGET = "รถจอดซ่อม"
@@ -957,4 +959,22 @@ export function budgetGauge(budget: BudgetRow[], trucks: RoundDoc[], period: { f
     if (!noQTruck(t)) { q.actual += t.actual.q; q.trucks++ }
   }
   return { rev, q }
+}
+
+/** which kind of ซ่อม an ATMS code is: B has no regular driver, BA has one waiting (user 14/12/69: "มีการแยกสถานะ B/BA") */
+export type RepairKind = "B" | "BA" | "RO"
+export const repairKind = (status: string | null | undefined): RepairKind => {
+  const c = (status ?? "").trim().split(/\s+/)[0]
+  return c === "B" || c === "BA" ? c : "RO"
+}
+export type RepairDay = { plate: string; date: string; status?: string | null }
+/** writes `rep` on the truck rows from the repair days; done last, so it always lines up with the `seq` on screen */
+export function withRepair(rows: RoundDoc[], days: RepairDay[]): RoundDoc[] {
+  const by = new Map<string, Map<string, string>>()
+  for (const d of days) (by.get(d.plate) ?? by.set(d.plate, new Map()).get(d.plate)!).set(d.date, { B: "B", BA: "A", RO: "O" }[repairKind(d.status)])
+  return rows.map((t) => {
+    if (t.level !== "truck" || !t.plate || !t.seq?.includes("R")) return t
+    const mine = by.get(t.plate), from = Date.parse(t.start)
+    return { ...t, rep: [...t.seq].map((c, i) => (c === "R" ? mine?.get(new Date(from + i * 86400_000).toISOString().slice(0, 10)) ?? "O" : "-")).join("") }
+  })
 }

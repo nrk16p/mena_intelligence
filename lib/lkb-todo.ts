@@ -1,22 +1,26 @@
 /**
  * "วันนี้ต้องทำอะไร" of /mixer-utilize (user 13/12/69: "เป้าหมายคือ OP จัดส่งรู้สถานการณ์ และได้ข้อสรุปว่าต้องทำอะไร"): the trucks
  * someone has to act on now, longest first. Read from the newest status day, not from the round on screen.
- * Repair is left out: it is ฝ่ายยานยนต์'s work and the status strip already shows it.
+ * Repair is in since 14/12/69 (user: "แยกสถานะ B/BA"): BA has a driver with no truck to drive, which is delivery's to use;
+ * the repair itself stays ฝ่ายยานยนต์'s.
  */
-import { NO_TARGET, countsDay, ddmm, dropMissingStatus, isJunkPlate, lagOf, type DailyDoc, type Lag, type Meta, type MissingStatus, type RoundDoc } from "./lkb-delivery"
+import { NO_TARGET, countsDay, ddmm, dropMissingStatus, isJunkPlate, lagOf, repairKind, type DailyDoc, type Lag, type Meta, type MissingStatus, type RoundDoc } from "./lkb-delivery"
 import type { LiveStatus } from "./lkb-live-status"
 
 export const TODO_DAYS = 3
 export const TODO_WINDOW = 31
-export const TODO_FIELDS = ["plate", "date", "day_type", "work_frac", "fleet", "truck_type", "plant", "owner", "truck_no", "trips", "tickets"] as const
-export type TodoDay = Pick<DailyDoc, (typeof TODO_FIELDS)[number]>
-export type TodoKind = "idle" | "leave" | "recruit" | "silent"
+export const TODO_FIELDS = ["plate", "date", "day_type", "work_frac", "fleet", "truck_type", "plant", "owner", "truck_no", "trips", "tickets", "status"] as const
+export type TodoDay = Pick<DailyDoc, Exclude<(typeof TODO_FIELDS)[number], "status">> & { status?: string | null }
+export type TodoKind = "idle" | "leave" | "recruit" | "silent" | "repairBA" | "repairB" | "repairRO"
 /** `short` is what the trucks have in common, `act` what to do, `who` does it */
 export const TODO: { k: TodoKind; short: string; act: string; who: string; days: string; live?: LiveStatus["k"] }[] = [
   { k: "idle", short: "ว่าง OP", act: "จ่ายงาน หรือย้ายไปแพล้นท์ที่งานแน่น", who: "จัดส่ง", days: "ว่างมาแล้ว", live: "I" },
   { k: "leave", short: "คนขับลา", act: "จัดคนขับแทน", who: "จัดส่ง", days: "ลามาแล้ว", live: "L" },
   { k: "silent", short: "วิ่งแต่ไม่มีตั๋ว", act: "เช็กตั๋วใน ATMS ว่าลงครบไหม", who: "จัดส่ง", days: "วิ่งไปแล้ว" },
+  { k: "repairBA", short: "ซ่อม BA (มีพจส.)", act: "ให้พจส.ไปขับคันอื่นระหว่างรอซ่อม", who: "จัดส่ง", days: "ซ่อมมาแล้ว", live: "R" },
   { k: "recruit", short: "รอสรรหาคนขับ", act: "ตามกำหนดได้คนขับ", who: "ตาม HR", days: "รอมาแล้ว", live: "S" },
+  { k: "repairB", short: "ซ่อม B (ไม่มีพจส.)", act: "ตามกำหนดซ่อมเสร็จ", who: "ตามยานยนต์", days: "ซ่อมมาแล้ว", live: "R" },
+  { k: "repairRO", short: "บำรุงรักษา/อุบัติเหตุ", act: "ตามกำหนดซ่อมเสร็จ", who: "ตามยานยนต์", days: "ซ่อมมาแล้ว", live: "R" },
 ]
 export type TodoItem = {
   kind: TodoKind; plate: string; truck_no: string | null; fleet: string; plant: string; size: "ML" | "MS"; owner: "company" | "partner"
@@ -42,10 +46,10 @@ export function buildTodo(raw: TodoDay[], meta: Meta): Todo | null {
     // gone from the fleet, or parked with no fleet: nobody in delivery can act on it
     if (last.date < stale || last.fleet === "ไม่มีเป้า" || last.fleet === NO_TARGET) continue
     const item = { plate, truck_no: g.find((d) => d.truck_no)?.truck_no ?? null, fleet: last.fleet, plant: last.plant, size: (last.truck_type === "MIXS" || last.fleet.startsWith("(Mixer S)") ? "MS" : "ML") as "ML" | "MS", owner: last.owner ?? "company" }
-    if (last.day_type === "idle" || last.day_type === "leave" || last.day_type === "recruit") {
+    if (last.day_type === "idle" || last.day_type === "leave" || last.day_type === "recruit" || last.day_type === "repair") {
       let n = 1
       while (n < g.length && g[n].day_type === last.day_type && g[n].date === before(g[n - 1].date)) n++
-      if (n >= TODO_DAYS) items.push({ ...item, kind: last.day_type, days: n, more: g[n - 1].date === first })
+      if (n >= TODO_DAYS) items.push({ ...item, kind: last.day_type === "repair" ? `repair${repairKind(last.status)}` : last.day_type, days: n, more: g[n - 1].date === first })
     }
     const month = g.filter((d) => d.date.startsWith(meta._id) && counts(d))
     const ran = month.reduce((s, d) => s + (d.work_frac || 0), 0)

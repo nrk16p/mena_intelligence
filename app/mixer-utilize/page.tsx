@@ -3,25 +3,36 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Download, RefreshCw, RotateCcw, Search, X } from "lucide-react"
 import {
-  RANGE_MAX_DAYS, ROUND_LABEL, ddmm, filteredTrucks, rangeDays, statusSeries, gaugeTotals, budgetGauge, noQTruck, tripTarget, tripPct, TRIPS_PER_DAY, targetBands, perTruckDay, fleetOverview, fleetsOf, flatRows, fmtNum, isStale, monthLabel, pctTone, plantsOf, roundTabs, suggestions,
+  RANGE_MAX_DAYS, ROUND_LABEL, ddmm, filteredTrucks, rangeDays, statusSeries, gaugeTotals, budgetGauge, noQTruck, tripTarget, tripPct, TRIPS_PER_DAY, targetBands, perTruckDay, fleetOverview, fleetsOf, isSmall, flatRows, fmtNum, isStale, monthLabel, pctTone, plantsOf, roundTabs, suggestions,
   type Filters, type FlatRow, type TruckSize, type Level, type OwnerScope, type Round, type RoundDoc, type Scorecard, type Suggest,
   OWNER_LABEL, moneyWork, STATUS_LINES, workDayTarget } from "@/lib/lkb-delivery"
-import { FOCUS_LABEL, alerts, inFocus, latestStatus, fleetSituation, plantRows, prevPeriod, statusStats, type Focus } from "@/lib/lkb-delivery-view"
+import { FOCUS_LABEL, alerts, inFocus, latestStatus, offByFleet, fleetSituation, plantRows, prevPeriod, statusStats, type Focus } from "@/lib/lkb-delivery-view"
 import { liveOf, type LiveStatus, type LiveStatusResult } from "@/lib/lkb-live-status"
 import { downloadXlsx } from "@/app/loss-making-truck/excel"
 import { FleetOverview } from "./fleet-overview"
 import { FilterCombo } from "./filter-combo"
 import { TruckDetailCard } from "./truck-detail"
 import { KpiCards, StatusStrip, TargetCards } from "./overview"
-import { Distribution, FleetBars } from "./charts"
-import { StatusChart } from "./status-chart"
+import { FleetTargetTile, OffTile, ParetoTile, SizeTile, TrendTile } from "./tiles"
 import { PlantTile, SituationTile } from "./situation"
 import { DataNote, TodoTile } from "./todo"
 import { dataNotes, stillOpen, type Todo } from "@/lib/lkb-todo"
 import "./dash.css"
 import { DarkSeg, DashTabs, HEAD_BTN, TONE, VIEW_OPTS, ViewCtx, pill, type View } from "./dash"
-import { CARD, MUTED, NUM, Seg, STATUS_HEX, TONE_HEX, TONE_ICON, TONE_TXT, pctTxt, type Tone } from "./ui"
+import { CARD, MUTED, NUM, STATUS_HEX, TONE_HEX, TONE_ICON, TONE_TXT, pctTxt, type Tone } from "./ui"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+
+/** a filter pill on the report bar with a short fixed list */
+function PillSelect({ label, value, shown, on = false, set, items, disabled }: { label: string; value: string; shown?: string; on?: boolean; set: (v: string) => void; items: [string, string, boolean?][]; disabled?: boolean }) {
+  return (
+    <Select value={value} onValueChange={set} disabled={disabled}>
+      <SelectTrigger aria-label={label} className={`${pill(on)} !h-9 border-0 shadow-none [&>svg]:opacity-100 ${on ? "" : "[&>svg]:text-white/70"}`}>
+        <span className={on ? "text-[#475467]" : "text-white/65"}>{label}</span><span className="font-semibold">{shown ?? items.find(([v]) => v === value)?.[1]}</span>
+      </SelectTrigger>
+      <SelectContent position="popper" align="start">{items.map(([v, l, off]) => <SelectItem key={v} value={v} disabled={off} className="text-[13px]">{l}</SelectItem>)}</SelectContent>
+    </Select>
+  )
+}
 
 /**
  * ผลงานจัดส่งลาดกระบัง, laid out as the design canvas of 7/12/69: header → filters → ต้องดูวันนี้ → five KPI cards →
@@ -301,6 +312,7 @@ export default function Page() {
   const series = useMemo(() => (all[0] ? statusSeries(onScreen, all[0].start) : null), [onScreen, all])
   const stats = useMemo(() => statusStats(series?.points ?? []), [series])
   const fleetGroups = useMemo(() => fleetOverview(onScreen), [onScreen])
+  const offRows = useMemo(() => offByFleet(onScreen, series?.points.length ?? 0, (t) => `${(t.fleet ?? "จอดซ่อม").replace(/^\(Mixer S\)\s*/, "")}${fleetGroups.length > 1 ? (isSmall(t) ? " MS" : " ML") : ""}`), [onScreen, series, fleetGroups])
   const perDay = useMemo(() => perTruckDay(onScreen), [onScreen])
   const bands = useMemo(() => ({ rev: targetBands(onScreen, "rev"), q: targetBands(onScreen, "q"), days: targetBands(onScreen, "days") }), [onScreen])
   const warn = useMemo(() => alerts(onScreen, stats, perDay, fleetGroups), [onScreen, stats, perDay, fleetGroups])
@@ -407,7 +419,6 @@ export default function Page() {
     if (rangeDays(from, v) > RANGE_MAX_DAYS) from = addDays(v, -(RANGE_MAX_DAYS - 1))
     setRange({ from, to: v })
   }
-  const periodText = card ? (card.range ? `${ddmm(card.range.from)}–${ddmm(card.range.to)}` : `${monthLabel(card.month)} · ${tab?.label ?? ROUND_LABEL[card.round]}${first && !live ? ` · ${ddmm(first.start)}–${ddmm(first.end)}` : ""}`) : ""
 
   const exportXlsx = () => {
     if (!card) return
@@ -461,8 +472,11 @@ export default function Page() {
                   {(res?.months ?? []).map((m) => <SelectItem key={m} value={m} className="text-[13px]">{monthLabel(m)}</SelectItem>)}
                 </SelectContent>
               </Select>
+              <PillSelect label="รอบ" value={range ? "" : round} shown={range ? "เลือกวันเอง" : tab?.label ?? ROUND_LABEL[round]} set={(v) => { setRange(null); setRound(v as Round) }} disabled={loading} items={tabs.map((t) => [t.round, t.label, t.disabled])} />
               <FilterCombo dark label="ฟลีท" value={fl} set={(v) => { setFleet(v); setPlant("") }} all="ทุกฟลีท" items={fleets} />
               <FilterCombo dark label="แพล้นท์" value={pl} set={setPlant} all="ทุกแพล้นท์" items={plants} />
+              <PillSelect label="ประเภทรถ" value={owner} on={owner !== "all"} set={(v) => setOwner(v as OwnerScope)} items={[["all", "ทุกประเภท"], ["company", "บริษัท"], ["partner", "ร่วม"]]} />
+              <PillSelect label="ขนาดโม่" value={size} on={size !== "all"} set={(v) => setSize(v as TruckSize)} items={[["all", "ML+MS"], ["ML", "ML"], ["MS", "MS"]]} />
               <span role="group" aria-label="ช่วงวันที่" className={`${pill(!!range)} gap-1`} style={{ colorScheme: range ? "light" : "dark" }}>
                 <span className={range ? "text-(--dash-mut)" : "text-white/65"}>ช่วง</span>
                 <input type="date" aria-label="ตั้งแต่วันที่" value={shown?.from ?? ""} min={minDay} max={maxDay} disabled={loading || !shown}
@@ -479,20 +493,15 @@ export default function Page() {
               )}
             </span>
             <span className="ml-auto flex flex-wrap items-center gap-1.5">
+              {prevTotals && <span className="mr-1 text-[11.5px] text-white/70" style={NUM}>▲▼ และ “เดือนก่อน” = {prevTotals.label}</span>}
               <button type="button" onClick={() => setNonce((n) => n + 1)} disabled={loading} className={HEAD_BTN}><RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />รีเฟรช</button>
               <button type="button" onClick={exportXlsx} disabled={!card || loading || !!err} title="ดาวน์โหลดตารางรายคันตามตัวกรอง (Excel)" className={HEAD_BTN}><Download className="size-3.5" />Excel</button>
               <span className="ml-1 text-[11.5px] text-white/70">ทั้งหน้า</span>
               <DarkSeg label="มุมมองทั้งหน้า" value={view.view} options={VIEW_OPTS} onChange={(v) => setView((x) => ({ view: v, stamp: x.stamp + 1 }))} />
             </span>
           </div>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 py-1.5" style={{ background: "color-mix(in oklab, var(--mp-head), black 18%)" }}>
-            <Seg dark size="sm" label="รอบ" value={range ? ("" as Round) : round} set={(v) => { setRange(null); setRound(v) }} disabled={loading} items={tabs.map((t) => [t.round, t.label, t.disabled])} />
-            <Seg dark size="sm" label="ประเภทรถ" value={owner} set={setOwner} items={[["all", "ทุกประเภท"], ["company", "บริษัท"], ["partner", "ร่วม"]]} />
-            <Seg dark size="sm" label="ขนาดโม่" value={size} set={setSize} items={[["all", "ML+MS"], ["ML", "ML"], ["MS", "MS"]]} />
-            <span className="ml-auto text-[11.5px] text-white/70" style={NUM}>{periodText}{prevTotals ? ` · ▲▼ และ "เดิม" = เทียบ ${prevTotals.label}` : ""}</span>
-          </div>
           {ready && series && (
-            <div className="grid gap-px bg-(--dash-grid) @[1500px]:grid-cols-3">
+            <div className="grid gap-px bg-(--dash-grid) @[1400px]:grid-cols-[5fr_5fr_6fr]">
               <TargetCards rev={gauge.rev} q={gauge.q} groups={fleetGroups} perDay={perDay} budget={!!fromBudget} onFocus={pickFocus} prev={prevTotals} />
               <StatusStrip stats={stats} a={warn} prev={prevStatus} onFocus={pickFocus} />
             </div>
@@ -506,16 +515,17 @@ export default function Page() {
 
         {ready && series && (
           <>
-            {/* row 1 against target · row 2 day status, one trend per status with the day's change on it (user 7/12 and 10/12/69)
-                · row 3 fleet › plant table */}
+            {/* HR's MANPOWER REPORT grid (user 14/12/69): target 1:2:1 · what is short 2:1:1 · then the full-width tables */}
             <DataNote lines={notes} />
-            <div className="grid grid-flow-row-dense gap-3 md:grid-cols-2 xl:grid-cols-4">
+            <div className="grid grid-flow-row-dense gap-3 @[760px]:grid-cols-2 @[1240px]:grid-cols-4">
+              <FleetTargetTile groups={fleetGroups} />
+              <TrendTile points={series.points} avg={series.avg} />
+              <SizeTile groups={fleetGroups} bands={bands} />
+              <ParetoTile groups={fleetGroups} onPick={(r) => { setFleet(r.fleet); setPlant(r.plant ?? "") }} />
               <TodoTile todo={todo.data} failed={todo.failed} items={todoOpen} moved={todoMine.length - todoOpen.length} onOpen={openPlate} />
+              <OffTile rows={offRows} />
               <SituationTile items={fleetSituation(fleetGroups)} period={range && shown ? `${ddmm(shown.from)}–${ddmm(shown.to)}` : tab?.label ?? "ช่วงที่เลือก"} />
-              <FleetBars groups={fleetGroups} />
-              <Distribution bands={bands} />
               <PlantTile rows={plantRows(fleetGroups)} />
-              <StatusChart points={series.points} avg={series.avg} />
               <FleetOverview groups={fleetGroups} />
             </div>
           </>
@@ -524,7 +534,7 @@ export default function Page() {
         {ready && (
           <section id="vehicles" aria-labelledby="t-vehicles" className={`${CARD} flex scroll-mt-4 flex-col overflow-hidden`}>
             <div className="flex flex-wrap items-center gap-2 px-2.5 py-1.5 text-white" style={{ background: TONE.head }}>
-              <h2 id="t-vehicles" className="text-[12.5px] font-bold"><span className="opacity-80">4.1</span> รายคัน</h2>
+              <h2 id="t-vehicles" className="text-[12.5px] font-bold"><span className="opacity-80">4.4</span> รายคัน</h2>
               <span className="text-[11.5px] text-white/70" style={NUM}>{fmtNum(rows.length)} คัน</span>
               <span className="flex-1" />
               <button type="button" onClick={exportXlsx} disabled={loading || !rows.length} className={`${HEAD_BTN} !h-7`} title="ดาวน์โหลดตารางตามตัวกรอง"><Download className="size-3.5" />Excel</button>

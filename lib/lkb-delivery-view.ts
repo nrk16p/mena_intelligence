@@ -223,3 +223,53 @@ export function fleetSituation(groups: FleetGroup[]): FleetSit[] {
   return groups.flatMap((g) => g.rows.filter((r) => r.trucks > 0).map((r) => read(r, `${g.size}|${r.fleet}`, short(r.fleet), g.size, r.fleet === NO_TARGET, r.plants ?? [])))
     .sort((a, b) => Number(a.parked) - Number(b.parked))
 }
+
+// ── the one-page tiles (user 14/12/69: the layout of HR's MANPOWER REPORT) ──
+export type GapRow = { key: string; name: string; fleet: string; plant: string | null; size: "ML" | "MS"; trucks: number; gap: number; pct: number; cum: number }
+/**
+ * Revenue still missing against the per-truck targets, biggest first, with the running share of all that is missing.
+ * Rows at target, and rows whose tickets or prices are not in yet, have no gap to show. `rest` = rows past `top`.
+ */
+export function gapPareto(groups: FleetGroup[], by: "fleet" | "plant", top = 10): { rows: GapRow[]; total: number; of: number; rest: number } {
+  const all = groups.flatMap((g) => g.rows.filter((f) => f.fleet !== NO_TARGET).flatMap((f) => (by === "fleet" ? [{ r: f, plant: null as string | null }] : (f.plants ?? []).map((r) => ({ r, plant: r.fleet as string | null })))
+    .filter(({ r }) => r.revT > r.rev && !waitOf(r, true))
+    .map(({ r, plant }) => ({ key: `${g.size}|${f.fleet}|${plant ?? ""}`, name: plant ?? `${short(f.fleet)} ${g.size}`, fleet: f.fleet, plant, size: g.size, trucks: r.trucks, gap: r.revT - r.rev, pct: r.rev / r.revT }))))
+    .sort((a, b) => b.gap - a.gap)
+  const total = all.reduce((s, x) => s + x.gap, 0)
+  let run = 0
+  return { total, of: all.length, rest: Math.max(0, all.length - top), rows: all.slice(0, top).map((x) => ({ ...x, cum: (run += x.gap) / total })) }
+}
+
+/** why a truck did not run, ซ่อม split by its ATMS code (user 14/12/69: "แยกเป็นสาเหตุ … แยกสถานะ B/BA") */
+export type OffCause = "BA" | "B" | "RO" | "S" | "L" | "I" | "N"
+export const OFF_CAUSES: { k: OffCause; label: string; hint: string }[] = [
+  { k: "BA", label: "ซ่อม BA", hint: "ซ่อม มีพจส.ประจำ" }, { k: "B", label: "ซ่อม B", hint: "ซ่อม ไม่มีพจส.ประจำ" }, { k: "RO", label: "บำรุงรักษา/อุบัติเหตุ", hint: "PM, BY, อ" },
+  { k: "S", label: "รอสรรหา", hint: "รอสรรหาคนขับ" }, { k: "L", label: "ลา", hint: "คนขับลา" }, { k: "I", label: "ว่าง OP", hint: "ว่างรองาน" }, { k: "N", label: "ไม่ลงสถานะ", hint: "ยังไม่ลงสถานะใน ATMS" },
+]
+/** the causes in three groups people talk about (user 14/12/69: "ทำให้ดูง่าย จัดกลุ่มสถานะได้") */
+export type OffGroup = "repair" | "driver" | "idle"
+export const OFF_GROUPS: { k: OffGroup; label: string; causes: OffCause[] }[] = [
+  { k: "repair", label: "ซ่อม", causes: ["BA", "B", "RO"] },
+  { k: "driver", label: "ไม่มีคนขับ", causes: ["L", "S"] },
+  { k: "idle", label: "ว่าง / ไม่ลงสถานะ", causes: ["I", "N"] },
+]
+export const offIn = (r: Pick<OffRow, "by">, g: OffGroup) => OFF_GROUPS.find((x) => x.k === g)!.causes.reduce((s, c) => s + r.by[c], 0)
+export type OffRow = { key: string; name: string; trucks: number; total: number; own: number; by: Record<OffCause, number> }
+/** trucks a day that did not run, per fleet and cause; `own` = what delivery fixes itself (ว่าง OP, ลา, ไม่ลงสถานะ).
+ *  A truck parked for repair with no fleet is ยานยนต์'s whatever its letter says, as in `read`.
+ *  Counted from the same day letters as the status strip, so the rows add up to it. `days` = days in the period */
+export function offByFleet<T extends Pick<RoundDoc, "seq" | "rep"> & { fleet?: RoundDoc["fleet"] }>(trucks: T[], days: number, name: (t: T) => string): OffRow[] {
+  const m = new Map<string, OffRow>()
+  for (const t of trucks) {
+    const k = name(t)
+    const r = m.get(k) ?? m.set(k, { key: k, name: k, trucks: 0, total: 0, own: 0, by: { BA: 0, B: 0, RO: 0, S: 0, L: 0, I: 0, N: 0 } }).get(k)!
+    r.trucks++
+    if (days) [...(t.seq ?? "")].forEach((c, i) => {
+      const cause = c === "R" ? (t.rep?.[i] === "A" ? "BA" : t.rep?.[i] === "B" ? "B" : "RO") : c
+      if (!(cause in r.by)) return
+      r.by[cause as OffCause] += 1 / days; r.total += 1 / days
+      if ("LIN".includes(c) && t.fleet !== NO_TARGET) r.own += 1 / days
+    })
+  }
+  return [...m.values()].filter((r) => r.total > 0).sort((a, b) => b.total - a.total)
+}

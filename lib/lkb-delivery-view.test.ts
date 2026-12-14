@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { alerts, inFocus, latestStatus, fleetSituation, lookAt, plantRows, statusStats } from "./lkb-delivery-view"
+import { OFF_GROUPS, offIn, gapPareto, offByFleet, alerts, inFocus, latestStatus, fleetSituation, lookAt, plantRows, statusStats } from "./lkb-delivery-view"
+import { NO_TARGET, withRepair } from "./lkb-delivery"
 import type { FleetGroup, FleetRow } from "./lkb-delivery"
 import type { RoundDoc, StatusPoint } from "./lkb-delivery"
 
@@ -134,5 +135,32 @@ describe("plant view and situation", () => {
     expect(f.at(-1)!.own).toEqual([])
     expect(f.at(-1)!.follow[0].dept).toBe("ยานยนต์")
     expect(lookAt(parked)).toBe("จอดซ่อม (ยานยนต์)")
+  })
+})
+
+describe("one-page tiles", () => {
+  const row = (fleet: string, rev: number, revT: number, extra = {}) => ({ fleet, trucks: 2, rev, revT, trips: 10, unpriced: 0, ...extra })
+  const groups = [{ size: "ML", label: "", total: row("รวม", 0, 0), rows: [
+    { ...row("A", 100, 400), plants: [row("p1", 90, 100), row("p2", 10, 300)] },
+    { ...row("B", 120, 100), plants: [row("p3", 120, 100)] },
+    { ...row("C", 0, 500, { trips: 0 }), plants: [row("p4", 0, 500, { trips: 0 })] },
+  ] }] as unknown as Parameters<typeof gapPareto>[0]
+  it("ranks the revenue gap and leaves out rows at target or with no ticket", () => {
+    const g = gapPareto(groups, "plant")
+    expect(g.rows.map((r) => [r.name, r.gap])).toEqual([["p2", 290], ["p1", 10]])
+    expect(g.total).toBe(300)
+    expect(g.rows[1].cum).toBeCloseTo(1)
+    expect(gapPareto(groups, "fleet").rows.map((r) => r.gap)).toEqual([300])
+    expect(gapPareto(groups, "plant", 1)).toMatchObject({ of: 2, rest: 1 })
+  })
+  it("splits trucks not running by cause, B and BA apart, and counts what delivery fixes itself", () => {
+    const r = offByFleet([{ seq: "WRLI" }, { seq: "SNWW" }, { seq: "RRWR", rep: "BA-A" }], 4, () => "A")[0]
+    expect(r).toMatchObject({ trucks: 3, total: 2, own: 0.75, by: { BA: 0.5, B: 0.25, RO: 0.25, S: 0.25, L: 0.25, I: 0.25, N: 0.25 } })
+    expect(OFF_GROUPS.map((g) => offIn(r, g.k))).toEqual([1, 0.5, 0.5])
+    expect(offByFleet([{ seq: "IINN", fleet: NO_TARGET }], 4, () => "P")[0]).toMatchObject({ own: 0, total: 1 })
+  })
+  it("lines the repair code up with the day letters", () => {
+    const t = { level: "truck", plate: "1", start: "2026-12-01", seq: "WRRRR" } as RoundDoc
+    expect(withRepair([t], [{ plate: "1", date: "2026-12-02", status: "B" }, { plate: "1", date: "2026-12-03", status: "BA มีพจส." }, { plate: "1", date: "2026-12-04", status: "BY" }])[0].rep).toBe("-BAOO")
   })
 })

@@ -7,7 +7,7 @@
  * Colours come from `dash.css`, never from the app theme.
  */
 import { createContext, useContext, useState, type ReactNode } from "react"
-import { ArrowDownRight, ArrowUpRight, BarChart3, Maximize2, Minus, Table2, X } from "lucide-react"
+import { ArrowDownRight, ArrowUpRight, BarChart3, Lightbulb, Maximize2, Minus, Table2, X } from "lucide-react"
 import { ResponsiveContainer } from "recharts"
 
 export const NUMS = { fontVariantNumeric: "tabular-nums" } as const
@@ -59,7 +59,7 @@ export function DashCard({ no, title, tone = "force", sub, action, legend, table
   const [own, setOwn] = useState<{ view: View; stamp: number } | null>(null)
   const [focus, setFocus] = useState<View | null>(null)
   const view: View = table ? (own && own.stamp === page.stamp ? own.view : page.view) : "chart"
-  const span = full ? "md:col-span-2 xl:col-span-4" : wide ? "md:col-span-2" : ""
+  const span = full ? "@[760px]:col-span-2 @[1240px]:col-span-4" : wide ? "@[760px]:col-span-2" : ""
   const name = no ? `${no} ${title}` : title
   const body = (v: View) => (v === "table" && table ? <SimpleTable {...table} /> : (
     <div className="flex h-full flex-col gap-2 px-3 pt-2.5 pb-2.5">
@@ -140,7 +140,7 @@ export function KpiGroup({ tone, items }: { tone: Tone; items: Kpi[] }) {
             <span className={`flex min-h-8 flex-1 items-center justify-center px-1.5 py-1 text-[11.5px] font-bold leading-tight ${x.accent ? "text-[#a7f3d0]" : "text-white"} ${x.onClick ? "group-hover:underline group-hover:underline-offset-2" : ""}`} style={{ background: TONE[tone] }}>
               {x.label}{x.onClick ? " ›" : ""}
             </span>
-            <span className="flex flex-col items-center justify-center bg-(--mp-kpi) px-2 py-1.5" style={NUMS}>
+            <span className="flex flex-col items-center justify-center bg-(--mp-kpi) px-1 py-1.5" style={NUMS}>
               <span className={`whitespace-nowrap text-[20px] font-bold leading-none ${x.warn ? "text-(--s2)" : "text-(--mp-kpi-ink)"}`}>{x.value}</span>
               <span className={`mt-0.5 min-h-[14px] whitespace-nowrap text-[10.5px] font-semibold ${x.sub?.bad ? "text-(--dash-bad)" : "text-(--mp-c1)"}`}>{x.sub?.text ?? ""}</span>
             </span>
@@ -180,8 +180,19 @@ export function DashTabs<T extends string>({ tabs, value, onChange }: { tabs: { 
   )
 }
 
+/** the one sentence a tile opens with, read from its own numbers (HR's MANPOWER REPORT) */
+export function Insight({ children }: { children: ReactNode }) {
+  return (
+    <p className="flex items-start gap-2 rounded-lg border border-(--dash-ring) bg-(--dash-sunken) px-2.5 py-1.5 text-[12px] leading-relaxed text-(--dash-ink-2)" style={NUMS}>
+      <Lightbulb size={14} strokeWidth={2} aria-hidden className="mt-[3px] flex-none text-(--s2)" /><span className="min-w-0">{children}</span>
+    </p>
+  )
+}
+export const Hot = ({ children }: { children: ReactNode }) => <b className="text-(--s2)">{children}</b>
+
 export function ChartFrame({ height, children }: { height: number; children: React.ReactElement }) {
-  return <div style={{ height }} className="w-full min-w-0"><ResponsiveContainer width="100%" height="100%">{children}</ResponsiveContainer></div>
+  // at least `height`, taller when the tiles beside it are
+  return <div style={{ minHeight: height }} className="relative w-full min-w-0 flex-1"><div className="absolute inset-0"><ResponsiveContainer width="100%" height="100%">{children}</ResponsiveContainer></div></div>
 }
 
 export function ChartLegend({ items }: { items: { label: string; color: string; dashed?: boolean }[] }) {

@@ -157,7 +157,7 @@ export function TargetCards({ rev, q, groups, perDay, budget, onFocus, prev }: {
   const [rv, qq, tr, dy] = cards
   const short = (c: TargetCardData, unit: string): Cell => ({
     label: c.p == null || c.gap > 0 ? `ขาด${c.label}` : `${c.label}เกินเป้า`, value: c.p == null ? "–" : c.gapTxt(Math.abs(c.gap)).replace(` ${unit}`, ""), warn: c.p != null && c.gap > 0,
-    sub: { text: c.main.replace(/ (บาท|คิว|เที่ยว|คัน·วัน)$/, "").replace("ทำได้ ", "").replace(/ \/ เป้า(งบ)? /, " / ") }, title: `${c.main} · ${c.per}`, onClick: c.link ? () => onFocus(c.link!.focus) : undefined,
+    sub: { text: c.main.replace(/ (บาท|คิว|เที่ยว|คัน·วัน)$/, "").replace(/^.* \/ /, "") }, title: `${c.main} · ${c.per}`, onClick: c.link ? () => onFocus(c.link!.focus) : undefined,
   })
   return (
     <>
@@ -185,7 +185,7 @@ export function StatusStrip({ stats, a, prev, onFocus }: { stats: StatusStat[]; 
   const av = (k: string) => s[k]?.avg ?? 0
   /** more trucks off the road than last month = bad; `up` flips it for the running share */
   const was = (now: number, before: number | null, fmt: (v: number) => string, up = false) =>
-    before == null || !prev ? undefined : { text: `เดิม ${fmt(before)}`, bad: up ? now < before : now > before }
+    before == null || !prev ? undefined : { text: `เดือนก่อน ${fmt(before)}`, bad: up ? now < before : now > before }
   const pv = (k: string) => (ps && pTotal ? ps[k]?.avg ?? 0 : null)
   const run = total ? av("W") / total : null
   return (

@@ -3,7 +3,6 @@
 import { CartesianGrid, LabelList, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 import { STATUS_LINES, ddmm, fmtNum, type StatusPoint } from "@/lib/lkb-delivery"
 import { STATUS_HEX } from "./ui"
-import { ChartLegend, DashCard } from "./dash"
 import { useChartHover } from "./use-chart-hover"
 
 /**
@@ -32,7 +31,6 @@ const trendLabels = (v: number[]) => (
 )
 // the page's own series colours (dash.css), not the shared hexes
 const LINES = STATUS_LINES.map((l) => ({ ...l, color: STATUS_HEX[l.k] }))
-const RUN = LINES[0]
 const OFF = LINES.slice(1)
 const GRID = "grid grid-cols-[76px_44px_minmax(0,1fr)_72px] gap-2"
 const NO_TIP = <Tooltip content={() => null} cursor={false} isAnimationActive={false} />
@@ -54,11 +52,9 @@ function MinMax({ v, avg, max, color }: { v: [number, number]; avg: number; max:
   )
 }
 
-export function StatusChart({ points, avg }: { points: StatusPoint[]; avg: Record<string, number> }) {
-  const last = points[points.length - 1]
-  const trucks = last ? STATUS_LINES.reduce((s, l) => s + last[l.k], 0) : 0
+/** รถที่ไม่ได้วิ่ง รายวัน: the total on its own scale, then one trend per reason on a shared scale. ▲▼ = change from the day before */
+export function ReasonRows({ points, avg }: { points: StatusPoint[]; avg: Record<string, number> }) {
   const offAvg = OFF.reduce((s, l) => s + (avg[l.k] ?? 0), 0)
-  const share = trucks ? (avg[RUN.k] ?? 0) / trucks : 0
   // one scale for every reason so a taller hill really is more trucks
   const offMax = Math.max(1, ...points.flatMap((p) => OFF.map((l) => p[l.k] ?? 0)))
   const range = (k: string): [number, number] => {
@@ -73,119 +69,68 @@ export function StatusChart({ points, avg }: { points: StatusPoint[]; avg: Recor
   const val = (k: string) => (h.point ? h.point[k] ?? 0 : avg[k] ?? 0)
   const offVal = h.point ? OFF.reduce((t, l) => t + (h.point![l.k] ?? 0), 0) : offAvg
   const cursor = h.date ? <ReferenceLine x={h.date} stroke="currentColor" strokeOpacity={0.35} /> : null
-  if (!points.length) return <div className="rounded-xl border border-(--dash-ring) bg-(--dash-surface) py-16 md:col-span-2 xl:col-span-4 text-center text-[12.5px] text-(--dash-mut)">ยังไม่มีสถานะรายวัน (รอคำนวณรอบถัดไป)</div>
-  const wrap = "text-[12px]"
-  const day = (d: string) => ddmm(d)
   return (
-    <>
-      <DashCard no="2.1" tone="move" wide title="วิ่งงาน เทียบ ไม่ได้วิ่ง · รายวัน" sub={`${fmtNum(trucks)} คัน · เส้นประ = ค่าเฉลี่ยของช่วง · แต่ละแถวใช้สเกลของตัวเอง`}
-        legend={<ChartLegend items={[{ label: RUN.label, color: RUN.color }, { label: "ไม่ได้วิ่ง", color: OFF_COLOR }]} />}
-        table={{ columns: [{ label: "วันที่" }, { label: "วิ่งงาน", num: true }, { label: "ไม่ได้วิ่ง", num: true }], rows: [...points].reverse().map((p, i) => [day(p.date), p[RUN.k] ?? 0, offDay[points.length - 1 - i]]) }}>
-        <div className={wrap} style={{ fontVariantNumeric: "tabular-nums" }}>
-          <div className={`${GRID} text-[10px] text-(--dash-mut)`}>
-            <span /><span className={`text-right ${h.date ? "font-medium text-(--dash-ink-2)" : ""}`}>{h.date ? ddmm(h.date) : "เฉลี่ย"}</span><span /><span className="text-right">ต่ำ–สูง</span>
-          </div>
-          <div className={`${GRID} items-center`}>
-            <span className="flex flex-col">
-              <span className="flex items-center gap-1.5 text-(--dash-ink-2)">
-                <span className="inline-block h-0.5 w-3 rounded" style={{ background: RUN.color }} />{RUN.label}
+    <div className="text-[12px]" style={{ fontVariantNumeric: "tabular-nums" }}>
+      <div className={`${GRID} text-[10px] text-(--dash-mut)`}>
+        <span /><span className={`text-right ${h.date ? "font-medium text-(--dash-ink-2)" : ""}`}>{h.date ? ddmm(h.date) : "เฉลี่ย"}</span><span /><span className="text-right">ต่ำ–สูง</span>
+      </div>
+      <div className={`${GRID} items-center border-b border-(--dash-grid) pb-1`}>
+        <span className="flex items-center gap-1.5 text-(--dash-ink-2)">
+          <span className="inline-block h-0.5 w-3 rounded" style={{ background: OFF_COLOR }} />ไม่ได้วิ่ง
+        </span>
+        <span className="text-right text-[15px] font-semibold">{fmtNum(offVal, h.point ? 0 : 1)}</span>
+        <div className="h-[64px]">
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={offPoints} {...h.bind} margin={{ top: 16, right: 4, bottom: 6, left: 10 }}>
+              <CartesianGrid vertical={false} stroke="currentColor" strokeOpacity={0.08} />
+              <XAxis dataKey="date" hide />
+              <YAxis hide domain={[(lo: number) => Math.floor(lo * 0.95), (hi: number) => Math.ceil(hi * 1.03)]} />
+              {NO_TIP}
+              {cursor}
+              <ReferenceLine y={offAvg} stroke={OFF_COLOR} strokeDasharray="4 4" strokeOpacity={0.6} />
+              <Line type="linear" dataKey="off" stroke={OFF_COLOR} strokeWidth={2} dot={{ r: 2 }} isAnimationActive={false}>{trendLabels(offDay)}</Line>
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+        <MinMax v={offRange} avg={offAvg} max={Math.max(offRange[1], 1)} color={OFF_COLOR} />
+      </div>
+      <div className="divide-y divide-(--dash-grid)">
+        {[...OFF].sort((x, y) => (avg[y.k] ?? 0) - (avg[x.k] ?? 0)).map((l) => {
+          const r = range(l.k)
+          const none = !r[1]
+          return (
+            <div key={l.k} className={`${GRID} items-center py-1`}>
+              <span className={`flex items-center gap-1.5 truncate ${none ? "text-(--dash-mut)" : "text-(--dash-ink-2)"}`}>
+                <span className="inline-block size-2 shrink-0 rounded-sm" style={{ background: none ? "var(--dash-axis)" : l.color }} />{l.label}
               </span>
-              <span className="text-[11px] text-(--dash-mut)">{(share * 100).toFixed(1)}% ของรถ</span>
-            </span>
-            <span className="text-right text-[15px] font-semibold text-(--s1)">{fmtNum(val(RUN.k), h.point ? 0 : 1)}</span>
-            <div className="h-[90px]">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={points} {...h.bind} margin={{ top: 6, right: 2, bottom: 6, left: 2 }}>
-                  <CartesianGrid vertical={false} stroke="currentColor" strokeOpacity={0.08} />
-                  <XAxis dataKey="date" hide />
-                  <YAxis hide domain={[(lo: number) => Math.floor(lo * 0.98), (hi: number) => Math.ceil(hi * 1.01)]} />
-                  {NO_TIP}
-                  {cursor}
-                  <ReferenceLine y={avg[RUN.k]} stroke={RUN.color} strokeDasharray="4 4" strokeOpacity={0.6} />
-                  <Line type="linear" dataKey={RUN.k} stroke={RUN.color} strokeWidth={2} dot={points.length <= 7} isAnimationActive={false} />
-                </LineChart>
-              </ResponsiveContainer>
+              <span className={`text-right ${none ? "text-(--dash-mut)" : "font-semibold"}`}>{fmtNum(val(l.k), h.point ? 0 : 1)}</span>
+              <div className="h-[46px]">
+                {none ? <div className="mt-[20px] border-t border-dashed border-(--dash-ring)" /> : (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart data={points} {...h.bind} margin={{ top: 16, right: 4, bottom: 3, left: 10 }}>
+                      <XAxis dataKey="date" hide />
+                      <YAxis hide domain={[0, offMax]} />
+                      {NO_TIP}
+                      {cursor}
+                      <Line type="linear" dataKey={l.k} stroke={l.color} strokeWidth={2} dot={{ r: 2 }} isAnimationActive={false}>{trendLabels(points.map((p) => p[l.k] ?? 0))}</Line>
+                    </LineChart>
+                  </ResponsiveContainer>
+                )}
+              </div>
+              {none ? <span /> : <MinMax v={r} avg={avg[l.k] ?? 0} max={offMax} color={l.color} />}
             </div>
-            <MinMax v={range(RUN.k)} avg={avg[RUN.k] ?? 0} max={trucks} color={RUN.color} />
-          </div>
-
-          <div className={`${GRID} mt-2 items-center border-t border-(--dash-grid) pt-2`}>
-            <span className="flex items-center gap-1.5 text-(--dash-ink-2)">
-              <span className="inline-block h-0.5 w-3 rounded" style={{ background: OFF_COLOR }} />ไม่ได้วิ่ง
-            </span>
-            <span className="text-right text-[15px] font-semibold">{fmtNum(offVal, h.point ? 0 : 1)}</span>
-            <div className="h-[64px]">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={offPoints} {...h.bind} margin={{ top: 16, right: 4, bottom: 6, left: 10 }}>
-                  <CartesianGrid vertical={false} stroke="currentColor" strokeOpacity={0.08} />
-                  <XAxis dataKey="date" hide />
-                  <YAxis hide domain={[(lo: number) => Math.floor(lo * 0.95), (hi: number) => Math.ceil(hi * 1.03)]} />
-                  {NO_TIP}
-                  {cursor}
-                  <ReferenceLine y={offAvg} stroke={OFF_COLOR} strokeDasharray="4 4" strokeOpacity={0.6} />
-                  <Line type="linear" dataKey="off" stroke={OFF_COLOR} strokeWidth={2} dot={{ r: 2 }} isAnimationActive={false}>{trendLabels(offDay)}</Line>
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-            <MinMax v={offRange} avg={offAvg} max={Math.max(offRange[1], 1)} color={OFF_COLOR} />
-          </div>
-          <div className={`${GRID} mt-0.5 text-[10px] text-(--dash-mut)`}>
-            <span>คัน/วัน</span><span />
-            <span className="flex justify-between px-0.5">
-              <span>{ddmm(points[0].date)}</span>
-              {points.length > 2 && <span>{ddmm(points[Math.floor(points.length / 2)].date)}</span>}
-              <span>{ddmm(points[points.length - 1].date)}</span>
-            </span>
-            <span />
-          </div>
-        </div>
-      </DashCard>
-      <DashCard no="2.2" tone="move" wide title="ไม่ได้วิ่ง แยกสาเหตุ · รายวัน" sub="▲ = เพิ่มจากวันก่อน กี่คัน · ▼ = ลดลง · ทุกสาเหตุใช้สเกลเดียวกัน"
-        legend={<ChartLegend items={OFF.map((l) => ({ label: l.label, color: l.color }))} />}
-        table={{ columns: [{ label: "วันที่" }, ...OFF.map((l) => ({ label: l.label, num: true }))], rows: [...points].reverse().map((p) => [day(p.date), ...OFF.map((l) => p[l.k] ?? 0)]) }}>
-        <div className={wrap} style={{ fontVariantNumeric: "tabular-nums" }}>
-          <div className={`${GRID} text-[10px] text-(--dash-mut)`}>
-            <span /><span className={`text-right ${h.date ? "font-medium text-(--dash-ink-2)" : ""}`}>{h.date ? ddmm(h.date) : "เฉลี่ย"}</span><span /><span className="text-right">ต่ำ–สูง</span>
-          </div>
-          <div className="divide-y divide-(--dash-grid)">
-            {[...OFF].sort((x, y) => (avg[y.k] ?? 0) - (avg[x.k] ?? 0)).map((l) => {
-              const r = range(l.k)
-              const none = !r[1]
-              return (
-                <div key={l.k} className={`${GRID} items-center py-1`}>
-                  <span className={`flex items-center gap-1.5 truncate ${none ? "text-(--dash-mut)" : "text-(--dash-ink-2)"}`}>
-                    <span className="inline-block size-2 shrink-0 rounded-sm" style={{ background: none ? "var(--dash-axis)" : l.color }} />{l.label}
-                  </span>
-                  <span className={`text-right ${none ? "text-(--dash-mut)" : "font-semibold"}`}>{fmtNum(val(l.k), h.point ? 0 : 1)}</span>
-                  <div className="h-[46px]">
-                    {none ? <div className="mt-[20px] border-t border-dashed border-(--dash-ring)" /> : (
-                      <ResponsiveContainer width="100%" height="100%">
-                        <LineChart data={points} {...h.bind} margin={{ top: 16, right: 4, bottom: 3, left: 10 }}>
-                          <XAxis dataKey="date" hide />
-                          <YAxis hide domain={[0, offMax]} />
-                          {NO_TIP}
-                          {cursor}
-                          <Line type="linear" dataKey={l.k} stroke={l.color} strokeWidth={2} dot={{ r: 2 }} isAnimationActive={false}>{trendLabels(points.map((p) => p[l.k] ?? 0))}</Line>
-                        </LineChart>
-                      </ResponsiveContainer>
-                    )}
-                  </div>
-                  {none ? <span /> : <MinMax v={r} avg={avg[l.k] ?? 0} max={offMax} color={l.color} />}
-                </div>
-              )
-            })}
-          </div>
-          <div className={`${GRID} mt-0.5 text-[10px] text-(--dash-mut)`}>
-            <span>คัน/วัน</span><span />
-            <span className="flex justify-between px-0.5">
-              <span>{ddmm(points[0].date)}</span>
-              {points.length > 2 && <span>{ddmm(points[Math.floor(points.length / 2)].date)}</span>}
-              <span>{ddmm(points[points.length - 1].date)}</span>
-            </span>
-            <span />
-          </div>
-        </div>
-      </DashCard>
-    </>
+          )
+        })}
+      </div>
+      <div className={`${GRID} mt-0.5 text-[10px] text-(--dash-mut)`}>
+        <span>คัน/วัน</span><span />
+        <span className="flex justify-between px-0.5">
+          <span>{ddmm(points[0].date)}</span>
+          {points.length > 2 && <span>{ddmm(points[Math.floor(points.length / 2)].date)}</span>}
+          <span>{ddmm(points[points.length - 1].date)}</span>
+        </span>
+        <span />
+      </div>
+    </div>
   )
 }

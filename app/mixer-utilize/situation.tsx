@@ -42,7 +42,7 @@ export function SituationTile({ items, period }: { items: FleetSit[]; period: st
   const done = items.filter((x) => !x.parked && !x.why.length).length
   const all = items.filter((x) => x.plants.length).map((x) => x.key), allOpen = all.length > 0 && all.every((k) => open.has(k))
   return (
-    <DashCard no="1.1" tone="head" full title={`สถานการณ์รายฟลีท · ${period}`}
+    <DashCard no="4.1" tone="head" full title={`สถานการณ์รายฟลีท · ${period}`}
       action={<button type="button" onClick={() => setOpen(allOpen ? new Set() : new Set(all))} className="h-6 cursor-pointer rounded-md bg-white/10 px-2 text-[11.5px] text-white ring-1 ring-white/20 ring-inset hover:bg-white/20">{allOpen ? "หุบทุกฟลีท" : "เปิดทุกแพล้นท์"}</button>}
       sub={`${fmtNum(items.length)} ฟลีท · ถึงเป้าครบ ${fmtNum(done)} ฟลีท · กดชื่อฟลีทเพื่อดูรายแพล้นท์ · ใต้ % = เฉลี่ยต่อคัน ทำได้ / เป้า และเฉลี่ยต่อคันต่อวันวิ่ง · เปลี่ยนรอบที่แถบบนแล้วช่องนี้คิดใหม่ตามรอบนั้น · อ่านตามกติกา: ตั๋วยังไม่เข้าหรือยังไม่ลงราคา → รถที่วิ่ง 3 วันขึ้นไปแต่ไม่มีตั๋ว (ไม่นับในค่าต่อวัน) → เที่ยวต่อคันต่อวันวิ่งต่ำกว่า ${TRIPS_PER_DAY} เกิน 10% → วันทำงานที่ขาดแยกสาเหตุ`}>
       <div className="-mx-3 -mt-2.5 max-h-[620px] overflow-auto">
@@ -144,7 +144,7 @@ function Pair({ a, t, p, fmt }: { a: number | null; t: number | null; p: number 
 export function PlantTile({ rows }: { rows: PlantRow[] }) {
   const n = rows.filter((r) => r.tripsDay != null && r.tripsDay < TRIPS_PER_DAY * 0.9).length
   return (
-    <DashCard no="1.4" tone="gap" full title="ภาพรวมรายแพล้นท์ · เฉลี่ยต่อคันเทียบเป้า"
+    <DashCard no="4.2" tone="head" full title="ภาพรวมรายแพล้นท์ · เฉลี่ยต่อคันเทียบเป้า"
       sub={`${fmtNum(rows.length)} แพล้นท์ เรียงจากเที่ยวต่อคันต่อวันวิ่งน้อยสุด · ${fmtNum(n)} แพล้นท์ต่ำกว่าเป้า ${TRIPS_PER_DAY} เที่ยวเกิน 10% · ตัวเลขคู่ = ทำได้ / เป้า ต่อคัน ในช่วงที่เลือก`}>
       <div className="-mx-3 -mt-2.5 max-h-[440px] overflow-auto">
         <table className="w-full border-collapse text-[12.5px]" style={NUMS}>
