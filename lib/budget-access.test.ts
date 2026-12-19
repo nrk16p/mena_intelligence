@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { budgetBranches, budgetScope, canCheckPr, canSeeBranch, resolveBranch, snapshotForViewer } from "./budget-access"
+import { budgetBranches, budgetScope, canCheckPr, canEditOwners, canSeeBranch, resolveBranch, snapshotForViewer } from "./budget-access"
 
 describe("budgetBranches", () => {
   it("budget sees both branches", () => {
@@ -85,5 +85,19 @@ describe("canCheckPr", () => {
     expect(canCheckPr(["budget_vs_sb"], false)).toBe(false)
     expect(canCheckPr(["budget"], false)).toBe(false)
     expect(canCheckPr(["budget_vs_sb"], true)).toBe(false)
+  })
+})
+
+describe("canEditOwners", () => {
+  it("lets the BI team with ศลบ and the ศลบ VS team edit the owner list", () => {
+    expect(canEditOwners(["budget"], true)).toBe(true)
+    expect(canEditOwners(["budget_vs_lb"], false)).toBe(true)
+    expect(canEditOwners(["maintenance", "budget_vs_lb", "vehicle"], false)).toBe(true)
+  })
+  it("keeps everyone else read-only", () => {
+    expect(canEditOwners(["budget"], false)).toBe(false)
+    expect(canEditOwners(["budget_vs_sb"], false)).toBe(false)
+    expect(canEditOwners(["budget_vs_sb"], true)).toBe(false)
+    expect(canEditOwners(["maintenance"], false)).toBe(false)
   })
 })

@@ -15,12 +15,13 @@ import VsDocs, { type VsLines } from "./VsDocs"
 const NOBODY = "ยังไม่มีคนดูแล"
 const cellOf = (r: FleetPivotRow): Cell => sumCell([r.cats.ซ่อม])
 
-export default function VsPivot({ cells, month, bi, lines, closed, truckNos }: { cells: FleetCellIn[] | undefined; month: string; bi: boolean; lines: VsLines; closed: boolean; truckNos?: Record<string, string> }) {
+export default function VsPivot({ cells, month, lines, closed, truckNos }: { cells: FleetCellIn[] | undefined; month: string; lines: VsLines; closed: boolean; truckNos?: Record<string, string> }) {
   const [pick, setPick] = useState<{ nick: string | null; fleet?: string } | null>(null)
   const rows = useMemo(() => fleetPivot(cells ?? [], fleetBudget as FleetBudgetFile, month, false, ["ML", "MS"]), [cells, month])
   const [saved, setSaved] = useState<Owner[] | null>(null)
   const [draft, setDraft] = useState<Owner[]>([])
   const [meta, setMeta] = useState<{ source: string; updatedAt: string | null; warn?: string }>({ source: "default", updatedAt: null })
+  const [canEdit, setCanEdit] = useState(false)
   const [load, setLoad] = useState<"loading" | "ok" | "error">("loading")
   const [loadErr, setLoadErr] = useState("")
   const [saving, setSaving] = useState(false)
@@ -37,7 +38,7 @@ export default function VsPivot({ cells, month, bi, lines, closed, truckNos }: {
       .then((j) => {
         if (!alive) return
         const list = (j.owners as Owner[]).map((o) => ({ nick: o.nick, fleets: [...o.fleets] }))
-        setSaved(list); setDraft(list); setMeta({ source: j.source, updatedAt: j.updatedAt, warn: j.warn }); setLoad("ok")
+        setSaved(list); setDraft(list); setMeta({ source: j.source, updatedAt: j.updatedAt, warn: j.warn }); setCanEdit(j.canEdit === true); setLoad("ok")
       })
       .catch((e) => { if (alive) { setLoadErr(e instanceof Error ? e.message : ""); setLoad("error") } })
     return () => { alive = false }
@@ -92,7 +93,7 @@ export default function VsPivot({ cells, month, bi, lines, closed, truckNos }: {
 
   return (
     <div className="grid gap-3">
-      {bi && <OwnerEditor draft={draft} saved={saved ?? []} rows={rows} source={meta.source} warn={meta.warn} when={when} saving={saving} msg={msg}
+      {canEdit && <OwnerEditor draft={draft} saved={saved ?? []} rows={rows} source={meta.source} warn={meta.warn} when={when} saving={saving} msg={msg}
         onRename={rename} onRemove={remove} onAdd={add} onMove={move} onReset={() => { setDraft(saved ?? []); setMsg(null) }} onSave={save} />}
 
       <div role="radiogroup" aria-label="ดูรายการเอกสารของ" className="flex flex-wrap items-center gap-2">

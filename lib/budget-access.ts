@@ -33,6 +33,14 @@ export function canCheckPr(allowedGroups: readonly string[], bi: boolean): boole
   return bi ? canSeeBranch(allowedGroups, "ศลบ") : allowedGroups.includes("budget_vs_lb")
 }
 
+/**
+ * แก้รายชื่อผู้ดูแลฟลีท (ตาม VS, ศลบ only): the BI team with ศลบ access, and the ศลบ VS team themselves
+ * (user 19/12/69, so คุณเค้ก and the others can keep their own list). Other `budget` users only read it.
+ */
+export function canEditOwners(allowedGroups: readonly string[], bi: boolean): boolean {
+  return bi ? canSeeBranch(allowedGroups, "ศลบ") : allowedGroups.includes("budget_vs_lb")
+}
+
 export function canSeeBranch(allowedGroups: readonly string[], branch: string): boolean {
   return (budgetBranches(allowedGroups) as string[]).includes(branch)
 }

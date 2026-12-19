@@ -259,7 +259,7 @@ export default function BudgetControlPage() {
           )}
           {tab === "overview" && bi && shown === "fleet" && <FleetPivot cells={data.by_fleet} month={data.month} groupIds={BRANCH_GROUPS[data.branch] ?? ["ML", "MS"]} />}
           {tab === "overview" && shown === "vs" && (
-            <VsPivot cells={data.by_fleet} month={data.month} bi={bi} closed={closedNext !== null}
+            <VsPivot cells={data.by_fleet} month={data.month} closed={closedNext !== null}
               lines={{ wd: data.wd_lines, dd: data.dd_open_lines, approved: data.approved_prs, pending: data.pending_prs }} truckNos={data.truck_nos} />
           )}
           {tab === "overview" && <TierLegend />}
