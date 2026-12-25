@@ -1,10 +1,11 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
+import { RefreshCw } from "lucide-react"
 import fleetBudget from "./fleet-budget-2569.json"
-import { FragmentRows, PivotHead, PivotLine, sumCell, type Cell } from "./PivotLine"
+import { FragmentRows, NoFleetBudgetYear, PivotHead, PivotLine, sumCell, type Cell } from "./PivotLine"
 import { fleetPivot, type FleetBudgetFile, type FleetCellIn, type FleetPivotRow } from "@/lib/budget-check"
-import { ownerOf } from "@/lib/fleet-owners"
+import { OWNERS, ownerOf } from "@/lib/fleet-owners"
 import { OwnerEditor, type Owner } from "./OwnerEditor"
 import VsDocs, { type VsLines } from "./VsDocs"
 
@@ -14,6 +15,8 @@ import VsDocs, { type VsLines } from "./VsDocs"
 // Click a person or a fleet: VsDocs below lists every document behind its WD / DD / PR อนุมัติ / PR รออนุมัติ (user 3/12/69).
 const NOBODY = "ยังไม่มีคนดูแล"
 const cellOf = (r: FleetPivotRow): Cell => sumCell([r.cats.ซ่อม])
+/** Starting list from lib/fleet-owners, used read-only when the saved list can't be loaded. */
+const fallbackOwners = (): Owner[] => OWNERS.map((o) => ({ nick: o.nick, fleets: [...o.fleets] }))
 
 export default function VsPivot({ cells, month, lines, closed, truckNos }: { cells: FleetCellIn[] | undefined; month: string; lines: VsLines; closed: boolean; truckNos?: Record<string, string> }) {
   const [pick, setPick] = useState<{ nick: string | null; fleet?: string } | null>(null)
@@ -23,7 +26,7 @@ export default function VsPivot({ cells, month, lines, closed, truckNos }: { cel
   const [meta, setMeta] = useState<{ source: string; updatedAt: string | null; warn?: string }>({ source: "default", updatedAt: null })
   const [canEdit, setCanEdit] = useState(false)
   const [load, setLoad] = useState<"loading" | "ok" | "error">("loading")
-  const [loadErr, setLoadErr] = useState("")
+  const [ownersTry, setOwnersTry] = useState(0)
   const [saving, setSaving] = useState(false)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
 
@@ -32,7 +35,7 @@ export default function VsPivot({ cells, month, lines, closed, truckNos }: { cel
     fetch("/api/budget-control/fleet-owners", { cache: "no-store" })
       .then(async (r) => {
         const j = await r.json().catch(() => null)
-        if (!j?.success) throw new Error(`${r.status} ${j?.error ?? ""}`.trim())
+        if (!r.ok || !j?.success) throw new Error(`${r.status} ${j?.error ?? ""}`.trim())
         return j
       })
       .then((j) => {
@@ -40,15 +43,28 @@ export default function VsPivot({ cells, month, lines, closed, truckNos }: { cel
         const list = (j.owners as Owner[]).map((o) => ({ nick: o.nick, fleets: [...o.fleets] }))
         setSaved(list); setDraft(list); setMeta({ source: j.source, updatedAt: j.updatedAt, warn: j.warn }); setCanEdit(j.canEdit === true); setLoad("ok")
       })
-      .catch((e) => { if (alive) { setLoadErr(e instanceof Error ? e.message : ""); setLoad("error") } })
+      .catch(() => {
+        // the money table and documents don't need the saved list: show them with the starting list, read-only
+        if (!alive) return
+        const list = fallbackOwners()
+        setSaved(list); setDraft(list); setMeta({ source: "default", updatedAt: null }); setCanEdit(false); setLoad("error")
+      })
     return () => { alive = false }
-  }, [])
+  }, [ownersTry])
+
+  // unsaved owner edits: warn before the tab closes or reloads
+  const dirty = saved !== null && JSON.stringify(saved) !== JSON.stringify(draft)
+  useEffect(() => {
+    if (!dirty) return
+    const onLeave = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = "" }
+    window.addEventListener("beforeunload", onLeave)
+    return () => window.removeEventListener("beforeunload", onLeave)
+  }, [dirty])
 
   if (!cells) {
     return <p className="rounded-xl border border-gray-200 bg-white p-4 text-[14px] text-gray-700 dark:border-white/8 dark:bg-[#0d0f18] dark:text-gray-300">ยอดรายฟลีทยังไม่พร้อม รอรอบคำนวณถัดไป (ทุกชั่วโมง 07:25–20:25)</p>
   }
   if (load === "loading") return <div aria-busy="true" className="h-80 animate-pulse rounded-xl bg-gray-100 motion-reduce:animate-none dark:bg-white/5" />
-  if (load === "error") return <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-[14px] text-red-800 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-200">โหลดรายชื่อผู้ดูแลไม่ได้ ลองรีเฟรชหน้าอีกครั้ง{loadErr && <span className="ml-1 text-[12px] opacity-70">({loadErr})</span>}</p>
 
   const move = (atms: string, to: number | null) => {
     setMsg(null)
@@ -93,6 +109,14 @@ export default function VsPivot({ cells, month, lines, closed, truckNos }: { cel
 
   return (
     <div className="grid gap-3">
+      <NoFleetBudgetYear month={month} fileYear={(fleetBudget as FleetBudgetFile).year} />
+      {load === "error" && (
+        <p role="status" className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-900 dark:border-amber-800/50 dark:bg-amber-950/40 dark:text-amber-200">
+          โหลดรายชื่อผู้ดูแลล่าสุดไม่ได้ ใช้รายชื่อตั้งต้นไปก่อน
+          <button type="button" onClick={() => { setLoad("loading"); setOwnersTry((n) => n + 1) }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 px-2.5 py-1 text-[12px] dark:border-amber-700"><RefreshCw size={12} aria-hidden="true" /> ลองอีกครั้ง</button>
+        </p>
+      )}
       {canEdit && <OwnerEditor draft={draft} saved={saved ?? []} rows={rows} source={meta.source} warn={meta.warn} when={when} saving={saving} msg={msg}
         onRename={rename} onRemove={remove} onAdd={add} onMove={move} onReset={() => { setDraft(saved ?? []); setMsg(null) }} onSave={save} />}
 
@@ -111,8 +135,8 @@ export default function VsPivot({ cells, month, lines, closed, truckNos }: { cel
       </div>
 
       <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white dark:border-white/8 dark:bg-[#0d0f18]">
-        <table className="w-full min-w-[1200px] border-collapse text-[14px]">
-          <caption className="px-3.5 py-2 text-left text-[13px] text-gray-500 dark:text-gray-400">ซ่อม/อะไหล่ เท่านั้น ไม่รวม PM และยาง</caption>
+        <table className="w-full min-w-[960px] border-collapse text-[14px]">
+          <caption className="px-3 py-2 text-left text-[13px] text-gray-500 dark:text-gray-400">ซ่อม/อะไหล่ เท่านั้น ไม่รวม PM และยาง</caption>
           <PivotHead first="ฟลีท" />
           <tbody>
             {groups.map((g) => (
@@ -132,7 +156,7 @@ export default function VsPivot({ cells, month, lines, closed, truckNos }: { cel
         </table>
       </div>
 
-      {sel && <VsDocs title={sel.title} fleets={sel.fleets} lines={lines} closed={closed} month={month} truckNos={truckNos} />}
+      {sel && <VsDocs key={`${sel.key}|${sel.fleet ?? ""}`} title={sel.title} fleets={sel.fleets} lines={lines} closed={closed} month={month} truckNos={truckNos} />}
     </div>
   )
 }

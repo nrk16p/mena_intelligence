@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { checkPr, checkPrFleet, closeOut, docKind, isClosedMonth, laggingSources, fleetBudgetFor, fleetLabel, fleetPivot, hasFleetTotals, itemCategory, isStockPlate, normPlate, remarkLine, usageTier, type PrDoc, type Snapshot } from "./budget-check"
+import { checkPr, checkPrFleet, closeOut, docKind, expectedRunAt, isClosedMonth, isSnapshotStale, laggingSources, loadErrorText, fleetBudgetFor, fleetLabel, fleetPivot, hasFleetTotals, itemCategory, isStockPlate, normPlate, remarkLine, usageTier, type PrDoc, type Snapshot } from "./budget-check"
 
 const snap = (over: Partial<Snapshot> = {}): Snapshot => ({
   month: "2026-11",
@@ -304,5 +304,38 @@ describe("closed month (user 2/12/69: คงเหลือ = งบ − WD, wha
     const file = { year: 2026, groups: [{ id: "ML", trucks: 1, repair: Array(12).fill(1000), pm: Array(12).fill(0), tyre: Array(12).fill(0), fleets: [{ fleet: "Asia", trucks: 1, repair_share: 1 }] }] }
     const c = fleetPivot([closeOut({ group: "ML|บริษัท", fleet: "Asia", category: "ซ่อม" as const, wd: 600, dd_open: 100, pr_open: 50, pr_carry: 25, pr_pending: 5 })], file, "2026-11")[0].cats.ซ่อม
     expect(c).toMatchObject({ budget: 1000, wd: 600, dd: 0, pr: 0, pend: 0, carry: 0, out: 175 })
+  })
+})
+
+describe("snapshot freshness (job runs HH:25, 07:25–20:25 Bangkok)", () => {
+  const at = (bkk: string) => new Date(`${bkk}+07:00`)
+  it("finds the last scheduled run", () => {
+    expect(expectedRunAt(at("2026-12-25T10:00:00")).toISOString()).toBe(at("2026-12-25T09:25:00").toISOString())
+    expect(expectedRunAt(at("2026-12-25T07:25:00")).toISOString()).toBe(at("2026-12-25T07:25:00").toISOString())
+    expect(expectedRunAt(at("2026-12-25T07:24:00")).toISOString()).toBe(at("2026-12-24T20:25:00").toISOString())
+    expect(expectedRunAt(at("2026-12-25T23:30:00")).toISOString()).toBe(at("2026-12-25T20:25:00").toISOString())
+    expect(expectedRunAt(at("2027-01-01T03:00:00")).toISOString()).toBe(at("2026-12-31T20:25:00").toISOString())
+  })
+  it("the night gap is not stale", () => {
+    const last = at("2026-12-24T20:27:00")
+    expect(isSnapshotStale(last, 0.8, at("2026-12-24T23:59:00"))).toBe(false)
+    expect(isSnapshotStale(last, 0.8, at("2026-12-25T07:00:00"))).toBe(false)
+    expect(isSnapshotStale(last, 0.8, at("2026-12-25T08:00:00"))).toBe(false) // 07:25 run may still be late
+    expect(isSnapshotStale(last, 0.8, at("2026-12-25T08:30:00"))).toBe(true) // 07:25 run never landed
+  })
+  it("daytime: one missed run is fine, two is stale; closed months never stale", () => {
+    expect(isSnapshotStale(at("2026-12-25T08:27:00"), 0.8, at("2026-12-25T10:00:00"))).toBe(false)
+    expect(isSnapshotStale(at("2026-12-25T07:27:00"), 0.8, at("2026-12-25T10:00:00"))).toBe(true)
+    expect(isSnapshotStale(at("2026-12-20T07:27:00"), 1, at("2026-12-25T10:00:00"))).toBe(false)
+    expect(isSnapshotStale(null, 0.8, at("2026-12-25T10:00:00"))).toBe(true)
+  })
+})
+
+describe("loadErrorText", () => {
+  it("never shows a raw parser error", () => {
+    expect(loadErrorText(502, null)).toBe("เซิร์ฟเวอร์ไม่ตอบ ลองใหม่อีกครั้ง")
+    expect(loadErrorText(200, null)).toBe("เซิร์ฟเวอร์ไม่ตอบ ลองใหม่อีกครั้ง")
+    expect(loadErrorText(403, { error: "Forbidden" })).toBe("ไม่มีสิทธิ์ดูข้อมูลนี้ ติดต่อทีม BI")
+    expect(loadErrorText(400, { error: "เดือนไม่ถูกต้อง" })).toBe("เดือนไม่ถูกต้อง")
   })
 })

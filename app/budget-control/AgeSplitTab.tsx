@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react"
 import { ChevronRight, RefreshCw } from "lucide-react"
-import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
+import { CartesianGrid, LabelList, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
+import { loadErrorText } from "@/lib/budget-check"
 
 // ── Doc shape (written by mena-backend-services job `budget-age-split`) ──
 type AgeSplitRow = {
@@ -54,10 +55,13 @@ export default function AgeSplitTab({ branch }: { branch: string }) {
   useEffect(() => {
     let alive = true
     fetch(`/api/budget-control/age-split?branch=${encodeURIComponent(branch)}`, { cache: "no-store" })
-      .then((r) => r.json())
+      .then(async (r) => {
+        const j = await r.json().catch(() => null)
+        if (!r.ok || !j?.success) throw new Error(loadErrorText(r.status, j))
+        return j
+      })
       .then((j) => {
         if (!alive) return
-        if (!j.success) throw new Error(j.error || "โหลดข้อมูลไม่สำเร็จ")
         setDoc(j.data)
         setState("ok")
       })
@@ -241,6 +245,9 @@ function Rows({ children }: { children: React.ReactNode }) {
   return <>{children}</>
 }
 
+/** data label on each point (readable without the tooltip): 123k, or the plain number under 1,000 */
+const perTruckLabel = (v: unknown) => (typeof v !== "number" ? "" : v >= 1000 ? `${Math.round(v / 1000)}k` : String(v))
+
 function PerTruckChart({ rows }: { rows: AgeSplitRow[] }) {
   const data = BANDS.map((b) => {
     const p: Record<string, string | number | null> = { band: `${b} ปี` }
@@ -257,16 +264,24 @@ function PerTruckChart({ rows }: { rows: AgeSplitRow[] }) {
       <p className="mb-3 text-[13px] text-gray-500 dark:text-gray-400">ค่าซ่อมย้อนหลัง ÷ คัน-เดือนที่วิ่ง × 12</p>
       <div className="h-64">
         <ResponsiveContainer width="100%" height="100%">
-          <LineChart data={data} margin={{ top: 8, right: 16, bottom: 0, left: 8 }}>
+          <LineChart data={data} margin={{ top: 24, right: 24, bottom: 0, left: 8 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="currentColor" className="text-gray-200 dark:text-white/10" />
             <XAxis dataKey="band" tick={{ fontSize: 12, fill: "currentColor" }} className="text-gray-600 dark:text-gray-400" />
             <YAxis tickFormatter={(v: number) => (v >= 1000 ? `${Math.round(v / 1000)}k` : String(v))} tick={{ fontSize: 12, fill: "currentColor" }} className="text-gray-600 dark:text-gray-400" width={48} />
             <Tooltip formatter={(v) => (typeof v === "number" ? fmt(v) : "—")} />
             <Legend wrapperStyle={{ fontSize: 12 }} />
-            <Line type="monotone" dataKey="ML" stroke="#10B981" strokeWidth={2} dot={{ r: 3 }} connectNulls />
-            <Line type="monotone" dataKey="MS" stroke="#3B82F6" strokeWidth={2} dot={{ r: 3 }} connectNulls />
-            {rows.some((r) => r.fleet.startsWith("TR-")) && <Line type="monotone" dataKey="Trailer" stroke="#F59E0B" strokeWidth={2} dot={{ r: 3 }} connectNulls />}
-            {rows.some((r) => r.fleet.startsWith("BOX-")) && <Line type="monotone" dataKey="ตู้เย็น" stroke="#A78BFA" strokeWidth={2} dot={{ r: 3 }} connectNulls />}
+            <Line type="monotone" dataKey="ML" stroke="#10B981" strokeWidth={2} dot={{ r: 3 }} connectNulls>
+              <LabelList dataKey="ML" position="top" formatter={perTruckLabel} fontSize={11} fill="#10B981" />
+            </Line>
+            <Line type="monotone" dataKey="MS" stroke="#3B82F6" strokeWidth={2} dot={{ r: 3 }} connectNulls>
+              <LabelList dataKey="MS" position="top" formatter={perTruckLabel} fontSize={11} fill="#3B82F6" />
+            </Line>
+            {rows.some((r) => r.fleet.startsWith("TR-")) && <Line type="monotone" dataKey="Trailer" stroke="#F59E0B" strokeWidth={2} dot={{ r: 3 }} connectNulls>
+              <LabelList dataKey="Trailer" position="top" formatter={perTruckLabel} fontSize={11} fill="#F59E0B" />
+            </Line>}
+            {rows.some((r) => r.fleet.startsWith("BOX-")) && <Line type="monotone" dataKey="ตู้เย็น" stroke="#A78BFA" strokeWidth={2} dot={{ r: 3 }} connectNulls>
+              <LabelList dataKey="ตู้เย็น" position="top" formatter={perTruckLabel} fontSize={11} fill="#A78BFA" />
+            </Line>}
           </LineChart>
         </ResponsiveContainer>
       </div>

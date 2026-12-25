@@ -13,8 +13,8 @@ export type Cell = { budget: number; wd: number; dd: number; pr: number; pend: n
 /** Label of the next month ("ธ.ค. 69") when the page shows a closed month, else null. */
 export const ClosedMonth = createContext<string | null>(null)
 
-export const TH = "px-3.5 py-2.5 text-right font-semibold"
-const TD = "px-3.5 py-2 text-right"
+export const TH = "px-2.5 py-2.5 text-right font-semibold"
+const TD = "px-2.5 py-2 text-right"
 const neg = (v: number) => (v < 0 ? "text-red-700 dark:text-red-400" : "")
 const fmt = (n: number) => (n < 0 ? "−" : "") + Math.abs(Math.round(n)).toLocaleString("en-US")
 
@@ -27,7 +27,7 @@ export function PivotHead({ first, remainTip }: { first: string; remainTip?: str
   return (
     <thead>
       <tr className="bg-gray-50 text-[12px] text-gray-600 dark:bg-white/3 dark:text-gray-400">
-        <th scope="col" className="px-3.5 py-2.5 text-left font-semibold">{first}</th>
+        <th scope="col" className="px-3 py-2.5 text-left font-semibold">{first}</th>
         <th scope="col" className={TH}>งบ</th>
         <th scope="col" className={TH}>ตัดจ่ายแล้ว (WD)</th>
         {next === null ? (
@@ -74,7 +74,7 @@ export function PivotLine({ label, c, kind, open, onToggle, extra }: {
           : "border-t border-gray-100 dark:border-white/5"
   return (
     <tr className={`${rowCls} hover:bg-gray-50 dark:hover:bg-white/5`}>
-      <th scope="row" className={`px-3.5 py-1.5 text-left ${kind === "child" ? "pl-11 font-normal text-gray-600 dark:text-gray-300" : ""}`}>
+      <th scope="row" className={`px-3 py-1.5 text-left ${kind === "child" ? "pl-11 font-normal text-gray-600 dark:text-gray-300" : ""}`}>
         <span className="inline-flex flex-wrap items-center gap-2">
           {onToggle ? (
             <button type="button" onClick={onToggle} aria-expanded={open} className="inline-flex min-h-[32px] items-center gap-1.5">
@@ -104,6 +104,17 @@ export function PivotLine({ label, c, kind, open, onToggle, extra }: {
       )}
       <td className={TD}><UsageMeter pct={pct} /></td>
     </tr>
+  )
+}
+
+/** ตามฟลีท / ตาม VS: the per-fleet budget file covers one year only. Say so instead of showing "—" with no reason. */
+export function NoFleetBudgetYear({ month, fileYear }: { month: string; fileYear: number }) {
+  const y = Number(month.slice(0, 4))
+  if (!y || y === fileYear) return null
+  return (
+    <p role="note" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-900 dark:border-amber-800/50 dark:bg-amber-950/40 dark:text-amber-200">
+      ยังไม่มีงบรายฟลีทปี {y + 543} ยอดใช้จ่ายยังดูได้ แต่ช่องงบ คงเหลือ และใช้ไป จะเป็น — จนกว่าจะตั้งงบ
+    </p>
   )
 }
 

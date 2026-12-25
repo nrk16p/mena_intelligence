@@ -3,7 +3,7 @@
 import Link from "next/link"
 import { useSession } from "next-auth/react"
 import { isBiUser } from "@/lib/bi"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { ChevronLeft, ChevronRight, RefreshCw } from "lucide-react"
 import AgeSplitTab from "./AgeSplitTab"
 import CheckTab from "./CheckTab"
@@ -11,12 +11,12 @@ import FleetBudgetTab from "./FleetBudgetTab"
 import TirePmTab, { YtdTitle } from "./TirePmTab"
 import type { Ytd } from "@/lib/budget-ytd"
 import fleetBudget from "./fleet-budget-2569.json"
-import { ClosedMonth, FragmentRows, PivotHead, PivotLine, sumCell, type Cell } from "./PivotLine"
+import { ClosedMonth, FragmentRows, NoFleetBudgetYear, PivotHead, PivotLine, sumCell, type Cell } from "./PivotLine"
 import { TIER, TierLegend } from "./UsageMeter"
 import VsPivot from "./VsPivot"
 import type { WdLine } from "./VsDocs"
 import PrListTab, { type ApprovedPr } from "./PrListTab"
-import { CATEGORIES, LAG_MAX_H, closeOut, fleetPivot, isClosedMonth, lagH, laggingSources, usageTier, type FleetBudgetFile, type FleetCellIn } from "@/lib/budget-check"
+import { CATEGORIES, LAG_MAX_H, closeOut, fleetPivot, isClosedMonth, isSnapshotStale, lagH, laggingSources, loadErrorText, usageTier, type FleetBudgetFile, type FleetCellIn } from "@/lib/budget-check"
 import type { Branch } from "@/lib/budget-access"
 
 const BRANCH_LABEL: Record<Branch, string> = { ศลบ: "ลาดกระบัง · ศลบ", สสบ: "สระบุรี · สสบ" }
@@ -102,11 +102,18 @@ export default function BudgetControlPage() {
   const [srcOpen, setSrcOpen] = useState(false)
   const [reload, setReload] = useState(0)
   const [ytd, setYtd] = useState<Ytd | null>(null)
-  // the morning LINE post links to ?view=vs (user 3/12/69): open straight on ตาม VS
+  // VS team lands on ตาม VS once; after that their own pick stays while they step through months
+  const landed = useRef(false)
+  const srcRef = useRef<HTMLDivElement>(null)
+  // source popover: Escape or a click outside closes it
   useEffect(() => {
-    const v = new URLSearchParams(window.location.search).get("view")
-    if (v === "vs" || v === "fleet" || v === "group") setView(v)
-  }, [])
+    if (!srcOpen) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setSrcOpen(false) }
+    const onDown = (e: PointerEvent) => { if (srcRef.current && !srcRef.current.contains(e.target as Node)) setSrcOpen(false) }
+    document.addEventListener("keydown", onKey)
+    document.addEventListener("pointerdown", onDown)
+    return () => { document.removeEventListener("keydown", onKey); document.removeEventListener("pointerdown", onDown) }
+  }, [srcOpen])
 
   useEffect(() => {
     let alive = true
@@ -114,14 +121,23 @@ export default function BudgetControlPage() {
     if (branch) q.set("branch", branch)
     if (month) q.set("month", month)
     fetch(`/api/budget-control?${q}`, { cache: "no-store" })
-      .then((r) => r.json())
+      .then(async (r) => {
+        const j = await r.json().catch(() => null)
+        if (!r.ok || !j?.success) throw new Error(loadErrorText(r.status, j))
+        return j
+      })
       .then((j) => {
         if (!alive) return
-        if (!j.success) throw new Error(j.error || "โหลดข้อมูลไม่สำเร็จ")
         setMonths(j.months ?? [])
         setBranches(j.branches ?? [])
         setScope(j.scope === "vs" ? "vs" : "all")
-        if (j.scope === "vs" && j.branch === "ศลบ") setView((v) => (v === "group" ? "vs" : v)) // VS team lands on their own view
+        if (!landed.current) {
+          // the morning LINE post links to ?view=vs (user 3/12/69): open straight on ตาม VS
+          const v = new URLSearchParams(window.location.search).get("view")
+          if (v === "vs" || v === "fleet" || v === "group") setView(v)
+          else if (j.scope === "vs" && j.branch === "ศลบ") setView("vs") // VS team lands on their own view
+          landed.current = true
+        }
         setCanCheck(j.canCheck === true)
         // no snapshot for this month yet (e.g. the 1st before 07:25): show the newest one instead
         if (!j.data && j.months?.length && !j.months.includes(month)) { setMonth(j.months[0]); return }
@@ -136,7 +152,8 @@ export default function BudgetControlPage() {
   const computed = bkk(data?.computed_at ?? null)
   const activeBranch = branch ?? (data?.branch as Branch | undefined) ?? null
   const shown = view === "vs" && data?.branch !== "ศลบ" ? "group" : view // ทีม VS ดูแลแค่ ML / MS ลาดกระบัง
-  const stale = data && data.pace < 1 && ageH(computed) > 2
+  // stale = a scheduled run is missing (not just "old"): the job is idle 20:25–07:25, so night hours don't count
+  const stale = data && isSnapshotStale(computed, data.pace)
   const lagging = data ? laggingSources(data) : []
   const closedNext = data && isClosedMonth(data.month) ? monthLabel(nextMonth(data.month)) : null
   const today = computed && dayTime(computed).split(" ")[0] === dayTime(new Date()).split(" ")[0] && ageH(computed) < 24
@@ -169,12 +186,12 @@ export default function BudgetControlPage() {
         </div>
         <div className="flex items-center gap-2">
           <span id="bc-month-label" className="text-[12px] text-gray-500 dark:text-gray-400">เดือน</span>
-          <MonthStepper value={data?.month ?? month} months={months.length ? months : data ? [data.month] : []} onChange={(m) => { setState("loading"); setMonth(m) }} />
+          <MonthStepper value={state === "ok" ? (data?.month ?? month) : month} months={months.length ? months : data ? [data.month] : []} onChange={(m) => { setState("loading"); setMonth(m) }} />
         </div>
         <div className="flex-1" />
         {data && (
-          <div className="relative">
-            <button type="button" onClick={() => setSrcOpen((o) => !o)} aria-expanded={srcOpen}
+          <div ref={srcRef} className="relative">
+            <button type="button" onClick={() => setSrcOpen((o) => !o)} aria-expanded={srcOpen} aria-haspopup="dialog" aria-controls="bc-sources"
               className="inline-flex min-h-[38px] items-center gap-2 rounded-full border border-gray-200 bg-white px-4 text-[13px] text-gray-700 dark:border-white/10 dark:bg-[#0d0f18] dark:text-gray-300">
               <span aria-hidden="true" className={`h-2 w-2 rounded-full ${stale || lagging.length ? "bg-amber-500" : "bg-emerald-500"}`} />
               {stale ? `ข้อมูลค้าง ${Math.floor(ageH(computed))} ชม.` : closedNext ? `ปิดเดือน · คำนวณ ${dayTime(computed)}` : `อัปเดต ${today ? hhmm(computed) : dayTime(computed)}`}
@@ -191,12 +208,14 @@ export default function BudgetControlPage() {
         <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-[14px] text-red-800 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-200">
           โหลดข้อมูลไม่ได้: {error}
           <button type="button" onClick={() => { setState("loading"); setReload((n) => n + 1) }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 px-3 py-1.5 text-[13px] dark:border-red-800"><RefreshCw size={13} /> ลองอีกครั้ง</button>
+            className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 px-3 py-1.5 text-[13px] dark:border-red-800"><RefreshCw size={13} aria-hidden="true" /> ลองอีกครั้ง</button>
+          {canCheck && tab !== "check" && <CheckLink onClick={() => setTab("check")} />}
         </div>
       )}
       {state === "ok" && !data && (
-        <div className="rounded-xl border border-dashed border-gray-300 p-6 text-[14px] text-gray-600 dark:border-white/15 dark:text-gray-400">
-          ยังไม่มีข้อมูล รอ job ควบคุมงบประมาณรันรอบแรก (ทุกชั่วโมง 07:25–20:25)
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-dashed border-gray-300 p-6 text-[14px] text-gray-600 dark:border-white/15 dark:text-gray-400">
+          ยังไม่มีข้อมูลเดือนนี้ รอรอบคำนวณแรก (ทุกชั่วโมง 07:25–20:25)
+          {canCheck && tab !== "check" && <CheckLink onClick={() => setTab("check")} />}
         </div>
       )}
       {state === "ok" && data && (
@@ -267,12 +286,22 @@ export default function BudgetControlPage() {
             pending={data.pending_prs} approved={data.approved_prs} next={closedNext} ytd={ytd} monthLabel={monthLabel} />}
           {tab === "tirepm" && <TierLegend />}
           {tab === "prs" && <PrListTab pending={data.pending_prs} approved={data.approved_prs} groupLabel={(g) => GROUP_LABEL[g] ?? g} next={closedNext} />}
-          {tab === "check" && canCheck && <CheckTab />}
           {tab === "age" && <AgeSplitTab branch={data.branch} />}
           {tab === "fleet" && <FleetBudgetTab />}
         </ClosedMonth.Provider>
       )}
+      {/* kept mounted: checked PRs stay while the month or branch changes, and it works when the snapshot doesn't load */}
+      {canCheck && <div hidden={tab !== "check" || state === "loading"}><CheckTab /></div>}
     </div>
+  )
+}
+
+function CheckLink({ onClick }: { onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick}
+      className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-[13px] text-gray-700 hover:bg-gray-50 dark:border-white/15 dark:bg-[#0d0f18] dark:text-gray-300 dark:hover:bg-white/5">
+      ยังเช็กงบจากเลข PR ได้ <ChevronRight size={13} aria-hidden="true" />
+    </button>
   )
 }
 
@@ -296,14 +325,14 @@ function SourcePanel({ data, computed }: { data: Snapshot; computed: Date | null
       ? ["รับของ (DD)", dayTime(bkk(s.dd_scraped_at)), `ATMS ทุก 1 ชม. · ใบล่าสุดรับ ${dayTime(bkk(s.dd_at))}`, late(s.dd_scraped_at)]
       : ["รับของ (DD) ล่าสุด", dayTime(bkk(s.dd_at)), "ใบรับของใบล่าสุดที่ดึงมาได้", false],
     ["ตัดจ่ายแล้ว (WD)", dayTime(bkk(s.wd_at)), "ATMS stock movement ทุก 1 ชม.", late(s.wd_at)],
-    ["งบ 2569", dayTime(bkk(s.budget_at)), `${s.budget_lines} บรรทัด`, false],
+    [`งบ ${Number(data.month.slice(0, 4)) + 543}`, dayTime(bkk(s.budget_at)), s.budget_lines ? `${s.budget_lines} บรรทัด` : "ยังไม่มีงบเดือนนี้", !s.budget_lines],
     s.daily_to
       ? ["รถบริษัท / รถร่วม", `รถรายวันถึง ${ddmm(s.daily_to)}`, `คนขับ พจร. = รถร่วม ตามวันของแต่ละรายการ · ไม่อยู่ในรายงานใช้ GPM ${s.plates_from ? monthLabel(s.plates_from) : ""}`, false]
       : ["ทะเบียน ML / MS / ร่วม", s.plates_from ? `GPM ${monthLabel(s.plates_from)}` : "—", "เดือนล่าสุดที่มีไฟล์", false],
   ]
   return (
-    <div role="dialog" aria-label="แหล่งข้อมูล"
-      className="absolute right-0 top-12 z-20 w-[min(360px,calc(100vw-32px))] rounded-xl bg-gray-900 p-4 text-[13px] text-gray-100 shadow-xl">
+    <div id="bc-sources" role="dialog" aria-label="แหล่งข้อมูล"
+      className="absolute left-0 top-12 z-20 sm:left-auto sm:right-0 w-[min(360px,calc(100vw-32px))] rounded-xl bg-gray-900 p-4 text-[13px] text-gray-100 shadow-xl">
       <div className="mb-2 flex justify-between gap-3">
         <span className="font-semibold">คำนวณล่าสุด {dayTime(computed)}</span>
         <span className="text-gray-400">ตัดถึง {data.cut.slice(8)}/{data.cut.slice(5, 7)}</span>
@@ -325,6 +354,7 @@ function Summary({ data, next }: { data: Snapshot; next: string | null }) {
   const partner = p.wd + p.dd + p.pr
   const used = c.wd + c.dd + c.pr
   const rem = c.budget - used
+  const noBudget = c.budget === 0 // e.g. next year's KPI sheet not loaded yet: no % to show
   const pct = c.budget ? used / c.budget : 0
   const scale = Math.max(c.budget, used) || 1
   const w = (v: number) => `${(v / scale) * 100}%`
@@ -334,10 +364,10 @@ function Summary({ data, next }: { data: Snapshot; next: string | null }) {
       <div className="flex flex-wrap items-end gap-x-12 gap-y-4">
         <div title={next ? "งบ − ตัดจ่ายแล้ว (WD)" : "งบ − ตัดจ่ายแล้ว − รับของแล้วรอเบิก − PR อนุมัติ (ยังไม่รับของ)"}>
           <p className="text-[13px] text-gray-500 dark:text-gray-400">คงเหลือ · รถบริษัท + รถร่วม {data.branch === "สสบ" ? "เทรลเลอร์ + ตู้เย็น" : "ML+MS"}</p>
-          <p className={`text-[40px] font-bold leading-tight ${rem < 0 ? "text-red-700 dark:text-red-400" : "text-gray-900 dark:text-white"}`}>{fmt(rem)}</p>
+          <p className={`text-[40px] font-bold leading-tight ${noBudget ? "text-gray-400 dark:text-gray-500" : rem < 0 ? "text-red-700 dark:text-red-400" : "text-gray-900 dark:text-white"}`}>{noBudget ? "—" : fmt(rem)}</p>
           <p className="text-[13px] text-gray-600 dark:text-gray-300">
-            ใช้ <strong className={TIER[usageTier(pct * 100)].ink}>{Math.round(pct * 100)}%</strong>
-            {data.pace < 1 && <> · ควรอยู่ {Math.round(data.pace * 100)}%</>}
+            {noBudget ? <strong className="text-amber-700 dark:text-amber-400">ยังไม่มีงบเดือนนี้</strong> : <>ใช้ <strong className={TIER[usageTier(pct * 100)].ink}>{Math.round(pct * 100)}%</strong></>}
+            {!noBudget && data.pace < 1 && <> · ควรอยู่ {Math.round(data.pace * 100)}%</>}
           </p>
         </div>
         <dl className="flex flex-wrap gap-8">
@@ -347,11 +377,11 @@ function Summary({ data, next }: { data: Snapshot; next: string | null }) {
             ["ในนี้รถร่วม", short(partner), `รถร่วมตัดจ่าย ${fmt(p.wd)} · หักจากงบรถบริษัท`, "text-gray-500 dark:text-gray-400"],
             [`ยกไป ${next}`, short(c.out ?? 0), `ค้างตอนสิ้นเดือน ${fmt(c.out ?? 0)} · ไม่หักเดือนนี้`, "text-gray-500 dark:text-gray-400"],
           ] : [
-            ["งบ", short(c.budget), fmt(c.budget), ""],
+            ["งบ", noBudget ? "—" : short(c.budget), noBudget ? "ยังไม่มีงบเดือนนี้" : fmt(c.budget), ""],
             ["ใช้ไป", short(used), `ตัดจ่าย ${fmt(c.wd)} + รับของรอเบิก ${fmt(c.dd)} + PR อนุมัติ ${fmt(c.pr)}`, ""],
             ["ในนี้รถร่วม", short(partner), `รถร่วม: ตัดจ่าย ${fmt(p.wd)} + รับของรอเบิก ${fmt(p.dd)} + PR อนุมัติ ${fmt(p.pr)} · หักจากงบรถบริษัท`, "text-gray-500 dark:text-gray-400"],
             ["PR รออนุมัติ", short(c.pend), fmt(c.pend), "text-amber-700 dark:text-amber-400"],
-            ["ถ้าผ่าน", short(rem - c.pend), fmt(rem - c.pend), rem - c.pend < 0 ? "text-red-700 dark:text-red-400" : ""],
+            ["ถ้าผ่าน", noBudget ? "—" : short(rem - c.pend), noBudget ? "ยังไม่มีงบให้เทียบ" : fmt(rem - c.pend), !noBudget && rem - c.pend < 0 ? "text-red-700 dark:text-red-400" : ""],
           ]).map(([k, v, tip, cls]) => (
             <div key={k} title={tip}>
               <dt className="text-[13px] text-gray-500 dark:text-gray-400">{k}</dt>
@@ -361,11 +391,11 @@ function Summary({ data, next }: { data: Snapshot; next: string | null }) {
         </dl>
       </div>
       <div className="space-y-1.5">
-        <div role="img" aria-label={`ใช้ไป ${Math.round(pct * 100)}% ของงบ`} className="relative flex h-4 overflow-hidden rounded-md bg-gray-100 dark:bg-white/8">
+        <div role="img" aria-label={noBudget ? "ยังไม่มีงบเดือนนี้" : `ใช้ไป ${Math.round(pct * 100)}% ของงบ`} className="relative flex h-4 overflow-hidden rounded-md bg-gray-100 dark:bg-white/8">
           <div style={{ width: w(c.wd) }} className="bg-emerald-800" />
           <div style={{ width: w(c.dd) }} className="border-l-2 border-white bg-emerald-500 dark:border-[#0d0f18]" />
           <div style={{ width: w(c.pr), background: "repeating-linear-gradient(135deg,#2F8F6B 0 3px,#D6EEE4 3px 6px)" }} className="border-l-2 border-white dark:border-[#0d0f18]" />
-          {used > c.budget && <div style={{ left: `${budgetAt}%`, background: "repeating-linear-gradient(45deg,rgba(180,35,24,.85) 0 3px,rgba(255,255,255,.5) 3px 6px)" }} className="absolute inset-y-0 right-0" />}
+          {used > c.budget && !noBudget && <div style={{ left: `${budgetAt}%`, background: "repeating-linear-gradient(45deg,rgba(180,35,24,.85) 0 3px,rgba(255,255,255,.5) 3px 6px)" }} className="absolute inset-y-0 right-0" />}
           <div style={{ left: `calc(${budgetAt}% - 1px)` }} className="absolute inset-y-0 w-[3px] bg-gray-900 dark:bg-white" />
           {data.pace < 1 && <div style={{ left: `${budgetAt * data.pace}%` }} className="absolute inset-y-0 border-l-2 border-dashed border-white" />}
         </div>
@@ -375,7 +405,7 @@ function Summary({ data, next }: { data: Snapshot; next: string | null }) {
           {!next && <Legend style={{ background: "repeating-linear-gradient(135deg,#2F8F6B 0 2px,#D6EEE4 2px 4px)" }}>PR อนุมัติ</Legend>}
           <Legend swatch="bg-gray-900 dark:bg-white" thin>งบ</Legend>
           {data.pace < 1 && <span className="inline-flex items-center gap-1.5"><span className="h-3 border-l-2 border-dashed border-gray-500" />วันนี้</span>}
-          {used > c.budget && <Legend style={{ background: "repeating-linear-gradient(45deg,#B42318 0 2px,#fff 2px 4px)" }}><span className="text-red-700 dark:text-red-400">เกินงบ</span></Legend>}
+          {used > c.budget && !noBudget && <Legend style={{ background: "repeating-linear-gradient(45deg,#B42318 0 2px,#fff 2px 4px)" }}><span className="text-red-700 dark:text-red-400">เกินงบ</span></Legend>}
         </div>
       </div>
     </section>
@@ -397,7 +427,7 @@ function Pivot({ rows }: { rows: PivotRow[] }) {
   const company = groups.filter((g) => g.endsWith("บริษัท"))
   return (
     <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white dark:border-white/8 dark:bg-[#0d0f18]">
-      <table className="w-full min-w-[1200px] border-collapse text-[14px]">
+      <table className="w-full min-w-[960px] border-collapse text-[14px]">
         <PivotHead first="กลุ่ม / ประเภท" remainTip="งบ − ตัดจ่ายแล้ว − รับของแล้วรอเบิก − PR อนุมัติ (รวม PR 3 เดือนก่อนที่ยังไม่รับของ) · เงินแต่ละก้อนอยู่ได้ช่องเดียว (PR → PO → DD → WD) · ไม่นับ PR เข้าสต๊อก และน้ำมันเชื้อเพลิง" />
         <tbody>
           {groups.map((g) => {
@@ -430,9 +460,10 @@ function FleetPivot({ cells, month, groupIds }: { cells: FleetCellIn[] | undefin
   const groups = [...new Set(rows.map((r) => r.groupId))]
   return (
     <div className="grid gap-2">
+      <NoFleetBudgetYear month={month} fileYear={(fleetBudget as FleetBudgetFile).year} />
       <p className="text-[12px] text-gray-500 dark:text-gray-400">งบจากแท็บงบรายฟลีท (ซ่อมปันตามอายุรถ PM กับยางปันตามจำนวนคัน) · วิธีคิดเหมือนตามกลุ่ม</p>
       <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white dark:border-white/8 dark:bg-[#0d0f18]">
-        <table className="w-full min-w-[1200px] border-collapse text-[14px]">
+        <table className="w-full min-w-[960px] border-collapse text-[14px]">
           <PivotHead first="ฟลีท / ประเภท" />
           <tbody>
             {groups.map((g) => {

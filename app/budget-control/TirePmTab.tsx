@@ -45,7 +45,7 @@ export default function TirePmTab({ rows, groupIds, groupName, pending, approved
           <section key={kind} aria-label={kind === "ytd" ? `${cat} สะสมทั้งปี` : cat} className="grid gap-2">
             {kind === "ytd" && ytd && monthLabel ? <YtdTitle ytd={ytd} label={monthLabel} prefix={`${cat} `} /> : <h2 className="text-[16px] font-semibold text-gray-900 dark:text-white">{cat}</h2>}
             <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white dark:border-white/8 dark:bg-[#0d0f18]">
-              <table className="w-full min-w-[1200px] border-collapse text-[14px]">
+              <table className="w-full min-w-[960px] border-collapse text-[14px]">
                 <PivotHead first="กลุ่ม" remainTip="งบ − ตัดจ่ายแล้ว − รับของแล้วรอเบิก − PR อนุมัติ (รวม PR 3 เดือนก่อนที่ยังไม่รับของ) · แถวรวมเอายอดรถร่วมหักจากงบรถบริษัท" />
                 <tbody>
                   {ids.map((g) => (

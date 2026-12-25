@@ -283,6 +283,32 @@ export const LAG_MAX_H = 2
  *  now, so the night gap after the 20:25 run doesn't read as stale. */
 export const lagH = (src: string | null | undefined, computed: string): number | null =>
   src ? (Date.parse(computed) - Date.parse(src)) / 3600_000 : null
+/** The job runs every hour at HH:25 Bangkok time, 07:25–20:25. Latest run that should have happened at or before `now`. */
+export function expectedRunAt(now: Date): Date {
+  const b = new Date(now.getTime() + 7 * 3600_000) // Bangkok wall clock in the UTC fields
+  const mins = b.getUTCHours() * 60 + b.getUTCMinutes()
+  let h = Math.floor((mins - 25) / 60) // last HH:25 at or before now
+  let dayShift = 0
+  if (h < 7) { h = 20; dayShift = -1 } // before 07:25: last night's 20:25
+  else if (h > 20) h = 20
+  return new Date(Date.UTC(b.getUTCFullYear(), b.getUTCMonth(), b.getUTCDate() + dayShift, h, 25) - 7 * 3600_000)
+}
+/** Running month only: stale when the run that should have landed over an hour ago is missing (one late run is fine).
+ *  Counted in run slots, so the night gap 20:25 → 07:25 never reads as stale. 10 min slack for clock drift. */
+export function isSnapshotStale(computed: Date | null, pace: number, now = new Date()): boolean {
+  if (pace >= 1) return false
+  if (!computed) return true
+  return computed.getTime() < expectedRunAt(new Date(now.getTime() - 3600_000)).getTime() - 10 * 60_000
+}
+
+/** Error text for a failed page fetch: what happened and what to do, never a raw parser error. */
+export function loadErrorText(status: number, body: { error?: unknown } | null): string {
+  if (status === 401) return "หมดเวลาเข้าระบบ รีเฟรชหน้าแล้วเข้าสู่ระบบใหม่"
+  if (status === 403) return "ไม่มีสิทธิ์ดูข้อมูลนี้ ติดต่อทีม BI"
+  if (!body || status >= 500) return "เซิร์ฟเวอร์ไม่ตอบ ลองใหม่อีกครั้ง"
+  return typeof body.error === "string" && body.error ? body.error : "โหลดข้อมูลไม่สำเร็จ ลองใหม่อีกครั้ง"
+}
+
 type Freshness = { pace: number; computed_at: string; sources: { pr_at?: string | null; po_at?: string | null; dd_scraped_at?: string | null; wd_at?: string | null } }
 /** Sources over LAG_MAX_H old at compute time, running month only (pace < 1). */
 export function laggingSources(d: Freshness): { name: string; hours: number }[] {

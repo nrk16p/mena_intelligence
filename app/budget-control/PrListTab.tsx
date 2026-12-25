@@ -12,7 +12,7 @@ export type ApprovedPr = { code: string; date: string; plate: string; group: str
 
 const CAT_LABEL: Record<Category, string> = { ซ่อม: "ซ่อม/อะไหล่", PM: "PM", ยาง: "ยาง" }
 const fmt = (n: number) => Math.round(n).toLocaleString("en-US")
-const ddmm = (d: string) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}` : "—")
+const ddmm = (d: string | null) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}` : "—")
 const TH = "px-3 py-2.5 text-left font-semibold"
 const THR = "px-3 py-2.5 text-right font-semibold"
 const TD = "px-3 py-2 text-left"
@@ -23,6 +23,22 @@ const STATUS_TONE: Record<string, string> = {
   รับบางส่วน: "bg-emerald-50 text-emerald-800 ring-emerald-200 dark:bg-emerald-950/30 dark:text-emerald-300 dark:ring-emerald-800/50",
   รับครบ: "bg-emerald-50 text-emerald-800 ring-emerald-200 dark:bg-emerald-950/30 dark:text-emerald-300 dark:ring-emerald-800/50",
 }
+
+const PAGE = 25
+/** ก่อนหน้า / ถัดไป under a long table; hidden when everything fits on one page. */
+function Pager({ page, total, onPage, label }: { page: number; total: number; onPage: (p: number) => void; label: string }) {
+  const pages = Math.ceil(total / PAGE)
+  if (pages <= 1) return null
+  const btn = "min-h-[32px] rounded-lg border border-gray-200 bg-white px-3 text-[13px] text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:text-gray-300 dark:border-white/10 dark:bg-[#0d0f18] dark:text-gray-300 dark:hover:bg-white/5 dark:disabled:text-gray-600"
+  return (
+    <nav aria-label={`หน้า ${label}`} className="flex flex-wrap items-center justify-end gap-2 text-[13px] text-gray-600 dark:text-gray-400">
+      <span>แสดง {page * PAGE + 1}–{Math.min((page + 1) * PAGE, total)} จาก {total}</span>
+      <button type="button" className={btn} disabled={page === 0} onClick={() => onPage(page - 1)}>ก่อนหน้า</button>
+      <button type="button" className={btn} disabled={page >= pages - 1} onClick={() => onPage(page + 1)}>ถัดไป</button>
+    </nav>
+  )
+}
+const slicePage = <T,>(xs: T[], page: number) => xs.slice(page * PAGE, (page + 1) * PAGE)
 
 function Chips<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
   return (
@@ -41,13 +57,19 @@ export default function PrListTab({ pending, approved, groupLabel, next }: {
   const [q, setQ] = useState("")
   const [group, setGroup] = useState("all")
   const [status, setStatus] = useState("all")
+  const [pendPage, setPendPage] = useState(0)
+  const [apprPage, setApprPage] = useState(0)
   const groups = useMemo(() => [...new Set([...(pending ?? []), ...(approved ?? [])].map((p) => p.group))].sort(), [pending, approved])
-  const hit = (p: { code: string; plate: string; requester: string; note: string; group: string }) => {
+  const hit = (p: { code: string; plate: string | null; requester: string | null; note: string | null; group: string }) => {
     const s = q.trim().toLowerCase()
-    return (group === "all" || p.group === group) && (!s || [p.code, p.plate, p.requester, p.note].some((x) => x.toLowerCase().includes(s)))
+    return (group === "all" || p.group === group) && (!s || [p.code, p.plate, p.requester, p.note].some((x) => (x ?? "").toLowerCase().includes(s)))
   }
   const pend = (pending ?? []).filter(hit).sort((a, b) => b.total - a.total)
   const appr = (approved ?? []).filter(hit).filter((p) => status === "all" || (status === "carry" ? p.carry : p.status === status))
+  // a filter change goes back to page 1; clamp if the list got shorter after a reload
+  const pp = Math.min(pendPage, Math.max(Math.ceil(pend.length / PAGE) - 1, 0))
+  const ap = Math.min(apprPage, Math.max(Math.ceil(appr.length / PAGE) - 1, 0))
+  const reset = () => { setPendPage(0); setApprPage(0) }
 
   if (!approved) {
     return <p className="rounded-xl border border-gray-200 bg-white p-4 text-[14px] text-gray-700 dark:border-white/8 dark:bg-[#0d0f18] dark:text-gray-300">รายการ PR ยังไม่พร้อม รอรอบคำนวณถัดไป (ทุกชั่วโมง 07:25–20:25)</p>
@@ -58,10 +80,10 @@ export default function PrListTab({ pending, approved, groupLabel, next }: {
         <label className="relative">
           <span className="sr-only">ค้นหา</span>
           <Search size={14} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="เลข PR · ทะเบียน · ผู้ขอ"
+          <input value={q} onChange={(e) => { setQ(e.target.value); reset() }} placeholder="เลข PR · ทะเบียน · ผู้ขอ"
             className="h-[38px] w-[240px] rounded-xl border border-gray-200 bg-white pl-8 pr-3 text-[13px] dark:border-white/10 dark:bg-[#0d0f18]" />
         </label>
-        {groups.length > 1 && <Chips label="กลุ่ม" value={group} onChange={setGroup} options={[["all", "ทุกกลุ่ม"], ...groups.map((g) => [g, groupLabel(g)] as [string, string])]} />}
+        {groups.length > 1 && <Chips label="กลุ่ม" value={group} onChange={(g) => { setGroup(g); reset() }} options={[["all", "ทุกกลุ่ม"], ...groups.map((g) => [g, groupLabel(g)] as [string, string])]} />}
       </div>
 
       {!next && (
@@ -79,10 +101,10 @@ export default function PrListTab({ pending, approved, groupLabel, next }: {
                 </tr>
               </thead>
               <tbody>
-                {pend.map((p) => (
+                {slicePage(pend, pp).map((p) => (
                   <tr key={p.code} className="border-t border-gray-100 hover:bg-gray-50 dark:border-white/5 dark:hover:bg-white/5">
                     <th scope="row" className={`${TD} font-medium`}>{p.code}</th>
-                    <td className={TD}>{ddmm(p.date)}</td><td className={TD}>{p.plate}</td><td className={TD}>{groupLabel(p.group)}</td>
+                    <td className={TD}>{ddmm(p.date)}</td><td className={TD}>{p.plate || "—"}</td><td className={TD}>{groupLabel(p.group)}</td>
                     <td className={TD}>{CAT_LABEL[p.category] ?? p.category}</td>
                     <td className={`${TDR} font-semibold text-amber-700 dark:text-amber-400`}>{fmt(p.total)}</td>
                     <td className={TD}>
@@ -91,13 +113,14 @@ export default function PrListTab({ pending, approved, groupLabel, next }: {
                       </span>
                     </td>
                     <td className={TD}>{p.requester || "—"}</td>
-                    <td className={`${TD} max-w-[320px] truncate text-gray-600 dark:text-gray-400`} title={p.note}>{p.note || "—"}</td>
+                    <td className={`${TD} max-w-[320px] truncate text-gray-600 dark:text-gray-400`} title={p.note ?? undefined}>{p.note || "—"}</td>
                   </tr>
                 ))}
                 {!pend.length && <tr><td colSpan={9} className="px-3 py-6 text-center text-gray-500 dark:text-gray-400">ไม่มี PR รออนุมัติ</td></tr>}
               </tbody>
             </table>
           </div>
+          <Pager page={pp} total={pend.length} onPage={setPendPage} label="PR รออนุมัติ" />
         </section>
       )}
 
@@ -107,7 +130,7 @@ export default function PrListTab({ pending, approved, groupLabel, next }: {
             {next ? `PR ที่ยังค้างตอนสิ้นเดือน ยกไป ${next}` : "PR อนุมัติ ที่ยังรับของไม่ครบ"}{" "}
             <span className="font-normal text-gray-500 dark:text-gray-400">· {appr.length} ใบ · ค้าง {fmt(appr.reduce((s, p) => s + p.open, 0))}</span>
           </h2>
-          <Chips label="สถานะ" value={status} onChange={setStatus}
+          <Chips label="สถานะ" value={status} onChange={(v) => { setStatus(v); setApprPage(0) }}
             options={[["all", "ทั้งหมด"], ["ไม่มี PO", "ไม่มี PO"], ["ยังไม่รับ", "ยังไม่รับ"], ["รับบางส่วน", "รับบางส่วน"], ["carry", "ยกมาจากเดือนก่อน"]]} />
         </div>
         <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white dark:border-white/8 dark:bg-[#0d0f18]">
@@ -121,10 +144,10 @@ export default function PrListTab({ pending, approved, groupLabel, next }: {
               </tr>
             </thead>
             <tbody>
-              {appr.map((p) => (
+              {slicePage(appr, ap).map((p) => (
                 <tr key={p.code} className="border-t border-gray-100 hover:bg-gray-50 dark:border-white/5 dark:hover:bg-white/5">
-                  <th scope="row" className={`${TD} font-medium`} title={p.note}>{p.code}</th>
-                  <td className={TD}>{ddmm(p.date)}</td><td className={TD}>{p.plate}</td><td className={TD}>{groupLabel(p.group)}</td>
+                  <th scope="row" className={`${TD} font-medium`} title={p.note || undefined}>{p.code}</th>
+                  <td className={TD}>{ddmm(p.date)}</td><td className={TD}>{p.plate || "—"}</td><td className={TD}>{groupLabel(p.group)}</td>
                   <td className={TD}>{CAT_LABEL[p.category] ?? p.category}</td>
                   <td className={TDR}>{fmt(p.total)}</td>
                   <td className={`${TDR} text-gray-600 dark:text-gray-400`}>{p.received ? fmt(p.received) : "—"}</td>
@@ -143,6 +166,7 @@ export default function PrListTab({ pending, approved, groupLabel, next }: {
             </tbody>
           </table>
         </div>
+        <Pager page={ap} total={appr.length} onPage={setApprPage} label="PR อนุมัติ" />
       </section>
     </div>
   )
