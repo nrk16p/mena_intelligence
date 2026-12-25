@@ -52,12 +52,12 @@ export function ageBand(age: number | null): string | null {
 }
 
 // ── helpers ─────────────────────────────────────────────────────────────────
-/** "20/05/2026 20:28" → Date (local midnight). คืน null เมื่อรูปแบบไม่ตรง */
+/** "20/05/2026 20:28" → Date (เที่ยงคืน UTC ของวันนั้น ไม่ขึ้นกับ TZ ของเครื่อง). คืน null เมื่อรูปแบบไม่ตรง */
 export function parseThaiDate(s: string | null | undefined): Date | null {
   const m = (s ?? "").match(/^(\d{2})\/(\d{2})\/(\d{4})/)
   if (!m) return null
   const [, d, mo, y] = m
-  const dt = new Date(Number(y), Number(mo) - 1, Number(d))
+  const dt = new Date(Date.UTC(Number(y), Number(mo) - 1, Number(d)))
   return Number.isNaN(dt.getTime()) ? null : dt
 }
 /** "236,636" → 236636 · ค่าที่อยู่นอกช่วงเลขไมล์ที่เป็นไปได้คืน null */
@@ -72,6 +72,8 @@ function median(xs: number[]): number | null {
   return s.length % 2 ? s[i] : (s[i - 1] + s[i]) / 2
 }
 const pct = (n: number, d: number) => (d > 0 ? (n / d) * 100 : 0)
+/** วันที่ตามเวลาไทย "YYYY-MM-DD" */
+const bkkDate = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(d)
 
 // ── shapes ──────────────────────────────────────────────────────────────────
 export type YearStat = {
@@ -88,7 +90,7 @@ export type IntervalRow = { year: number; pairs: number; kmPairs: number
                             over15k: number; over20k: number; over30k: number }
 export type BasketRow = { year: number; repairType: string; mrs: number; noPartsPct: number
                           avgItems: number; items: Record<string, number>; laborPct: number }
-export type RiskRow = { plate: string; customer: string; age: number | null; mrs: number; pmCount: number
+export type RiskRow = { plate: string; vehicleNo: string; customer: string; age: number | null; mrs: number; pmCount: number
                         lastPm: string | null; daysSince: number | null; kmSince: number | null
                         kmNow: number | null; level: "A" | "B" | "C"; kmSuspect: boolean }
 export type PmMixerPayload = {
@@ -116,7 +118,9 @@ export async function computePmMixer(
   opts: { year: number; monthTo: number; asOf?: Date },
 ): Promise<PmMixerPayload> {
   const { year, monthTo } = opts
-  const asOf = opts.asOf ?? new Date()
+  // ปีที่ผ่านไปแล้ว นับ "วันตั้งแต่ PM" ถึงสิ้นปีนั้น (31/12 23:59 เวลาไทย) ไม่ใช่ถึงวันนี้
+  // ไม่งั้นรถทุกคันของปีก่อนจะเกิน 180 วันหมด
+  const asOf = new Date(Math.min((opts.asOf ?? new Date()).getTime(), Date.UTC(year, 11, 31, 16, 59)))
   const prevYear = year - 1
 
   const [rawHdr, fleetRows, pmTasksRaw, mrTotals] = await Promise.all([
@@ -178,7 +182,7 @@ export async function computePmMixer(
     const dt = parseThaiDate(h.reported_at)
     if (!dt) continue
     all.push({
-      request_id: h.request_id, dt, year: dt.getFullYear(), month: dt.getMonth() + 1,
+      request_id: h.request_id, dt, year: dt.getUTCFullYear(), month: dt.getUTCMonth() + 1,
       plate, vehicleNo, km: parseKm(h.mileage_at_report),
       ownerType: String(h.owner_type ?? "ไม่ระบุ").trim() || "ไม่ระบุ",
       customer: customer || "(ไม่พบในทะเบียนรถ)", age: fm?.age ?? null,
@@ -306,6 +310,7 @@ export async function computePmMixer(
   for (const rows of byPlate.values()) {
     const pm = rows.filter(h => h.isPm).sort((a, b) => a.dt!.getTime() - b.dt!.getTime())
     for (let i = 1; i < pm.length; i++) {
+      if (pm[i].month > monthTo) continue   // ใช้ช่วงเดือนเดียวกันทั้งสองปี ให้เทียบกันได้
       const days = Math.round((pm[i].dt!.getTime() - pm[i - 1].dt!.getTime()) / 86400000)
       if (days < 1 || days > 400) continue
       const km = pm[i].km !== null && pm[i - 1].km !== null ? pm[i].km! - pm[i - 1].km! : null
@@ -364,10 +369,11 @@ export async function computePmMixer(
     if (!cur.length) continue
     fleetSize++
     const pm = cur.filter(h => h.isPm).sort((a, b) => a.dt!.getTime() - b.dt!.getTime())
-    const pmKm = pm.filter(h => h.km !== null)
     const anyKm = cur.filter(h => h.km !== null).sort((a, b) => a.dt!.getTime() - b.dt!.getTime())
     const last = pm.length ? pm[pm.length - 1] : null
-    const kmAtPm = pmKm.length ? pmKm[pmKm.length - 1].km! : null
+    // วัดจาก PM ครั้งล่าสุดเท่านั้น — ถ้าครั้งล่าสุดไม่ได้กรอกเลขไมล์ ไม่ย้อนไปใช้ PM ครั้งก่อน
+    // (ไม่งั้นรถที่เพิ่งทำ PM จะโดนนับว่าวิ่งเกิน) ให้ตัดสินด้วยจำนวนวันอย่างเดียว
+    const kmAtPm = last?.km ?? null
     const kmNow = anyKm.length ? anyKm[anyKm.length - 1].km! : null
     const rawDiff = kmAtPm !== null && kmNow !== null ? kmNow - kmAtPm : null
     const suspect = rawDiff !== null && rawDiff > KM_SANE_MAX
@@ -383,7 +389,7 @@ export async function computePmMixer(
     if (!flagged) continue
     const meta = rows[rows.length - 1]
     risk.push({
-      plate, customer: meta.customer, age: meta.age,
+      plate, vehicleNo: meta.vehicleNo, customer: meta.customer, age: meta.age,
       mrs: new Set(cur.map(h => h.request_id)).size, pmCount: new Set(pm.map(h => h.request_id)).size,
       lastPm: last ? last.dt!.toISOString().slice(0, 10) : null,
       daysSince, kmSince, kmNow, kmSuspect: suspect,
@@ -396,7 +402,7 @@ export async function computePmMixer(
 
   return {
     meta: {
-      branch: "ลาดกระบัง", curYear: year, prevYear, monthTo, asOf: asOf.toISOString().slice(0, 10),
+      branch: "ลาดกระบัง", curYear: year, prevYear, monthTo, asOf: bkkDate(asOf),
       mrTotal, mrMixer: all.length, mixerPct: pct(all.length, mrTotal),
       generatedAt: new Date().toISOString(),
     },
