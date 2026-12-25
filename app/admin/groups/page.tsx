@@ -16,6 +16,7 @@ const SECTION_KEYS = [
   { key: "budget_vs_lb", label: "ควบคุมงบ · VS ลาดกระบัง (ศลบ)" },
   { key: "budget_vs_sb", label: "ควบคุมงบ · VS สระบุรี (สสบ)" },
   { key: "lkb_delivery", label: "ผลงานจัดส่งลาดกระบัง" },
+  { key: "gpm",          label: "กำไรรถโม่ (GPM) · ผู้จัดการฟลีท" },
 ]
 
 type Group = {

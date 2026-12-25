@@ -1,0 +1,10 @@
+/* /gpm: profit and loss marks. Same family as dash.css; the pair is checked for colour-blind readers
+   (validate_palette: legal only with a second cue, so every mark also carries its sign and its direction from zero). */
+.gpm {
+  --gp-profit: #0f7b5a;
+  --gp-loss: #d03b3b;
+}
+.dark .gpm {
+  --gp-profit: #199e70;
+  --gp-loss: #e66767;
+}

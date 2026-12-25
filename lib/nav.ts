@@ -1,5 +1,5 @@
 import {
-  BarChart3, Calculator, ClipboardList, FileText, Fuel, History, MapPin, PackageSearch,
+  BarChart3, Calculator, CircleDollarSign, ClipboardList, FileText, Fuel, History, MapPin, PackageSearch,
   Search, Settings2, Shield, TrendingDown, TrendingUp, Trophy, Truck, Users, Warehouse, Wrench,
   type LucideIcon,
 } from "lucide-react"
@@ -49,9 +49,17 @@ export const OPEN_TYPES: PageType[] = ["VS", "ติดตาม", "KPI"]
 const BUDGET_PAGE: NavPage = { href: "/budget-control", label: "ควบคุมงบประมาณ", type: "ติดตาม", perm: "budget", icon: Calculator, aka: "Budget Control งบ PR WD DD" }
 const BUDGET_VS_PAGE: NavPage = { ...BUDGET_PAGE, type: "VS", perms: ["budget_vs_lb", "budget_vs_sb"], aka: "Budget Control งบ VS ยานยนต์" }
 
+/**
+ * ภาพรวมกำไรรถโม่ (GPM) sits under ผู้บริหาร (`budget`) and again under จัดส่ง for fleet managers (`gpm`, user 24/12/69:
+ * "เอาให้ผู้บริหารและผู้จัดการฟลีทดู"). Same page; its layout and API take either group (lib/gpm.ts canSeeGpm).
+ */
+const GPM_PAGE: NavPage = { href: "/gpm", label: "ภาพรวมกำไรรถโม่ (GPM)", type: "ติดตาม", perm: "budget", icon: CircleDollarSign, aka: "GPM EBIT กำไร ขาดทุน P&L รายฟลีท รายเดือน รายคัน คันปกติ executive profit" }
+const GPM_FLEET_PAGE: NavPage = { ...GPM_PAGE, perms: ["gpm"] }
+
 export const NAV_SECTIONS: NavSection[] = [
   {
     key: "exec", label: "ผู้บริหาร", icon: BarChart3, pages: [
+      GPM_PAGE,
       BUDGET_PAGE,
       { href: "/loss-making-truck", label: "วิเคราะห์รถขาดทุนรายคัน", type: "สาเหตุ", perm: "budget", icon: TrendingDown, aka: "Loss-Making Truck รถขาดทุน GPM EBIT ค่าซ่อม ATMS แพล้นท์ ประชุม" },
       { href: "/fleet-report", label: "ภาพรวมฟลีท", type: "ติดตาม", perm: "vehicle", icon: FileText, aka: "Fleet Report" },
@@ -83,6 +91,7 @@ export const NAV_SECTIONS: NavSection[] = [
   },
   {
     key: "delivery", label: "จัดส่ง", icon: Truck, pages: [
+      GPM_FLEET_PAGE,
       { href: "/truck_utilize_analysis", label: "ภาพรวมการใช้งานรถ", type: "ติดตาม", perm: "vehicle", icon: TrendingUp, aka: "Utilization" },
       { href: "/mixer-utilize", label: "KPI ผลงานจัดส่งลาดกระบัง", type: "KPI", perm: "lkb_delivery", icon: Trophy, aka: "LKB Delivery Scorecard ลาดกระบัง Target Actual % เป้า รายได้ Q วันทำงาน" },
       { href: "/truck-distance", label: "วิเคราะห์ระยะทางวิ่ง (ตั๋ว)", type: "สาเหตุ", perm: "vehicle", icon: Truck, aka: "Truck Distance ticket" },

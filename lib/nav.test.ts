@@ -3,6 +3,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { ALL_PAGES, NAV_SECTIONS, PAGE_TYPES, findActive, searchPages, sectionOf, visibleSections } from "./nav"
 import { VS_BUDGET_KEYS } from "./budget-access"
+import { GPM_PERMS } from "./gpm"
 
 const APP = path.resolve(__dirname, "../app")
 
@@ -31,8 +32,8 @@ describe("nav config", () => {
     for (const h of hrefs) expect(fs.existsSync(path.join(APP, h, "page.tsx")), h).toBe(true)
   })
 
-  it("covers every page the old menu had (32 reports + 2 admin) plus ควบคุมงบประมาณ, รถขาดทุน and ผลงานจัดส่งลาดกระบัง", () => {
-    expect(ALL_PAGES.length).toBe(37)
+  it("covers every page the old menu had (32 reports + 2 admin) plus ควบคุมงบประมาณ, รถขาดทุน, ผลงานจัดส่งลาดกระบัง and กำไรรถโม่", () => {
+    expect(ALL_PAGES.length).toBe(38)
   })
 
   it("each page's perm matches the group its layout checks", () => {
@@ -72,7 +73,7 @@ describe("ควบคุมงบประมาณ in two sections", () => {
   it("a user with only the budget group sees it under ผู้บริหาร", () => {
     const s = visibleSections(["budget"])
     expect(s.map((x) => x.key)).toEqual(["exec"])
-    expect(s[0].pages.map((p) => [p.href, p.type])).toEqual([["/budget-control", "ติดตาม"], ["/loss-making-truck", "สาเหตุ"]])
+    expect(s[0].pages.map((p) => [p.href, p.type])).toEqual([["/gpm", "ติดตาม"], ["/budget-control", "ติดตาม"], ["/loss-making-truck", "สาเหตุ"]])
   })
   for (const key of ["budget_vs_lb", "budget_vs_sb"]) {
     it(`a VS user (${key}) sees only ยานยนต์ › VS › ควบคุมงบประมาณ`, () => {
@@ -91,6 +92,29 @@ describe("ควบคุมงบประมาณ in two sections", () => {
   it("an admin (every group) sees it in both", () => {
     const s = visibleSections(["budget", "budget_vs_lb", "budget_vs_sb", "ops"])
     expect(s.filter((x) => x.pages.some((p) => p.href === "/budget-control")).map((x) => x.key)).toEqual(["exec", "repair"])
+  })
+})
+
+describe("ภาพรวมกำไรรถโม่ (GPM) in two sections", () => {
+  it("shows under ผู้บริหาร and จัดส่ง, counted once in ALL_PAGES", () => {
+    expect(NAV_SECTIONS.filter((s) => s.pages.some((p) => p.href === "/gpm")).map((s) => s.key)).toEqual(["exec", "delivery"])
+    expect(ALL_PAGES.filter((p) => p.href === "/gpm")).toHaveLength(1)
+  })
+  it("layout checks canSeeGpm, and the menu keys are the ones it takes", () => {
+    expect(fs.readFileSync(path.join(APP, "gpm", "layout.tsx"), "utf8")).toMatch(/canSeeGpm\(allowedGroups\)/)
+    for (const p of NAV_SECTIONS.flatMap((s) => s.pages).filter((p) => p.href === "/gpm")) {
+      for (const k of p.perms ?? [p.perm]) expect(GPM_PERMS, k).toContain(k)
+    }
+  })
+  it("a fleet manager (gpm only) sees just จัดส่ง › ภาพรวมกำไรรถโม่, and lands in จัดส่ง", () => {
+    const s = visibleSections(["gpm"])
+    expect(s.map((x) => x.key)).toEqual(["delivery"])
+    expect(s[0].pages.map((p) => p.href)).toEqual(["/gpm"])
+    expect(findActive("/gpm", s)?.section.key).toBe("delivery")
+  })
+  it("ผู้บริหาร (budget only) sees it under ผู้บริหาร, not under จัดส่ง", () => {
+    const s = visibleSections(["budget"])
+    expect(s.filter((x) => x.pages.some((p) => p.href === "/gpm")).map((x) => x.key)).toEqual(["exec"])
   })
 })
 

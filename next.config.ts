@@ -7,6 +7,7 @@ import type { NextConfig } from "next";
  * · /api/v1/price-benchmark/docs + openapi.json (หน้าเอกสาร API สาธารณะ)
  * · /api/loss-truck/* (หน้ารถขาดทุน อ่าน snapshot + โน้ตใน analytics ยังไม่ได้ย้ายไป backend)
  * · /api/lkb-delivery (ผลงานจัดส่งลาดกระบัง อ่าน snapshot ใน analytics)
+ * · /api/gpm/* (ภาพรวมกำไรรถโม่ อ่าน mena-bi.truckPL ตรง ๆ)
  */
 const backend = process.env.BACKEND_API_URL?.trim().replace(/\/+$/, "");
 
@@ -21,7 +22,7 @@ const nextConfig: NextConfig = {
       beforeFiles: [
         {
           source:
-            "/api/:path((?!(?:auth|gps/etl-retry|loss-truck|lkb-delivery|v1/price-benchmark/docs|v1/price-benchmark/openapi\\.json)(?:/|$)).+)",
+            "/api/:path((?!(?:auth|gps/etl-retry|loss-truck|lkb-delivery|gpm|v1/price-benchmark/docs|v1/price-benchmark/openapi\\.json)(?:/|$)).+)",
           destination: `${backend}/api/v1/intel/:path`,
         },
       ],
