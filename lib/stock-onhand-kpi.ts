@@ -344,7 +344,8 @@ export async function buildItemBreakdown(): Promise<ItemBreakdownResult> {
         cells[ym] = Math.round(bal)
         if (Math.abs(bal) > 0.5) hasBal = true
       }
-      if (hasBal) items.push({ code, name: rec.name, group: rec.group || "ไม่ระบุ", cells })
+      // trim ให้ตรงกับชื่อกลุ่มใน buildBreakdown (ตัวกรองในหน้าใช้ชื่อชุดนั้น)
+      if (hasBal) items.push({ code, name: rec.name, group: String(rec.group ?? "").trim() || "ไม่ระบุ", cells })
     }
     return { key: cfg.key, months: displayMonths, items }
   })
