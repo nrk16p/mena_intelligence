@@ -104,7 +104,12 @@ const QUADRANT_CONFIG = {
   "ควรย้ายออก":             { color: "#E24B4A", bg: "bg-red-50 dark:bg-red-950/30",      text: "text-red-700 dark:text-red-400",      border: "border-red-200 dark:border-red-800/50"      },
 }
 
-const ZONES_ASIA = ["ทั้งหมด", ...Array.from(new Set(ASIA_RAW.map(d => d.Zone))).sort()]
+const ZONES_ASIA = ["ทั้งหมด", ...Array.from(new Set(ASIA_RAW.map(d => d.Zone))).sort((a, b) => a.localeCompare(b))]
+
+// One baht format for the cards, tooltip and table (median of 2 values can have 3 decimals)
+const baht = (v: number) => v.toLocaleString("th-TH", { maximumFractionDigits: 0 })
+
+const TABLE_PAGE_SIZE = 15
 
 function median(arr: number[]) {
   const s = [...arr].sort((a, b) => a - b)
@@ -135,7 +140,7 @@ function ScatterTip({ active, payload }: any) {
       <p className="font-semibold text-gray-900 dark:text-white mb-1">{d.แพล้นท์}</p>
       <p className="text-gray-400 text-xs mb-1">{d.Zone}</p>
       <p className="text-xs text-gray-700 dark:text-gray-300">เที่ยว/วัน: <strong>{d.avg_trip.toFixed(2)}</strong></p>
-      <p className="text-xs text-gray-700 dark:text-gray-300">รายได้/วัน/คัน: <strong>{d._rev.toLocaleString("th-TH", { minimumFractionDigits: 0 })} ฿</strong></p>
+      <p className="text-xs text-gray-700 dark:text-gray-300">รายได้/วัน/คัน: <strong>{baht(d._rev)} ฿</strong></p>
       <span className={`mt-2 inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${cfg.bg} ${cfg.text}`}>{d.quadrant}</span>
     </div>
   )
@@ -144,9 +149,25 @@ function ScatterTip({ active, payload }: any) {
 // ── Shared card wrapper ──
 function ChartCard({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="rounded-xl border border-gray-200 dark:border-white/8 bg-white dark:bg-[#0f1117] p-5">
+    <div className="rounded-xl border border-gray-200 dark:border-white/8 bg-white dark:bg-[#0f1117] p-3 sm:p-5">
       <h3 className="text-sm font-semibold text-gray-800 dark:text-white mb-4">{title}</h3>
       {children}
+    </div>
+  )
+}
+
+// ── Zone / plant tooltip (detail tabs) ──
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function ZoneTip({ active, payload }: any) {
+  if (!active || !payload?.length) return null
+  const d = payload[0].payload
+  return (
+    <div className="rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#1a1a2e] shadow-lg p-2.5 text-xs">
+      <p className="font-semibold text-gray-900 dark:text-white">{d.แพล้นท์ ?? d.Zone}</p>
+      {d.แพล้นท์ !== undefined && <p className="text-gray-400">{d.Zone}</p>}
+      {d.avg !== undefined && <p className="text-gray-600 dark:text-gray-400">เฉลี่ย: <strong>{d.avg.toFixed(2)}</strong> เที่ยว/วัน</p>}
+      {d.count !== undefined && <p className="text-gray-600 dark:text-gray-400">{d.count} แพล้นท์</p>}
+      {d.avg_trip !== undefined && <p className="text-gray-600 dark:text-gray-400">เฉลี่ย: <strong>{d.avg_trip.toFixed(2)}</strong> เที่ยว/วัน</p>}
     </div>
   )
 }
@@ -158,7 +179,7 @@ function ZoneDetail({ raw, zoneColors, thresholds }: {
   thresholds: number[]
 }) {
   const sorted = [...raw].sort((a, b) => a.Zone.localeCompare(b.Zone) || b.avg_trip - a.avg_trip)
-  const zones  = Array.from(new Set(sorted.map(d => d.Zone))).sort()
+  const zones  = Array.from(new Set(sorted.map(d => d.Zone))).sort((a, b) => a.localeCompare(b))
 
   const zoneSummary = zones.map(z => {
     const items = sorted.filter(d => d.Zone === z)
@@ -167,20 +188,6 @@ function ZoneDetail({ raw, zoneColors, thresholds }: {
 
   const best  = sorted.reduce((a, b) => a.avg_trip > b.avg_trip ? a : b)
   const worst = sorted.reduce((a, b) => a.avg_trip < b.avg_trip ? a : b)
-
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const ZoneTip = ({ active, payload }: any) => {
-    if (!active || !payload?.length) return null
-    const d = payload[0].payload
-    return (
-      <div className="rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#1a1a2e] shadow-lg p-2.5 text-xs">
-        <p className="font-semibold text-gray-900 dark:text-white">{d.Zone ?? d.แพล้นท์}</p>
-        {d.avg !== undefined && <p className="text-gray-600 dark:text-gray-400">เฉลี่ย: <strong>{d.avg.toFixed(2)}</strong> เที่ยว/วัน</p>}
-        {d.count !== undefined && <p className="text-gray-600 dark:text-gray-400">{d.count} แพล้นท์</p>}
-        {d.avg_trip !== undefined && <p className="text-gray-600 dark:text-gray-400">avg_trip: <strong>{d.avg_trip.toFixed(2)}</strong></p>}
-      </div>
-    )
-  }
 
   return (
     <div className="space-y-4">
@@ -196,7 +203,7 @@ function ZoneDetail({ raw, zoneColors, thresholds }: {
                   <BarChart layout="vertical" data={zoneSummary} margin={{ left: 10, right: 55, top: 4, bottom: 50 }}>
                     <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="currentColor" className="text-gray-100 dark:text-white/5" />
                     <XAxis type="number" domain={[0, Math.ceil(zoneSummary[0].avg + 1)]} tick={{ fontSize: 10 }} />
-                    <YAxis type="category" dataKey="Zone" tick={{ fontSize: 10 }} width={120} />
+                    <YAxis type="category" dataKey="Zone" tick={{ fontSize: 10 }} width={90} />
                     <Tooltip content={<ZoneTip />} />
                     {thresholds.map(t => (
                       <ReferenceLine key={t} x={t} stroke={t <= 3.5 ? "#EF4444" : "#10B981"} strokeDasharray="4 3" strokeWidth={1.2} />
@@ -234,8 +241,8 @@ function ZoneDetail({ raw, zoneColors, thresholds }: {
         <ResponsiveContainer width="100%" height={Math.max(300, sorted.length * 26)}>
           <BarChart layout="vertical" data={sorted} margin={{ left: 10, right: 60, top: 4, bottom: 4 }}>
             <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="currentColor" className="text-gray-100 dark:text-white/5" />
-            <XAxis type="number" domain={[0, Math.ceil(sorted[0].avg_trip + 1.5)]} tick={{ fontSize: 10 }} />
-            <YAxis type="category" dataKey="แพล้นท์" tick={{ fontSize: 9 }} width={100} />
+            <XAxis type="number" domain={[0, Math.ceil(Math.max(...sorted.map(d => d.avg_trip)) + 1.5)]} tick={{ fontSize: 10 }} />
+            <YAxis type="category" dataKey="แพล้นท์" tick={{ fontSize: 9 }} width={80} />
             <Tooltip content={<ZoneTip />} />
             {thresholds.map(t => (
               <ReferenceLine key={t} x={t} stroke={t <= 3.5 ? "#EF4444" : "#10B981"} strokeDasharray="4 3" strokeWidth={1.2} />
@@ -272,6 +279,11 @@ export default function AsiaPlantAnalysisPage() {
   const [tab,       setTab]       = useState<Tab>("Scatter")
   const [zone,      setZone]      = useState("ทั้งหมด")
   const [highlight, setHighlight] = useState<string | null>(null)
+  const [page,      setPage]      = useState(0)
+
+  const changeZone = (z: string) => { setZone(z); setHighlight(null); setPage(0) }
+  const toggleHighlight = (q: string) => { setHighlight(highlight === q ? null : q); setPage(0) }
+  const clearFilters = () => { setZone("ทั้งหมด"); setHighlight(null); setPage(0) }
 
   // ── Scatter tab data ──
   const filtered = useMemo(() => {
@@ -300,6 +312,18 @@ export default function AsiaPlantAnalysisPage() {
     return counts
   }, [scatterData])
 
+  const tableRows = useMemo(() => scatterData
+    .filter(d => !highlight || d.quadrant === highlight)
+    .sort((a, b) => a.Zone.localeCompare(b.Zone) || a.แพล้นท์.localeCompare(b.แพล้นท์, "th")),
+  [scatterData, highlight])
+  const pageCount = Math.max(1, Math.ceil(tableRows.length / TABLE_PAGE_SIZE))
+  const safePage  = Math.min(page, pageCount - 1)
+  const pageRows  = tableRows.slice(safePage * TABLE_PAGE_SIZE, (safePage + 1) * TABLE_PAGE_SIZE)
+
+  // Medians follow the zone filter — say which set the dashed lines come from
+  const medScope  = zone === "ทั้งหมด" ? "ค่ากลางของทุกแพล้นท์" : `ค่ากลางของโซน ${zone}`
+  const smallZone = zone !== "ทั้งหมด" && filtered.length < 4
+
   // ── Overview tab data ──
   const overviewData = useMemo(() => GROUP_ORDER.map(g => ({
     group: g,
@@ -309,19 +333,19 @@ export default function AsiaPlantAnalysisPage() {
   })), [])
 
   const TAB_LABELS: Record<Tab, string> = {
-    Scatter:  "Scatter Analysis",
+    Scatter:  "เที่ยว vs รายได้",
     Overview: "กลุ่มเที่ยววิ่ง",
-    Asia:     "Asia Detail",
-    Scco:     "Scco Detail",
+    Asia:     "Asia รายโซน",
+    Scco:     "Scco รายโซน",
   }
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
+    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6">
 
       {/* Header */}
       <div>
-        <h1 className="text-xl font-bold text-gray-900 dark:text-white">Asia Plant Analysis</h1>
-        <p className="text-sm text-gray-500 dark:text-gray-400 mt-0.5">วิเคราะห์ประสิทธิภาพการวิ่งรายแพล้นท์ · Jan-May 2026</p>
+        <h1 className="text-xl font-bold text-gray-900 dark:text-white">วิเคราะห์ผลงานรายแพล้นท์ (Asia / SCCO)</h1>
+        <p className="text-sm text-gray-500 dark:text-gray-400 mt-0.5">เที่ยววิ่งและรายได้ต่อวันของแต่ละแพล้นท์ · ม.ค.–พ.ค. 2569</p>
         <p role="note" className="mt-3 inline-flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-[13px] text-amber-900 dark:border-amber-800/50 dark:bg-amber-950/40 dark:text-amber-200">
           <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-amber-600" />
           ข้อมูลชุดคงที่ ม.ค.–พ.ค. 2569 ไม่อัปเดตอัตโนมัติ
@@ -329,12 +353,15 @@ export default function AsiaPlantAnalysisPage() {
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-1 rounded-xl border border-gray-200 dark:border-white/8 bg-gray-50 dark:bg-white/3 p-1 w-fit">
+      <div role="tablist" aria-label="มุมมอง" className="flex gap-1 rounded-xl border border-gray-200 dark:border-white/8 bg-gray-50 dark:bg-white/3 p-1 w-fit max-w-full overflow-x-auto">
         {TABS.map(t => (
           <button
             key={t}
+            type="button"
+            role="tab"
+            aria-selected={tab === t}
             onClick={() => setTab(t)}
-            className={`rounded-lg px-4 py-1.5 text-sm font-medium transition-all ${
+            className={`shrink-0 whitespace-nowrap rounded-lg px-3 sm:px-4 py-1.5 text-sm font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
               tab === t
                 ? "bg-white dark:bg-[#1a1a2e] shadow-sm text-gray-900 dark:text-white"
                 : "text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300"
@@ -349,22 +376,29 @@ export default function AsiaPlantAnalysisPage() {
       {tab === "Scatter" && (
         <div className="space-y-4">
           <div className="flex items-center justify-between flex-wrap gap-3">
-            <p className="text-sm text-gray-500 dark:text-gray-400">avg_trip vs รายได้/วัน/คัน — Asia Jan-May 2026</p>
+            <p className="text-sm text-gray-500 dark:text-gray-400">เที่ยว/วัน เทียบรายได้/วัน/คัน — Asia ม.ค.–พ.ค. 2569 · กดการ์ดเพื่อดูเฉพาะกลุ่ม</p>
             <div className="flex items-center gap-3">
               <select
+                aria-label="เลือกโซน"
                 value={zone}
-                onChange={e => setZone(e.target.value)}
-                className="rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#0f1117] text-sm px-3 py-2 text-gray-700 dark:text-gray-300 focus:outline-none"
+                onChange={e => changeZone(e.target.value)}
+                className="rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-[#0f1117] text-sm px-3 py-2 text-gray-700 dark:text-gray-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
               >
                 {ZONES_ASIA.map(z => <option key={z} value={z}>{z}</option>)}
               </select>
             </div>
           </div>
 
+          {smallZone && (
+            <p role="note" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-900 dark:border-amber-800/50 dark:bg-amber-950/40 dark:text-amber-200">
+              โซนนี้มีแค่ {filtered.length} แพล้นท์ กลุ่มที่เห็นเทียบกันเองในโซนนี้ ยังใช้ตัดสินไม่ได้ เลือก &quot;ทั้งหมด&quot; เพื่อเทียบกับทุกแพล้นท์
+            </p>
+          )}
+
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             {(Object.entries(QUADRANT_CONFIG) as [keyof typeof QUADRANT_CONFIG, typeof QUADRANT_CONFIG[keyof typeof QUADRANT_CONFIG]][]).map(([q, cfg]) => (
-              <button key={q} onClick={() => setHighlight(highlight === q ? null : q)}
-                className={`rounded-xl border p-4 text-left transition-all ${cfg.border} ${cfg.bg} ${highlight === q ? "ring-2" : "opacity-90 hover:opacity-100"}`}>
+              <button key={q} type="button" aria-pressed={highlight === q} onClick={() => toggleHighlight(q)}
+                className={`rounded-xl border p-4 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${cfg.border} ${cfg.bg} ${highlight === q ? "ring-2" : "opacity-90 hover:opacity-100"}`}>
                 <div className={`text-2xl font-bold ${cfg.text}`}>{quadSummary[q].length}</div>
                 <div className={`text-xs font-medium mt-0.5 ${cfg.text}`}>{q}</div>
                 <div className="text-[11px] text-gray-500 dark:text-gray-400 mt-1">แพล้นท์</div>
@@ -372,7 +406,7 @@ export default function AsiaPlantAnalysisPage() {
             ))}
           </div>
 
-          <div className="rounded-xl border border-gray-200 dark:border-white/8 bg-white dark:bg-[#0f1117] p-5">
+          <div className="rounded-xl border border-gray-200 dark:border-white/8 bg-white dark:bg-[#0f1117] p-3 sm:p-5">
             <div className="flex flex-wrap gap-4 mb-4 text-xs">
               {(Object.entries(QUADRANT_CONFIG) as [keyof typeof QUADRANT_CONFIG, typeof QUADRANT_CONFIG[keyof typeof QUADRANT_CONFIG]][]).map(([q, cfg]) => (
                 <span key={q} className="flex items-center gap-1.5">
@@ -385,17 +419,16 @@ export default function AsiaPlantAnalysisPage() {
               <ScatterChart margin={{ top: 10, right: 40, bottom: 20, left: 20 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="currentColor" className="text-gray-100 dark:text-white/5" />
                 <XAxis type="number" dataKey="avg_trip" domain={[1.4, 3.8]} tickCount={7}
-                  label={{ value: "avg_trip (เที่ยว/วัน)", position: "insideBottom", offset: -10, fontSize: 11 }} tick={{ fontSize: 10 }} />
-                <YAxis type="number" dataKey="_rev" domain={[1400, 4400]}
+                  label={{ value: "เที่ยว/วัน (เฉลี่ย)", position: "insideBottom", offset: -10, fontSize: 11 }} tick={{ fontSize: 10 }} />
+                {/* data runs ~2,840–4,750 ฿; old [1400, 4400] left ~40% of the plot empty */}
+                <YAxis type="number" dataKey="_rev" domain={[2500, 5000]} ticks={[2500, 3000, 3500, 4000, 4500, 5000]}
                   tickFormatter={v => v.toLocaleString()}
                   label={{ value: "รายได้/วัน/คัน (฿)", angle: -90, position: "insideLeft", offset: 15, fontSize: 11 }}
                   tick={{ fontSize: 10 }} width={70} />
                 <Tooltip content={<ScatterTip />} />
                 <ReferenceLine x={medTrip} stroke="#9ca3af" strokeDasharray="4 3" strokeWidth={1.2} />
                 <ReferenceLine y={medRev}  stroke="#9ca3af" strokeDasharray="4 3" strokeWidth={1.2} />
-                <Scatter data={scatterData.filter(d => !highlight || d.quadrant === highlight)} shape={<ScatterDot />}>
-                  {scatterData.filter(d => !highlight || d.quadrant === highlight).map((_, i) => <Cell key={i} />)}
-                </Scatter>
+                {/* grey dots first so the highlighted group draws on top */}
                 {highlight && (
                   <Scatter data={scatterData.filter(d => d.quadrant !== highlight)}
                     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -403,12 +436,15 @@ export default function AsiaPlantAnalysisPage() {
                     {scatterData.filter(d => d.quadrant !== highlight).map((_, i) => <Cell key={i} fill="#d1d5db" />)}
                   </Scatter>
                 )}
+                <Scatter data={scatterData.filter(d => !highlight || d.quadrant === highlight)} shape={<ScatterDot />}>
+                  {scatterData.filter(d => !highlight || d.quadrant === highlight).map((_, i) => <Cell key={i} />)}
+                </Scatter>
               </ScatterChart>
             </ResponsiveContainer>
             {/* Median explanation */}
             <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="rounded-lg bg-gray-50 dark:bg-white/4 border border-gray-200 dark:border-white/8 px-4 py-3">
-                <p className="text-xs font-semibold text-gray-500 dark:text-gray-400 mb-0.5">เส้นแนวตั้ง — avg_trip</p>
+                <p className="text-xs font-semibold text-gray-500 dark:text-gray-400 mb-0.5">เส้นแนวตั้ง — เที่ยว/วัน ({medScope})</p>
                 <p className="text-lg font-bold text-gray-900 dark:text-white">{medTrip.toFixed(2)} เที่ยว/วัน</p>
                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 leading-relaxed">
                   แพล้นท์ครึ่งหนึ่งวิ่ง<span className="font-semibold text-gray-700 dark:text-gray-300">มากกว่า</span> {medTrip.toFixed(2)} เที่ยว/วัน
@@ -417,48 +453,62 @@ export default function AsiaPlantAnalysisPage() {
                 </p>
               </div>
               <div className="rounded-lg bg-gray-50 dark:bg-white/4 border border-gray-200 dark:border-white/8 px-4 py-3">
-                <p className="text-xs font-semibold text-gray-500 dark:text-gray-400 mb-0.5">เส้นแนวนอน — รายได้/วัน/คัน</p>
-                <p className="text-lg font-bold text-gray-900 dark:text-white">{medRev.toLocaleString("th-TH", { minimumFractionDigits: 0 })} ฿</p>
+                <p className="text-xs font-semibold text-gray-500 dark:text-gray-400 mb-0.5">เส้นแนวนอน — รายได้/วัน/คัน ({medScope})</p>
+                <p className="text-lg font-bold text-gray-900 dark:text-white">{baht(medRev)} ฿</p>
                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-1 leading-relaxed">
-                  แพล้นท์ครึ่งหนึ่งสร้างรายได้<span className="font-semibold text-gray-700 dark:text-gray-300">มากกว่า</span> {medRev.toLocaleString("th-TH", { minimumFractionDigits: 0 })} ฿/วัน/คัน
+                  แพล้นท์ครึ่งหนึ่งสร้างรายได้<span className="font-semibold text-gray-700 dark:text-gray-300">มากกว่า</span> {baht(medRev)} ฿/วัน/คัน
                   &nbsp;— อีกครึ่ง<span className="font-semibold text-gray-700 dark:text-gray-300">น้อยกว่า</span>
                   <br />แพล้นท์ที่อยู่ <span className="font-semibold text-gray-700 dark:text-gray-300">บนเส้น</span> = รายได้ดีกว่าค่ากลาง
                 </p>
               </div>
             </div>
             <p className="text-[11px] text-gray-400 dark:text-gray-600 mt-2 text-center">
-              เส้นประสีเทาในกราฟแบ่งแพล้นท์ออกเป็น 4 กลุ่มตามค่ามัธยฐาน (ค่ากลางของข้อมูล)
+              เส้นประสีเทาในกราฟแบ่งแพล้นท์ออกเป็น 4 กลุ่มตาม{medScope}
             </p>
           </div>
 
           {/* Table */}
           <div className="rounded-xl border border-gray-200 dark:border-white/8 bg-white dark:bg-[#0f1117] overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-gray-100 dark:border-white/6">
-              <h2 className="text-sm font-semibold text-gray-900 dark:text-white">รายชื่อแพล้นท์ทั้งหมด</h2>
+            <div className="px-4 sm:px-5 py-3.5 border-b border-gray-100 dark:border-white/6 flex items-center justify-between gap-3 flex-wrap">
+              <h2 className="text-sm font-semibold text-gray-900 dark:text-white">
+                {zone === "ทั้งหมด" && !highlight ? "รายชื่อแพล้นท์ทั้งหมด" : "รายชื่อแพล้นท์"} ({tableRows.length} แห่ง)
+                {zone !== "ทั้งหมด" && <span className="font-normal text-gray-500 dark:text-gray-400"> · {zone}</span>}
+                {highlight && <span className="font-normal text-gray-500 dark:text-gray-400"> · {highlight}</span>}
+              </h2>
+              {(zone !== "ทั้งหมด" || highlight) && (
+                <button type="button" onClick={clearFilters}
+                  className="rounded-lg border border-gray-200 dark:border-white/10 px-2.5 py-1 text-xs text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-white/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">
+                  ล้างตัวกรอง
+                </button>
+              )}
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-gray-100 dark:border-white/6 text-xs text-gray-500 dark:text-gray-400">
                     <th className="px-4 py-2.5 text-left font-medium">แพล้นท์</th>
-                    <th className="px-4 py-2.5 text-left font-medium">Zone</th>
-                    <th className="px-4 py-2.5 text-right font-medium">avg_trip</th>
-                    <th className="px-4 py-2.5 text-right font-medium">รายได้/วัน/คัน</th>
-                    <th className="px-4 py-2.5 text-left font-medium">Quadrant</th>
+                    <th className="px-4 py-2.5 text-left font-medium">โซน</th>
+                    <th className="px-4 py-2.5 text-right font-medium">เที่ยว/วัน</th>
+                    <th className="px-4 py-2.5 text-right font-medium">รายได้/วัน/คัน (฿)</th>
+                    <th className="px-4 py-2.5 text-left font-medium">กลุ่ม</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {scatterData
-                    .filter(d => !highlight || d.quadrant === highlight)
-                    .sort((a, b) => a.Zone.localeCompare(b.Zone) || a.แพล้นท์.localeCompare(b.แพล้นท์, "th"))
-                    .map((d, i) => {
+                  {pageRows.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-8 text-center text-sm text-gray-500 dark:text-gray-400">
+                        ไม่มีแพล้นท์ในกลุ่มนี้ กดการ์ดอีกครั้งเพื่อดูทั้งหมด
+                      </td>
+                    </tr>
+                  )}
+                  {pageRows.map(d => {
                       const cfg = QUADRANT_CONFIG[d.quadrant as keyof typeof QUADRANT_CONFIG]
                       return (
-                        <tr key={i} className="border-b border-gray-50 dark:border-white/4 hover:bg-gray-50 dark:hover:bg-white/3">
+                        <tr key={`${d.Zone}-${d.แพล้นท์}`} className="border-b border-gray-50 dark:border-white/4 hover:bg-gray-50 dark:hover:bg-white/3">
                           <td className="px-4 py-2.5 font-medium text-gray-900 dark:text-white">{d.แพล้นท์}</td>
                           <td className="px-4 py-2.5 text-gray-500 dark:text-gray-400">{d.Zone}</td>
                           <td className="px-4 py-2.5 text-right font-mono text-gray-700 dark:text-gray-300">{d.avg_trip.toFixed(2)}</td>
-                          <td className="px-4 py-2.5 text-right font-mono text-gray-700 dark:text-gray-300">{d._rev.toLocaleString("th-TH", { minimumFractionDigits: 2 })}</td>
+                          <td className="px-4 py-2.5 text-right font-mono text-gray-700 dark:text-gray-300">{baht(d._rev)}</td>
                           <td className="px-4 py-2.5">
                             <span className={`inline-block rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${cfg.bg} ${cfg.text}`}>{d.quadrant}</span>
                           </td>
@@ -468,6 +518,24 @@ export default function AsiaPlantAnalysisPage() {
                 </tbody>
               </table>
             </div>
+            {pageCount > 1 && (
+              <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-2.5 border-t border-gray-100 dark:border-white/6 text-xs text-gray-500 dark:text-gray-400">
+                <span>
+                  แถว {safePage * TABLE_PAGE_SIZE + 1}–{Math.min((safePage + 1) * TABLE_PAGE_SIZE, tableRows.length)} จาก {tableRows.length}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button type="button" onClick={() => setPage(safePage - 1)} disabled={safePage === 0}
+                    className="rounded-lg border border-gray-200 dark:border-white/10 px-2.5 py-1 hover:bg-gray-50 dark:hover:bg-white/5 disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">
+                    ก่อนหน้า
+                  </button>
+                  <span className="px-1">หน้า {safePage + 1}/{pageCount}</span>
+                  <button type="button" onClick={() => setPage(safePage + 1)} disabled={safePage >= pageCount - 1}
+                    className="rounded-lg border border-gray-200 dark:border-white/10 px-2.5 py-1 hover:bg-gray-50 dark:hover:bg-white/5 disabled:opacity-40 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500">
+                    ถัดไป
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -524,22 +592,24 @@ export default function AsiaPlantAnalysisPage() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-gray-100 dark:border-white/6 text-xs text-gray-500 dark:text-gray-400">
-                  <th className="py-2 text-left font-medium">กลุ่ม</th>
-                  <th className="py-2 text-center font-medium">Asia</th>
-                  <th className="py-2 text-center font-medium">Scco</th>
-                  <th className="py-2 text-center font-medium">รวม</th>
+                  <th className="py-2 px-2 text-left font-medium">กลุ่ม</th>
+                  <th className="py-2 px-2 text-center font-medium">Asia</th>
+                  <th className="py-2 px-2 text-center font-medium">Scco</th>
+                  <th className="py-2 px-2 text-center font-medium">รวม</th>
                 </tr>
               </thead>
               <tbody>
                 {overviewData.map((d, i) => (
                   <tr key={i} className="border-b border-gray-50 dark:border-white/4">
-                    <td className="py-2.5 flex items-center gap-2">
-                      <span className="h-3 w-3 rounded" style={{ background: GROUP_COLORS[d.group as keyof typeof GROUP_COLORS] }} />
-                      <span className="text-gray-700 dark:text-gray-300">{d.label.replace("\n", " ")}</span>
+                    <td className="py-2.5 px-2">
+                      <span className="flex items-center gap-2">
+                        <span className="h-3 w-3 shrink-0 rounded" style={{ background: GROUP_COLORS[d.group as keyof typeof GROUP_COLORS] }} />
+                        <span className="text-gray-700 dark:text-gray-300">{d.label.replace("\n", " ")}</span>
+                      </span>
                     </td>
-                    <td className="py-2.5 text-center font-semibold text-gray-900 dark:text-white">{d.asia}</td>
-                    <td className="py-2.5 text-center font-semibold text-gray-900 dark:text-white">{d.scco}</td>
-                    <td className="py-2.5 text-center font-semibold text-gray-900 dark:text-white">{d.asia + d.scco}</td>
+                    <td className="py-2.5 px-2 text-center font-semibold text-gray-900 dark:text-white">{d.asia}</td>
+                    <td className="py-2.5 px-2 text-center font-semibold text-gray-900 dark:text-white">{d.scco}</td>
+                    <td className="py-2.5 px-2 text-center font-semibold text-gray-900 dark:text-white">{d.asia + d.scco}</td>
                   </tr>
                 ))}
               </tbody>
