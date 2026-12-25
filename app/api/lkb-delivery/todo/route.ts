@@ -11,6 +11,6 @@ export async function GET() {
     return NextResponse.json({ success: true, data: await readTodo() })
   } catch (error: unknown) {
     console.error("lkb-delivery todo error:", error)
-    return NextResponse.json({ success: false, error: error instanceof Error ? error.message : "Internal Server Error" }, { status: 500 })
+    return NextResponse.json({ success: false, error: "โหลดข้อมูลไม่ได้ ลองใหม่อีกครั้ง" }, { status: 500 })
   }
 }

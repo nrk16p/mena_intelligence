@@ -16,7 +16,8 @@ import { KpiCards, StatusStrip, TargetCards } from "./overview"
 import { FleetTargetTile, OffTile, ParetoTile, SizeTile, TrendTile } from "./tiles"
 import { PlantTile, SituationTile } from "./situation"
 import { DataNote, TodoTile } from "./todo"
-import { dataNotes, stillOpen, type Todo } from "@/lib/lkb-todo"
+import { errText, isLogin, readJson } from "./load-error"
+import { TODO_WINDOW, dataNotes, stillOpen, type Todo, type TodoItem } from "@/lib/lkb-todo"
 import "./dash.css"
 import { DarkSeg, DashTabs, HEAD_BTN, TONE, VIEW_OPTS, ViewCtx, pill, type View } from "./dash"
 import { CARD, MUTED, NUM, STATUS_HEX, TONE_HEX, TONE_ICON, TONE_TXT, pctTxt, type Tone } from "./ui"
@@ -71,6 +72,9 @@ const FOCUS_SORT: Record<Focus, { k: SortKey; dir: 1 | -1 }> = {
 const noQ = noQTruck // โม่เล็ก and UMO (paid per trip) have no Q
 /** Excel gets % as 96.8, not 0.968 (the shared helper writes plain numbers) */
 const pct100 = (p: number | null) => (p == null ? null : Math.round(p * 1000) / 10)
+/** an ISO time (UTC) as Bangkok "25/12 09:30": ddmm alone prints the UTC date and hour */
+const bkk = (iso: string) => { const t = Date.parse(iso); return Number.isNaN(t) ? ddmm(iso) : ddmm(new Date(t + 7 * 3600_000).toISOString()) }
+const addDays = (d: string, n: number) => new Date(Date.parse(d) + n * 86400_000).toISOString().slice(0, 10)
 const sizeOf = (d: RoundDoc) => (d.truck_type === "MIXS" ? "MS" : "ML")
 
 /** % of target with a slim bar, then จริง and เป้า on their own labelled lines */
@@ -147,7 +151,7 @@ function Row({ r, late, open, onOpen, live }: { r: FlatRow; late?: string; open?
         const v = d.days[c.k]
         const main = !!c.cause && c.cause === d.main_cause // biggest reason a truck didn't run → orange
         return (
-          <td key={c.k} className={`hidden ${SHOW.days} ${td} !px-2 text-right ${main ? "bg-orange-50 font-semibold text-(--dash-warn)" : MUTED}`}
+          <td key={c.k} className={`hidden ${SHOW.days} ${td} !px-2 text-right ${main ? "bg-(--dash-warn-bg) font-semibold text-(--dash-warn)" : MUTED}`}
             title={main ? "สาเหตุหลัก" : undefined} style={NUM}>
             {v ? fmtNum(v) : ""}
           </td>
@@ -158,6 +162,33 @@ function Row({ r, late, open, onOpen, live }: { r: FlatRow; late?: string; open?
           className="h-8 rounded-lg border border-(--dash-ring) px-3 text-[13px] font-medium text-(--s1) hover:bg-(--dash-hover)">ดู</button>}
       </td>
     </tr>
+  )
+}
+
+/**
+ * A date box that keeps what is typed to itself: Chrome fires a full date on every keystroke (typing the year gives
+ * 0002-12-01), so the page only gets it on blur, Enter or a short pause, and only a real day between min and max.
+ */
+function DateField({ label, value, min, max, disabled, onCommit }: { label: string; value: string; min?: string; max?: string; disabled?: boolean; onCommit: (v: string) => void }) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+  const ok = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v)) && v >= "2000-01-01"
+  const inRange = (v: string) => (!min || v >= min) && (!max || v <= max)
+  // on blur / Enter: a whole date outside min–max goes to the nearest end, anything else snaps back
+  const commit = (v: string, clamp: boolean) => {
+    clearTimeout(timer.current)
+    if (!ok(v) || (!clamp && !inRange(v))) { if (clamp) setDraft(null); return }
+    const c = min && v < min ? min : max && v > max ? max : v
+    setDraft(null)
+    if (c !== value) onCommit(c)
+  }
+  return (
+    <input type="date" aria-label={label} value={draft ?? value} min={min} max={max} disabled={disabled}
+      onChange={(e) => { const v = e.target.value; setDraft(v); clearTimeout(timer.current); timer.current = setTimeout(() => commit(v, false), 700) }}
+      onBlur={(e) => { if (draft != null) commit(e.target.value, true) }}
+      onKeyDown={(e) => { if (e.key === "Enter") commit(e.currentTarget.value, true) }}
+      className="bg-transparent text-[13px] font-semibold outline-none" />
   )
 }
 
@@ -225,7 +256,7 @@ export default function Page() {
   const closeCard = useCallback(() => setOpenRow(null), [])
   const [sort, setSort] = useState<{ k: SortKey; dir: 1 | -1 }>({ k: "pct", dir: 1 })
   const [res, setRes] = useState<Api | null>(null)
-  const [err, setErr] = useState<string | null>(null)
+  const [err, setErr] = useState<{ text: string; login: boolean } | null>(null)
   const [doneKey, setDoneKey] = useState("")
   const [loadedAt, setLoadedAt] = useState(0)
   const [nonce, setNonce] = useState(0)
@@ -236,9 +267,9 @@ export default function Page() {
     const ac = new AbortController()
     const p = new URLSearchParams(range ? { from: range.from, to: range.to, owner } : { round, owner, ...(month ? { month } : {}) })
     fetch(`/api/lkb-delivery?${p}`, { signal: ac.signal, cache: "no-store" })
-      .then((r) => { if (!r.ok || !r.headers.get("content-type")?.includes("json")) throw new Error(`เซิร์ฟเวอร์ตอบ ${r.status}`); return r.json() })
-      .then((j: Api) => { if (!j.success) throw new Error(j.error ?? "โหลดไม่ได้"); setRes(j); setErr(null); setLoadedAt(Date.now()) })
-      .catch((e) => { if (!ac.signal.aborted) setErr(e.message) })
+      .then((r) => readJson<Api>(r))
+      .then((j) => { setRes(j); setErr(null); setLoadedAt(Date.now()) })
+      .catch((e) => { if (!ac.signal.aborted) setErr({ text: errText(e), login: isLogin(e) }) })
       .finally(() => { if (!ac.signal.aborted) setDoneKey(key) })
     return () => ac.abort()
   }, [key, month, round, owner, range])
@@ -350,9 +381,19 @@ export default function Page() {
   const todoMine = useMemo(() => (todo.data?.items ?? []).filter((x) => (owner === "all" || x.owner === owner) && (!fl || x.fleet === fl) && (!pl || x.plant === pl) && (size === "all" || x.size === size)), [todo, owner, fl, pl, size])
   const todoOpen = useMemo(() => todoMine.filter((x) => stillOpen(x, liveOf(liveTrucks, x.plate))), [todoMine, liveTrucks])
   const notes = card && period ? dataNotes(onScreen, card.lag, period, (todo.data?.missing ?? []).filter((m) => !!card.range && m.date >= period.from && m.date <= period.to), card.range ? null : card.meta?.day_until) : []
+  // a to-do is about the newest status days: open the truck's row when the period on screen reaches that day, else the
+  // to-do's own window (no target figures: they belong to a period)
+  const [todoCard, setTodoCard] = useState<{ item: TodoItem; from: string; to: string } | null>(null)
+  const closeTodoCard = useCallback(() => setTodoCard(null), [])
   const openPlate = (plate: string) => {
     const doc = all.find((d) => d.level === "truck" && d.plate === plate)
-    if (doc) setOpenRow({ id: plate, level: "truck", label: doc.truck_no || plate, plate, owner: OWNER_LABEL[doc.owner ?? ""], fleet: doc.fleet ?? "", sub: doc.plant ?? "", doc })
+    const asOf = todo.data?.asOf
+    if (doc && period && (!asOf || (doc.status_until ?? period.to) >= asOf)) {
+      setOpenRow({ id: plate, level: "truck", label: doc.truck_no || plate, plate, owner: OWNER_LABEL[doc.owner ?? ""], fleet: doc.fleet ?? "", sub: doc.plant ?? "", doc })
+      return
+    }
+    const item = todo.data?.items.find((x) => x.plate === plate)
+    if (item && asOf) setTodoCard({ item, from: addDays(asOf, -(TODO_WINDOW - 1)), to: asOf })
   }
 
   // rows per page: "พอดีจอ" fits one screen (user 6/12/69), or a fixed 10 / 25 / 50
@@ -377,11 +418,12 @@ export default function Page() {
     return () => ro.disconnect()
   }, [card])
   const perPage = pageSize === "fit" ? fitRows : Number(pageSize)
-  const pageKey = JSON.stringify([card?.month, card?.round, card?.range, f.owner, fl, pl, tones, focus, causes, q, size, sort, perPage])
-  const [pg, setPg] = useState({ k: "", n: 0 })
+  // rows per page is left out of the key: a window resize keeps the row the user was on instead of going back to page 1
+  const pageKey = JSON.stringify([card?.month, card?.round, card?.range, f.owner, fl, pl, tones, focus, causes, q, size, sort])
+  const [pg, setPg] = useState({ k: "", n: 0, per: 15 })
   const pages = Math.max(1, Math.ceil(rows.length / perPage))
-  const page = pg.k === pageKey ? Math.min(pg.n, pages - 1) : 0
-  const go = (n: number) => setPg({ k: pageKey, n: Math.max(0, Math.min(pages - 1, n)) })
+  const page = pg.k === pageKey ? Math.min(Math.floor((pg.n * pg.per) / perPage), pages - 1) : 0
+  const go = (n: number) => setPg({ k: pageKey, n: Math.max(0, Math.min(pages - 1, n)), per: perPage })
   const shownRows = rows.slice(page * perPage, (page + 1) * perPage)
   const pageNums = Array.from(new Set([0, page - 1, page, page + 1, pages - 1].filter((n) => n >= 0 && n < pages))).sort((a, b) => a - b)
 
@@ -406,7 +448,6 @@ export default function Page() {
   const live = tab?.label.startsWith("ถึงล่าสุด")
   const shown = range ?? (first ? { from: first.start, to: first.data_until < first.end ? first.data_until : first.end } : null)
   const minDay = res?.months?.length ? `${res.months[res.months.length - 1]}-01` : undefined
-  const addDays = (d: string, n: number) => new Date(Date.parse(d) + n * 86400_000).toISOString().slice(0, 10)
   const pickFrom = (v: string) => {
     if (!v || !shown) return
     let to = shown.to < v ? v : shown.to
@@ -423,12 +464,12 @@ export default function Page() {
   const exportXlsx = () => {
     if (!card) return
     const head = ["Fleet", "แพล้นท์", "เลขรถ", "ทะเบียน", "บริษัท/ร่วม", "รายได้ เป้า (฿)", "รายได้ ทำได้ (฿)", "% รายได้", "ขาด/เกิน (฿)",
-      "Q เป้า", "Q ทำได้", "% Q", ...DAYS.map((c) => c.h), "เที่ยวงาน เป้า", "เที่ยวงาน ทำได้", "% เที่ยว", "สถานะล่าสุด", "ที่มา / ตั้งแต่"]
+      "Q เป้า", "Q ทำได้", "% Q", ...DAYS.map((c) => c.h), "วันทำงาน เป้า", "% วันทำงาน", "เที่ยวงาน เป้า", "เที่ยวงาน ทำได้", "% เที่ยว", "สถานะล่าสุด", "ที่มา / ตั้งแต่"]
     const body = rows.map((r) => {
-      const d = r.doc
+      const d = r.doc, wt = workDayTarget(d)
       return [d.fleet ?? "", d.plant ?? "", d.truck_no ?? "", d.plate ?? "", r.owner ?? "",
         d.target.rev_round || null, d.actual.rev, pct100(d.pct.rev_cum), d.target.rev_round ? d.actual.rev - d.target.rev_round : null,
-        noQ(d) ? null : d.target.q_round || null, noQ(d) ? null : d.actual.q, noQ(d) ? null : pct100(d.pct.q_cum), ...DAYS.map((c) => d.days[c.k]), tripTarget(d) || null, d.actual.trips, pct100(tripPct(d)), nowStatus(d, liveOf(liveTrucks, d.plate))?.label ?? "", nowStatus(d, liveOf(liveTrucks, d.plate))?.sub ?? ""]
+        noQ(d) ? null : d.target.q_round || null, noQ(d) ? null : d.actual.q, noQ(d) ? null : pct100(d.pct.q_cum), ...DAYS.map((c) => d.days[c.k]), wt > 0 ? Math.round(wt * 10) / 10 : null, pct100(wt > 0 ? d.days.work / wt : null), tripTarget(d) || null, d.actual.trips, pct100(tripPct(d)), nowStatus(d, liveOf(liveTrucks, d.plate))?.label ?? "", nowStatus(d, liveOf(liveTrucks, d.plate))?.sub ?? ""]
     })
     const per = card.range ? `${card.range.from}_${card.range.to}` : `${card.month}_${card.round}`
     const tag = [per, f.owner, size === "all" ? "" : size, fl, pl].filter(Boolean).join("_")
@@ -479,11 +520,10 @@ export default function Page() {
               <PillSelect label="ขนาดโม่" value={size} on={size !== "all"} set={(v) => setSize(v as TruckSize)} items={[["all", "ML+MS"], ["ML", "ML"], ["MS", "MS"]]} />
               <span role="group" aria-label="ช่วงวันที่" className={`${pill(!!range)} gap-1`} style={{ colorScheme: range ? "light" : "dark" }}>
                 <span className={range ? "text-(--dash-mut)" : "text-white/65"}>ช่วง</span>
-                <input type="date" aria-label="ตั้งแต่วันที่" value={shown?.from ?? ""} min={minDay} max={maxDay} disabled={loading || !shown}
-                  onChange={(e) => pickFrom(e.target.value)} className="bg-transparent text-[13px] font-semibold outline-none" />
+                {/* not disabled while loading: a newer date replaces the request (the fetch aborts the old one) */}
+                <DateField label="ตั้งแต่วันที่" value={shown?.from ?? ""} min={minDay} max={maxDay} disabled={!shown} onCommit={pickFrom} />
                 <span className="opacity-60">–</span>
-                <input type="date" aria-label="ถึงวันที่" value={shown?.to ?? ""} min={minDay} max={maxDay} disabled={loading || !shown}
-                  onChange={(e) => pickTo(e.target.value)} className="bg-transparent text-[13px] font-semibold outline-none" />
+                <DateField label="ถึงวันที่" value={shown?.to ?? ""} min={minDay} max={maxDay} disabled={!shown} onCommit={pickTo} />
                 {range && <button type="button" aria-label="กลับไปดูตามรอบ" onClick={() => setRange(null)} className="cursor-pointer text-(--dash-mut) hover:text-(--dash-ink-2)"><X className="size-4" /></button>}
               </span>
               {filtered && (
@@ -509,7 +549,9 @@ export default function Page() {
         </section>
 
         {err && <div role="alert" className="rounded-[14px] border border-(--dash-down) bg-(--dash-down-bg) p-4 text-[14px] text-(--dash-down)">
-          โหลดไม่ได้ · {err} <button type="button" onClick={() => setNonce((n) => n + 1)} className="ml-2 font-semibold underline">ลองใหม่</button></div>}
+          โหลดไม่ได้ · {err.text}{" "}
+          {err.login ? <a href={`/login?callbackUrl=${encodeURIComponent("/mixer-utilize")}`} className="ml-2 font-semibold underline">เข้าระบบใหม่</a>
+            : <button type="button" onClick={() => setNonce((n) => n + 1)} className="ml-2 font-semibold underline">ลองใหม่</button>}</div>}
         {!err && loading && !card && <KpiCards rev={{ target: 0, actual: 0, trucks: 0 }} q={{ target: 0, actual: 0, trucks: 0 }} stats={[]} points={[]} pass={{ pass: 0, of: 0 }} loading />}
         {!err && !loading && !card && <div className={`${CARD} p-8 text-center ${MUTED}`}>ยังไม่มีข้อมูลเดือนนี้</div>}
 
@@ -531,7 +573,14 @@ export default function Page() {
           </>
         )}
 
-        {ready && (
+        {ready && !all.length && !loading && (
+          <div role="status" className={`${CARD} flex flex-col items-center gap-2 p-8 text-center`}>
+            <p className="text-[14px] font-medium text-(--dash-ink-2)">{card.range ? "ช่วงนี้ยังไม่มีข้อมูลรายคัน" : "เดือนนี้ยังไม่มีข้อมูลรายคัน"}</p>
+            <p className={`text-[12.5px] ${MUTED}`}>ตัวเลขอาจกำลังคำนวณใหม่ รอสักครู่แล้วกดรีเฟรช</p>
+            <button type="button" onClick={() => setNonce((n) => n + 1)} className="mt-1 inline-flex h-8 items-center gap-1.5 rounded-lg border border-(--dash-ring) px-3 text-[13px] font-semibold text-(--s1) hover:bg-(--dash-hover)"><RefreshCw className="size-3.5" />รีเฟรช</button>
+          </div>
+        )}
+        {ready && all.length > 0 && (
           <section id="vehicles" aria-labelledby="t-vehicles" className={`${CARD} flex scroll-mt-4 flex-col overflow-hidden`}>
             <div className="flex flex-wrap items-center gap-2 px-2.5 py-1.5 text-white" style={{ background: TONE.head }}>
               <h2 id="t-vehicles" className="text-[12.5px] font-bold"><span className="opacity-80">4.4</span> รายคัน</h2>
@@ -597,7 +646,7 @@ export default function Page() {
                     <th scope="col" aria-sort={ariaSort("q")} className={`hidden ${SHOW.q} ${th}`} title="คิว โม่ใหญ่ (โม่เล็กกับ UMO ไม่นับ Q)">{sortBtn("q", "Q % เป้า")}</th>
                     <th scope="col" aria-sort={ariaSort("trips")} className={`hidden ${SHOW.trips} ${th}`} title={`เป้า ${TRIPS_PER_DAY} เที่ยวต่อวัน × วันในช่วง (วันซ่อมก็นับ) · นับตั๋วปกติที่เป็นงานวิ่ง`}>{sortBtn("trips", "เที่ยว % เป้า")}</th>
                     <th scope="col" aria-sort={ariaSort("work")} className={`hidden ${SHOW.trips} ${th}`} title="วันทำงานในช่วง เทียบเป้าวันทำงาน · % = ทำได้ ÷ เป้า">{sortBtn("work", "วันทำงาน % เป้า")}</th>
-                    <th scope="col" aria-sort={ariaSort("latest")} className={`hidden ${SHOW.trips} ${th} !px-2`} title={atms?.at ? `สถานะตอนนี้จาก ATMS ณ ${ddmm(atms.at)}` : "สถานะของวันล่าสุดที่มีสถานะ"}>{sortBtn("latest", "สถานะล่าสุด")}</th>
+                    <th scope="col" aria-sort={ariaSort("latest")} className={`hidden ${SHOW.trips} ${th} !px-2`} title={atms?.at ? `สถานะตอนนี้จาก ATMS ณ ${bkk(atms.at)}` : "สถานะของวันล่าสุดที่มีสถานะ"}>{sortBtn("latest", "สถานะล่าสุด")}</th>
                     {LOST_DAYS.map((c) => (
                       <th key={c.k} scope="col" aria-sort={ariaSort(c.k)} className={`hidden ${SHOW.days} ${th} w-[58px] !whitespace-normal !px-2 !pt-1 text-right text-[11px] leading-tight`}>{sortBtn(c.k, c.h)}</th>
                     ))}
@@ -646,6 +695,10 @@ export default function Page() {
         )}
         {openRow && period && (
           <TruckDetailCard doc={openRow.doc} plate={openRow.plate!} label={openRow.label} owner={openRow.owner} from={period.from} to={openRow.doc.status_until && openRow.doc.status_until > period.to ? openRow.doc.status_until : period.to} onClose={closeCard} />
+        )}
+        {todoCard && (
+          <TruckDetailCard plate={todoCard.item.plate} label={todoCard.item.truck_no || todoCard.item.plate} owner={OWNER_LABEL[todoCard.item.owner]}
+            fleet={todoCard.item.fleet} plant={todoCard.item.plant} from={todoCard.from} to={todoCard.to} onClose={closeTodoCard} />
         )}
       </div>
     </div>

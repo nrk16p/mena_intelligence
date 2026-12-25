@@ -1,8 +1,10 @@
 "use client"
 
+import { useContext } from "react"
 import { CartesianGrid, LabelList, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts"
 import { STATUS_LINES, ddmm, fmtNum, type StatusPoint } from "@/lib/lkb-delivery"
 import { STATUS_HEX } from "./ui"
+import { BigCtx } from "./dash"
 import { useChartHover } from "./use-chart-hover"
 
 /**
@@ -16,13 +18,13 @@ const OFF_COLOR = "var(--dash-ink-2)"
 // trucks that did not run, a straight line per row with the day's change written at each point: ▲3 red when the count
 // rose from the day before, ▼2 green when it fell (user 10/12/69: "line เหมือนเดิม แต่มีลูกศรและจำนวนการเปลี่ยนแปลง").
 // More trucks off the road is the bad direction. Every point is labelled up to MAX_LABELS days; a longer range would
-// overlap, so it keeps the last day only.
+// overlap, so it keeps the last day only; the expanded box is wide enough for every day.
 const UP = "var(--dash-down)", DOWN = "var(--dash-up)"
 const MAX_LABELS = 16
-const trendLabels = (v: number[]) => (
+const trendLabels = (v: number[], all = false) => (
   <LabelList dataKey="date" content={(p) => {
     const i = Number(p.index), x = Number(p.x), y = Number(p.y)
-    if (!i || !Number.isFinite(x + y) || (v.length > MAX_LABELS && i !== v.length - 1)) return null
+    if (!i || !Number.isFinite(x + y) || (!all && v.length > MAX_LABELS && i !== v.length - 1)) return null
     const d = Math.round(v[i] - v[i - 1])
     if (!d) return null
     const last = i === v.length - 1
@@ -65,6 +67,7 @@ export function ReasonRows({ points, avg }: { points: StatusPoint[]; avg: Record
   const offRange: [number, number] = offDay.length ? [Math.min(...offDay), Math.max(...offDay)] : [0, 0]
   const offPoints = points.map((p, i) => ({ date: p.date, off: offDay[i] }))
   const h = useChartHover(points)
+  const big = useContext(BigCtx)
   // hovering a day turns the "เฉลี่ย" column into that day's numbers (one readout, never a box over the charts)
   const val = (k: string) => (h.point ? h.point[k] ?? 0 : avg[k] ?? 0)
   const offVal = h.point ? OFF.reduce((t, l) => t + (h.point![l.k] ?? 0), 0) : offAvg
@@ -88,7 +91,7 @@ export function ReasonRows({ points, avg }: { points: StatusPoint[]; avg: Record
               {NO_TIP}
               {cursor}
               <ReferenceLine y={offAvg} stroke={OFF_COLOR} strokeDasharray="4 4" strokeOpacity={0.6} />
-              <Line type="linear" dataKey="off" stroke={OFF_COLOR} strokeWidth={2} dot={{ r: 2 }} isAnimationActive={false}>{trendLabels(offDay)}</Line>
+              <Line type="linear" dataKey="off" stroke={OFF_COLOR} strokeWidth={2} dot={{ r: 2 }} isAnimationActive={false}>{trendLabels(offDay, big)}</Line>
             </LineChart>
           </ResponsiveContainer>
         </div>
@@ -112,7 +115,7 @@ export function ReasonRows({ points, avg }: { points: StatusPoint[]; avg: Record
                       <YAxis hide domain={[0, offMax]} />
                       {NO_TIP}
                       {cursor}
-                      <Line type="linear" dataKey={l.k} stroke={l.color} strokeWidth={2} dot={{ r: 2 }} isAnimationActive={false}>{trendLabels(points.map((p) => p[l.k] ?? 0))}</Line>
+                      <Line type="linear" dataKey={l.k} stroke={l.color} strokeWidth={2} dot={{ r: 2 }} isAnimationActive={false}>{trendLabels(points.map((p) => p[l.k] ?? 0), big)}</Line>
                     </LineChart>
                   </ResponsiveContainer>
                 )}

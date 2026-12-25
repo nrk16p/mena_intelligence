@@ -6,7 +6,7 @@
  * chart | table switch and an expand box, legend and tooltip.
  * Colours come from `dash.css`, never from the app theme.
  */
-import { createContext, useContext, useState, type ReactNode } from "react"
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react"
 import { ArrowDownRight, ArrowUpRight, BarChart3, Lightbulb, Maximize2, Minus, Table2, X } from "lucide-react"
 import { ResponsiveContainer } from "recharts"
 
@@ -58,6 +58,25 @@ export function DashCard({ no, title, tone = "force", sub, action, legend, table
   const page = useContext(ViewCtx)
   const [own, setOwn] = useState<{ view: View; stamp: number } | null>(null)
   const [focus, setFocus] = useState<View | null>(null)
+  const open = focus != null
+  const dlg = useRef<HTMLDivElement>(null)
+  const closeBtn = useRef<HTMLButtonElement>(null)
+  // the expanded box behaves like the truck card: Esc closes it, focus goes in and back to the button, the page stays put
+  useEffect(() => {
+    if (!open) return
+    const back = document.activeElement as HTMLElement | null
+    closeBtn.current?.focus()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || (e.target as HTMLElement | null)?.closest?.('[role="listbox"],[role="menu"]')) return
+      // a truck card opened from inside the box sits on top: Esc closes that one first
+      const modals = document.querySelectorAll('[aria-modal="true"]')
+      if (modals[modals.length - 1] === dlg.current) setFocus(null)
+    }
+    window.addEventListener("keydown", onKey)
+    const prev = document.body.style.overflow
+    document.body.style.overflow = "hidden"
+    return () => { window.removeEventListener("keydown", onKey); document.body.style.overflow = prev; back?.focus?.() }
+  }, [open])
   const view: View = table ? (own && own.stamp === page.stamp ? own.view : page.view) : "chart"
   const span = full ? "@[760px]:col-span-2 @[1240px]:col-span-4" : wide ? "@[760px]:col-span-2" : ""
   const name = no ? `${no} ${title}` : title
@@ -85,13 +104,13 @@ export function DashCard({ no, title, tone = "force", sub, action, legend, table
 
       {focus ? (
         <div className="dash fixed inset-0 z-50 flex items-center justify-center !bg-black/45 p-3 sm:p-6" onMouseDown={(e) => { if (e.target === e.currentTarget) setFocus(null) }}>
-          <div role="dialog" aria-modal="true" aria-label={name} className="flex max-h-full w-full max-w-[1440px] flex-col gap-3 overflow-hidden rounded-2xl bg-(--dash-page) p-4 text-(--dash-ink) shadow-2xl">
+          <div ref={dlg} role="dialog" aria-modal="true" aria-label={name} className="flex max-h-full w-full max-w-[1440px] flex-col gap-3 overflow-hidden rounded-2xl bg-(--dash-page) p-4 text-(--dash-ink) shadow-2xl">
             <div className="flex flex-wrap items-center gap-2 rounded-lg px-3 py-2 text-white" style={{ background: TONE[tone] }}>
               <span className="text-[13px] font-bold">{name}</span>
               <span className="ml-auto flex flex-wrap items-center gap-2">
                 {focus === "chart" ? action : null}
                 {table ? <DarkSeg label="มุมมองในกล่อง" value={focus} options={VIEW_OPTS} onChange={setFocus} /> : null}
-                <button type="button" onClick={() => setFocus(null)} aria-label="ปิด" className="grid size-7 cursor-pointer place-items-center rounded-md text-white/80 ring-1 ring-white/20 ring-inset hover:bg-white/15 hover:text-white"><X size={15} aria-hidden /></button>
+                <button ref={closeBtn} type="button" onClick={() => setFocus(null)} aria-label="ปิด" className="grid size-7 cursor-pointer place-items-center rounded-md text-white/80 ring-1 ring-white/20 ring-inset hover:bg-white/15 hover:text-white"><X size={15} aria-hidden /></button>
               </span>
             </div>
             <BigCtx.Provider value>

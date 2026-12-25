@@ -63,6 +63,33 @@ export function FleetTargetTile({ groups }: { groups: FleetGroup[] }) {
 
 // ── 1.2 ──
 const MAX_LABELS = 16
+/** which days get a number: all of them in the expanded box or up to MAX_LABELS days, else every second day ending on the last */
+const labelled = (i: number, n: number, big: boolean) => big || n <= MAX_LABELS || (n - 1 - i) % 2 === 0
+type RunPoint = { date: string; w: number; all: number; off: number; share: number; v: number }
+function RunChart({ data, unit, lo, hi, pad }: { data: RunPoint[]; unit: "n" | "p"; lo: number; hi: number; pad: number }) {
+  const big = useContext(BigCtx)
+  const n = data.length
+  const fmt = (v: unknown) => (unit === "p" ? `${v}%` : fmtNum(Number(v)))
+  return (
+    <ChartFrame height={250}>
+      <ComposedChart data={data} margin={{ top: 18, right: 18, bottom: 0, left: -8 }}>
+        <defs><linearGradient id="mu-run" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={DONE} stopOpacity={0.22} /><stop offset="100%" stopColor={DONE} stopOpacity={0.02} /></linearGradient></defs>
+        <CartesianGrid vertical={false} />
+        <XAxis dataKey="date" tickLine={false} axisLine={false} minTickGap={12} padding={{ left: 18, right: 8 }} />
+        <YAxis tickLine={false} axisLine={false} allowDecimals={false} domain={[Math.max(0, Math.floor(lo - pad)), Math.ceil(hi + pad * 0.5)]} tickFormatter={(v) => (unit === "p" ? `${v}%` : fmtNum(v))} />
+        <Tooltip content={(t) => { const d = t.payload?.[0]?.payload as RunPoint | undefined; return t.active && d ? <TipBox title={d.date} lines={[{ label: "วิ่งงาน", value: `${fmtNum(d.w)} คัน (${pctTxt(d.share)})`, color: DONE }, { label: "ไม่ได้วิ่ง", value: `${fmtNum(d.off)} คัน`, color: MISS }, { label: "รวม", value: `${fmtNum(d.all)} คัน` }]} /> : null }} />
+        {unit === "n" && <Line dataKey="all" stroke="var(--dash-ink-2)" strokeWidth={1.5} strokeDasharray="5 4" dot={false} isAnimationActive={false} />}
+        <Area dataKey="v" type="linear" stroke={DONE} strokeWidth={2.2} fill="url(#mu-run)" dot={n <= MAX_LABELS || big ? { r: 2.5, fill: DONE, strokeWidth: 0 } : false} isAnimationActive={false}>
+          <LabelList dataKey="v" content={(p) => {
+            const i = Number(p.index), x = Number(p.x), y = Number(p.y)
+            if (!labelled(i, n, big) || !Number.isFinite(x + y)) return null
+            return <text x={x} y={y - 6} textAnchor="middle" fontSize={big && n > MAX_LABELS ? 11 : 11.5} fontWeight={600} fill="var(--dash-ink)">{fmt(p.value)}</text>
+          }} />
+        </Area>
+      </ComposedChart>
+    </ChartFrame>
+  )
+}
 export function TrendTile({ points, avg }: { points: StatusPoint[]; avg: Record<string, number> }) {
   const [what, setWhat] = useState<"run" | "off">("run")
   const [unit, setUnit] = useState<"n" | "p">("n")
@@ -84,19 +111,7 @@ export function TrendTile({ points, avg }: { points: StatusPoint[]; avg: Record<
       {what === "off" ? <ReasonRows points={points} avg={avg} /> : (
         <>
           <ChartLegend items={[{ label: unit === "n" ? "รถวิ่งงาน" : "% รถที่วิ่งงาน", color: DONE }, ...(unit === "n" ? [{ label: "รถทั้งหมดที่มีสถานะ", color: "var(--dash-ink-2)", dashed: true }] : [])]} />
-          <ChartFrame height={250}>
-            <ComposedChart data={data} margin={{ top: 18, right: 18, bottom: 0, left: -8 }}>
-              <defs><linearGradient id="mu-run" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={DONE} stopOpacity={0.22} /><stop offset="100%" stopColor={DONE} stopOpacity={0.02} /></linearGradient></defs>
-              <CartesianGrid vertical={false} />
-              <XAxis dataKey="date" tickLine={false} axisLine={false} minTickGap={12} padding={{ left: 18, right: 8 }} />
-              <YAxis tickLine={false} axisLine={false} allowDecimals={false} domain={[Math.max(0, Math.floor(lo - pad)), Math.ceil(hi + pad * 0.5)]} tickFormatter={(v) => (unit === "p" ? `${v}%` : fmtNum(v))} />
-              <Tooltip content={(t) => { const d = t.payload?.[0]?.payload as (typeof data)[number] | undefined; return t.active && d ? <TipBox title={d.date} lines={[{ label: "วิ่งงาน", value: `${fmtNum(d.w)} คัน (${pctTxt(d.share)})`, color: DONE }, { label: "ไม่ได้วิ่ง", value: `${fmtNum(d.off)} คัน`, color: MISS }, { label: "รวม", value: `${fmtNum(d.all)} คัน` }]} /> : null }} />
-              {unit === "n" && <Line dataKey="all" stroke="var(--dash-ink-2)" strokeWidth={1.5} strokeDasharray="5 4" dot={false} isAnimationActive={false} />}
-              <Area dataKey="v" type="linear" stroke={DONE} strokeWidth={2.2} fill="url(#mu-run)" dot={data.length <= MAX_LABELS ? { r: 2.5, fill: DONE, strokeWidth: 0 } : false} isAnimationActive={false}>
-                {data.length <= MAX_LABELS && <LabelList dataKey="v" position="top" formatter={(v) => (unit === "p" ? `${v}%` : fmtNum(Number(v)))} style={{ fill: "var(--dash-ink)", fontSize: 11.5, fontWeight: 600 }} />}
-              </Area>
-            </ComposedChart>
-          </ChartFrame>
+          <RunChart data={data} unit={unit} lo={lo} hi={hi} pad={pad} />
         </>
       )}
     </DashCard>

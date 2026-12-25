@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { truckDays, transferOf, transferSummary, allowlist, canSee, fmtCell, flatRows, matrixRows, totalsFor, plantsOf, isStale, pctTone, roundTabs, suggestions, tableRows, rangeTrucks, statusSeries, targetMix, statusStrip, gaugeTotals, budgetGauge, monthShares, tripTarget, tripPct, fillSeq, cutStatus, filteredTrucks, monthsBetween, rangeDays, cleanRows, isJunkPlate, targetBands, fleetOverview, type DailyDoc, type RoundDoc } from "@/lib/lkb-delivery"
+import { truckDays, transferOf, transferSummary, allowlist, canSee, fmtCell, flatRows, matrixRows, totalsFor, plantsOf, isStale, pctTone, roundTabs, suggestions, tableRows, rangeTrucks, statusSeries, targetMix, statusStrip, gaugeTotals, budgetGauge, monthShares, tripTarget, tripPct, fillSeq, cutStatus, filteredTrucks, monthsBetween, rangeDays, cleanRows, isJunkPlate, targetBands, fleetOverview, workDayTarget, type DailyDoc, type RoundDoc } from "@/lib/lkb-delivery"
 
 const base = {
   month: "2026-11", round: "r4", start: "2026-11-01", end: "2026-11-30", data_until: "2026-11-30", complete: true, cal_days: 30,
@@ -318,6 +318,20 @@ describe("budgetGauge", () => {
     const s = monthShares("2026-10-30", "2026-11-02")
     expect(s["2026-10"]).toBeCloseTo(2 / 31)
     expect(s["2026-11"]).toBeCloseTo(2 / 30)
+  })
+})
+
+describe("workDayTarget (27 days a month)", () => {
+  it("one month: 27 × days ÷ days in the month, as before", () => {
+    expect(workDayTarget({ cal_days: 15, month: "2026-11", start: "2026-11-01", end: "2026-11-30", data_until: "2026-11-15" })).toBeCloseTo(13.5)
+    expect(workDayTarget({ cal_days: 30, month: "2026-11" })).toBeCloseTo(27)
+  })
+  it("a range over two months counts 27 for each month, not 27 in all", () => {
+    expect(workDayTarget({ cal_days: 61, month: "2026-12", start: "2026-11-01", end: "2026-12-31", data_until: "2026-12-31" })).toBeCloseTo(54)
+    // 16–30 Nov + 1–15 Dec = 27 × (15/30 + 15/31)
+    expect(workDayTarget({ cal_days: 30, month: "2026-12", start: "2026-11-16", end: "2026-12-15", status_until: "2026-12-15", data_until: "2026-12-10" })).toBeCloseTo(27 * (15 / 30 + 15 / 31))
+    // a truck with rows on half the days gets half the target
+    expect(workDayTarget({ cal_days: 15, month: "2026-12", start: "2026-11-16", end: "2026-12-15", status_until: "2026-12-15" })).toBeCloseTo(27 * (15 / 30 + 15 / 31) / 2)
   })
 })
 

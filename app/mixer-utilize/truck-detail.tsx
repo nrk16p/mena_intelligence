@@ -8,6 +8,7 @@ import { X } from "lucide-react"
 import { DAY_TYPE_LABEL, ddmm, fmtNum, noQTruck, pctTone, transferOf, transferSummary, tripPct, tripTarget, truckDays, type RoundDoc, type TicketLine, type TruckDetail } from "@/lib/lkb-delivery"
 import { statusName } from "@/lib/lkb-status-name"
 import { STATUS_HEX, TONE_HEX, TONE_TXT } from "./ui"
+import { errText, readJson } from "./load-error"
 
 const KIND: Record<TicketLine["kind"], string> = { trip: "เที่ยว", lump: "บรรทัดเหมา", move_fee: "ค่าโอนย้าย" }
 // day status dot in the page's status colours (design canvas 7/12/69)
@@ -16,7 +17,8 @@ const td = "whitespace-nowrap px-2 py-1 text-right"
 
 const pct = (p: number | null | undefined) => (p == null ? "—" : `${(p * 100).toFixed(1)}%`)
 
-export function TruckDetailCard({ doc, plate, label, owner, from, to, onClose }: { doc: RoundDoc; plate: string; label: string; owner?: string; from: string; to: string; onClose: () => void }) {
+/** `doc` = the row on screen with its target figures; without it (a to-do truck outside the period) only the days and tickets */
+export function TruckDetailCard({ doc, plate, label, owner, fleet, plant, from, to, onClose }: { doc?: RoundDoc; plate: string; label: string; owner?: string; fleet?: string | null; plant?: string | null; from: string; to: string; onClose: () => void }) {
   const closeBtn = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     closeBtn.current?.focus()
@@ -31,14 +33,16 @@ export function TruckDetailCard({ doc, plate, label, owner, from, to, onClose }:
   useEffect(() => {
     const ac = new AbortController()
     fetch(`/api/lkb-delivery/truck?${new URLSearchParams({ plate, from, to })}`, { signal: ac.signal })
-      .then((r) => r.json())
-      .then((j) => { if (!j.success) throw new Error(j.error ?? "โหลดไม่ได้"); setData(j.data) })
-      .catch((e) => { if (!ac.signal.aborted) setErr(e.message) })
+      .then((r) => readJson<{ success: boolean; data: TruckDetail; error?: string }>(r))
+      .then((j) => setData(j.data))
+      .catch((e) => { if (!ac.signal.aborted) setErr(errText(e)) })
     return () => ac.abort()
   }, [plate, from, to])
   const d = doc
-  const moves = data ? transferSummary(truckDays(data), d.fleet) : null
-  const stats: [string, string, number | null, string?][] = [
+  const mainFleet = d ? d.fleet : fleet
+  const mainPlant = d ? d.plant : plant
+  const moves = data ? transferSummary(truckDays(data), mainFleet) : null
+  const stats: [string, string, number | null, string?][] = !d ? [] : [
     ["รายได้", `ทำได้ ${fmtNum(d.actual.rev)} / เป้า ${fmtNum(d.target.rev_round)}`, d.pct.rev_cum],
     ...(noQTruck(d) ? [] : [["Q", `ทำได้ ${fmtNum(d.actual.q, 1)} / เป้า ${fmtNum(d.target.q_round)}`, d.pct.q_cum] as [string, string, number | null]]),
     ["เที่ยว", `ทำได้ ${fmtNum(d.actual.trips)} / เป้า ${fmtNum(tripTarget(d))}`, tripPct(d)],
@@ -53,14 +57,14 @@ export function TruckDetailCard({ doc, plate, label, owner, from, to, onClose }:
             <div className="flex flex-wrap items-baseline gap-x-2">
               <span className="text-[16px] font-semibold">{label}</span>
               {plate !== label && <span className="text-[12px] text-(--dash-mut)">{plate}</span>}
-              <span className="text-[12px] text-(--dash-mut)">{d.fleet ?? "ไม่มีฟลีท"}{d.plant ? ` · ${d.plant}` : ""}{owner ? ` · ${owner}` : ""}</span>
+              <span className="text-[12px] text-(--dash-mut)">{mainFleet ?? "ไม่มีฟลีท"}{mainPlant ? ` · ${mainPlant}` : ""}{owner ? ` · ${owner}` : ""}</span>
             </div>
-            <div className="text-[12px] text-(--dash-mut)">{ddmm(from)}–{ddmm(to)}</div>
+            <div className="text-[12px] text-(--dash-mut)">{ddmm(from)}–{ddmm(to)}{d ? "" : " · ช่วงของรายการต้องทำ · ยอดเทียบเป้าดูในตารางรายคัน"}</div>
           </div>
           <button ref={closeBtn} type="button" aria-label="ปิด" onClick={onClose}
             className="ml-auto rounded-md p-1 text-(--dash-mut) hover:bg-(--dash-mid) hover:text-(--dash-ink-2)"><X className="size-4" /></button>
         </div>
-        <div className={`grid grid-cols-2 gap-2 border-b border-(--dash-ring) px-5 py-3 ${stats.length > 3 ? "sm:grid-cols-5" : "sm:grid-cols-4"}`} style={{ fontVariantNumeric: "tabular-nums" }}>
+        <div className={`grid grid-cols-2 gap-2 border-b border-(--dash-ring) px-5 py-3 ${!d ? "sm:grid-cols-4" : stats.length > 3 ? "sm:grid-cols-5" : "sm:grid-cols-4"}`} style={{ fontVariantNumeric: "tabular-nums" }}>
           {stats.map(([k, v, p, sub]) => (
             <div key={k} className="flex flex-col gap-1 rounded-lg border border-(--dash-ring) px-3 py-2">
               <div className="flex items-baseline justify-between gap-2 text-[12px] text-(--dash-mut)"><span>{k}</span>
@@ -77,7 +81,7 @@ export function TruckDetailCard({ doc, plate, label, owner, from, to, onClose }:
           </div>
         </div>
         <div className="min-h-0 flex-1 overflow-auto">
-          <TruckDetailPanel data={data} err={err} from={from} to={to} mainFleet={d.fleet} />
+          <TruckDetailPanel data={data} err={err} from={from} to={to} mainFleet={mainFleet} />
         </div>
       </div>
     </div>
@@ -99,14 +103,15 @@ function TruckDetailPanel({ data, err, from, to, mainFleet }: { data: TruckDetai
         {gpm && <span title="เดือนที่มี GPM ใช้ยอดเดือนจาก GPM แล้วกระจายลงวันตามสัดส่วนตั๋ว">รายได้ / คิว / เที่ยวต่อวัน = GPM กระจายตามตั๋ว · ค่าจัดส่งในตั๋ว = ATMS</span>}
       </div>
       <div className="rounded-lg border border-(--dash-ring)">
-        <table className="w-full table-fixed border-collapse text-[12px]" style={{ fontVariantNumeric: "tabular-nums" }}>
+        {/* phones: ปลายทาง drops out and the columns size to their text, so numbers don't run into each other; LDT stays (user 13/12/69) */}
+        <table className="w-full border-collapse text-[12px] sm:table-fixed" style={{ fontVariantNumeric: "tabular-nums" }}>
           <thead className="sticky top-0 bg-(--dash-surface) text-[11px] text-(--dash-mut)">
             <tr>
               <th className="w-[7%] px-2 py-1 text-left font-normal">วันที่</th>
               <th className="w-[21%] px-2 py-1 text-left font-normal">สถานะ</th>
               <th className="w-[24%] px-2 py-1 text-left font-normal">แพล้นท์ / บริการ</th>
               <th className="w-[14%] px-2 py-1 text-left font-normal">LDT</th>
-              <th className="px-2 py-1 text-left font-normal">ปลายทาง</th>
+              <th className="hidden px-2 py-1 text-left font-normal sm:table-cell">ปลายทาง</th>
               <th className={`${td} w-[6%] font-normal`}>เที่ยว</th>
               <th className={`${td} w-[6%] font-normal`}>Q</th>
               <th className={`${td} w-[9%] font-normal`}>รายได้ ฿</th>
@@ -139,9 +144,10 @@ function DayRows({ d, moved }: { d: ReturnType<typeof truckDays>[number]; moved:
           )}
           {d.status ? <span className="block pl-3.5 text-[11px] text-(--dash-mut)"><b className="font-semibold text-(--dash-ink-2)">{d.status}</b> {statusName(d.status) ?? "ไม่มีในตารางรหัส"}</span> : null}
         </td>
-        <td className="truncate px-2 py-1 text-(--dash-ink-2)">{d.plant}</td>
+        <td className="max-w-[110px] truncate px-2 py-1 text-(--dash-ink-2) sm:max-w-none">{d.plant}</td>
         {/* every day with trips must show its LDT (user 13/12/69); say so when the lines are missing, never leave it blank */}
-        <td colSpan={2} className="whitespace-nowrap px-2 py-1 text-[11px] text-(--dash-warn)">{d.trips > 0 && !d.lines.length ? "ไม่พบ LDT ของวันนี้" : null}</td>
+        <td colSpan={2} className="hidden whitespace-nowrap px-2 py-1 text-[11px] text-(--dash-warn) sm:table-cell">{d.trips > 0 && !d.lines.length ? "ไม่พบ LDT ของวันนี้" : null}</td>
+        <td className="px-2 py-1 text-[11px] text-(--dash-warn) sm:hidden">{d.trips > 0 && !d.lines.length ? "ไม่พบ LDT ของวันนี้" : null}</td>
         <td className={td}>{d.trips ? fmtNum(d.trips) : ""}</td>
         <td className={td}>{d.q ? fmtNum(d.q, 1) : ""}</td>
         <td className={td}>{d.rev ? fmtNum(d.rev) : ""}{d.unpriced_trips ? <span className="ml-0.5 text-(--dash-warn)" title={`รอคิดราคา ${d.unpriced_trips} เที่ยว`}>*</span> : null}</td>
@@ -150,9 +156,9 @@ function DayRows({ d, moved }: { d: ReturnType<typeof truckDays>[number]; moved:
         <tr key={i} className="bg-(--dash-surface)/60 text-(--dash-mut)">
           <td />
           <td className="whitespace-nowrap px-2 py-0.5 pl-4 text-[11px]">{KIND[t.kind]}</td>
-          <td className="truncate px-2 py-0.5 text-[11px]" title={`${t.service} · ${t.plant ?? ""}`}>{t.plant ?? "—"} · {t.service}</td>
+          <td className="max-w-[110px] truncate px-2 py-0.5 text-[11px] sm:max-w-none" title={`${t.service} · ${t.plant ?? ""}`}>{t.plant ?? "—"} · {t.service}</td>
           <td className="whitespace-nowrap px-2 py-0.5 text-[11px]">{t.ldt ?? "—"}</td>
-          <td className="truncate px-2 py-0.5 text-[11px]" title={[t.shipto, t.province].filter(Boolean).join(" · ")}>{[t.shipto, t.province].filter(Boolean).join(" · ") || "—"}</td>
+          <td className="hidden truncate px-2 py-0.5 text-[11px] sm:table-cell" title={[t.shipto, t.province].filter(Boolean).join(" · ")}>{[t.shipto, t.province].filter(Boolean).join(" · ") || "—"}</td>
           <td className={`${td} py-0.5 text-[11px]`}>{t.trip ? 1 : ""}</td>
           <td className={`${td} py-0.5 text-[11px]`}>{t.q ? fmtNum(t.q, 1) : t.weight && t.kind === "trip" ? <span title="ไม่นับ Q (โม่เล็ก / UMO / เกิน 12)">({fmtNum(t.weight, 1)})</span> : ""}</td>
           <td className={`${td} py-0.5 text-[11px]`}>{t.amount ? fmtNum(t.amount) : t.kind === "trip" ? <span className="text-(--dash-warn)">รอคิดราคา</span> : "0"}</td>

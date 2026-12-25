@@ -629,7 +629,17 @@ export const MIX_CAUSES = ["วิ่งครบ", "ซ่อม", "ลา", "�
 // ("ทำเทียบรายวัน ขึ้นอยู่กับวันปัจจุบัน และรอบ") — e.g. 1–15 Nov → 27 × 15/30 = 13.5 days
 export const WORK_DAYS_TARGET = 27
 const monthDays = (ym: string) => { const [y, m] = ym.split("-").map(Number); return y && m ? new Date(Date.UTC(y, m, 0)).getUTCDate() : 30 }
-export const workDayTarget = (d: Pick<RoundDoc, "cal_days" | "month">) => (WORK_DAYS_TARGET * Math.min(d.cal_days, monthDays(d.month))) / monthDays(d.month)
+type WorkDayDoc = Pick<RoundDoc, "cal_days" | "month"> & Partial<Pick<RoundDoc, "start" | "end" | "data_until" | "status_until">>
+export function workDayTarget(d: WorkDayDoc): number {
+  const single = (WORK_DAYS_TARGET * Math.min(d.cal_days, monthDays(d.month))) / monthDays(d.month)
+  // a range over two months: 27 a month for each month's share of the days covered, so 1/11–31/12 is 54, not 27
+  let last = d.status_until ?? d.data_until ?? d.end
+  if (last && d.end && last > d.end) last = d.end
+  if (!d.start || !last || last < d.start || d.start.slice(0, 7) === last.slice(0, 7)) return single
+  const span = rangeDays(d.start, last)
+  const months = Object.values(monthShares(d.start, last)).reduce((s, v) => s + v, 0)
+  return WORK_DAYS_TARGET * months * Math.min(d.cal_days / span, 1)
+}
 export type MixMetric = "rev" | "q" | "days"
 /** % of target per truck for each metric; null = no target for this truck (โม่เล็ก / UMO have no Q target) */
 const mixPct = (t: RoundDoc, m: MixMetric): number | null => {

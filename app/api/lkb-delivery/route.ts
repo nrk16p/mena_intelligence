@@ -29,6 +29,6 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ success: true, months, data: card })
   } catch (error: unknown) {
     console.error("lkb-delivery API error:", error)
-    return NextResponse.json({ success: false, error: error instanceof Error ? error.message : "Internal Server Error" }, { status: 500 })
+    return NextResponse.json({ success: false, error: "โหลดข้อมูลไม่ได้ ลองใหม่อีกครั้ง" }, { status: 500 })
   }
 }

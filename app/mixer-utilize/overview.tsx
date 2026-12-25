@@ -46,7 +46,7 @@ function KpiCard({ k, loading, onFocus, prevLabel }: { k: Kpi; loading?: boolean
     <article className="flex min-w-0 flex-col gap-2 rounded-[14px] border border-(--dash-ring) bg-(--dash-surface) px-5 py-4">
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
         <h3 className="text-[12.5px] text-(--dash-ink-2)">{k.label}</h3>
-        <Pill tone={k.tone}>{k.status}</Pill>
+        {loading ? <span aria-hidden className="h-5 w-14 rounded-full bg-(--dash-mid)" /> : <Pill tone={k.tone}>{k.status}</Pill>}
       </div>
       {loading ? (
         <div aria-hidden className="flex flex-col gap-3"><div className="h-8 w-3/5 rounded-md bg-(--dash-mid)" /><div className="h-2 rounded bg-(--dash-mid)" /><div className="h-3.5 w-4/5 rounded bg-(--dash-mid)" /></div>
