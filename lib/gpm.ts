@@ -204,6 +204,9 @@ export function prevPeriod(p: Period, months: number[]): Period | null {
   return months.length && from >= months[0] ? { from, to: p.from - 1 } : null
 }
 
+/** year to date as of the period picked: from the first month with data to the period's last month */
+export const ytdPeriod = (p: Period, months: number[]): Period => ({ from: months.length ? Math.min(months[0], p.from) : p.from, to: p.to })
+
 export type Size = "all" | "L" | "S"
 export const SIZE_LABEL: Record<Size, string> = { all: "ทุกขนาด", L: "โม่ใหญ่", S: "โม่เล็ก" }
 export function scopeRows(d: Data, fleet: string, size: Size): Row[] {
@@ -348,6 +351,27 @@ export function fleetRows(period: readonly Row[], prev: readonly Row[] | null, y
     return { fleet, sum, prev: before ? sumRows(before.get(fleet) ?? []) : null, perMonth, tiny: perMonth < TINY_TRUCKS, lossTrucks: lossTruckCount(rs), series: months.map((m) => (ym.has(m) ? sumRows(ym.get(m)!) : null)) }
   })
 }
+
+/** one month of a fleet in the year-to-date picture: its own numbers, and the running total from the first month */
+export type FleetMonth = { m: number; has: boolean; seen: boolean; inP: boolean; n: number; ebit: number; rev: number; cumEbit: number; cumRev: number }
+export type FleetYtd = { months: FleetMonth[]; ran: number; lossMonths: number; avg: number; last: number | null }
+/**
+ * A fleet's year to date, month by month. `has` = it had trucks that month · `seen` = it has had trucks by then (a month without
+ * trucks carries the running total forward) · `inP` = inside the period `p`.
+ * `ran` · `lossMonths` · `avg` count only the months inside the period that had trucks; `last` = EBIT of the period's last month,
+ * null when the fleet had no trucks then.
+ */
+export function fleetYtd(f: FleetRow, months: number[], p: Period): FleetYtd {
+  let e = 0, r = 0, seen = false, ran = 0, loss = 0, tot = 0, last: number | null = null
+  const out = months.map((m, i) => {
+    const s = f.series[i], has = !!s && s.n > 0, inP = inPeriod(m, p)
+    if (has) { e += s.ebit; r += s.rev; seen = true }
+    if (has && inP) { ran++; tot += s.ebit; if (s.ebit < 0) loss++ }
+    if (has && m === p.to) last = s.ebit
+    return { m, has, seen, inP, n: has ? s.n : 0, ebit: has ? s.ebit : 0, rev: has ? s.rev : 0, cumEbit: e, cumRev: r }
+  })
+  return { months: out, ran, lossMonths: loss, avg: ran ? tot / ran : 0, last }
+}
 export type PlantRow = { plant: string; sum: Sum; lossTrucks: number }
 export function plantRows(rows: readonly Row[]): PlantRow[] {
   return [...groupRows(rows, (r) => r.plant)].map(([plant, rs]) => ({ plant, sum: sumRows(rs), lossTrucks: lossTruckCount(rs) })).sort((a, b) => a.sum.ebit - b.sum.ebit)
@@ -438,6 +462,14 @@ const signed = (v: number, s: string) => (v < 0 ? `${MINUS}${s}` : s)
 export function fmtBaht(v: number): string {
   const a = Math.abs(v)
   return signed(v, a >= 1e5 ? `${(a / 1e6).toFixed(2)}M` : fmtNum(Math.round(a)))
+}
+/** for marks with little room (a bar of a small chart): 1.73M · 0.66M · 18K · −31K · 402; `digits` 1 when there is even less: 1.7M */
+export function fmtShort(v: number, digits = 2): string {
+  const a = Math.abs(v)
+  if (a >= 1e5) return signed(v, `${(a / 1e6).toFixed(digits)}M`)
+  if (a >= 1000) return signed(v, `${Math.round(a / 1000)}K`)
+  const r = Math.round(a)
+  return r === 0 ? "0" : signed(v, String(r))
 }
 /** the whole number with a real minus sign, for tables and tooltips */
 export const fmtFull = (v: number) => signed(v, fmtNum(Math.round(Math.abs(v))))

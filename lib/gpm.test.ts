@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest"
 import fs from "node:fs"
 import {
-  COSTS, EFFECTS, I_DEP, I_SGA, OFFS, ageBands, benchDrivers, byMonth, changeDrivers, dayBuckets, daysInMonth, deciles, ebitPct, fleetRows, fmtBaht, fmtFull,
-  fmtPct, fmtPts, lossByDept, lossClasses, pack, periodLabel, periodOptions, periodRows, plantRows, prevPeriod, scopeRows, share, statement, statementFull,
-  sumRows, truckRows, unpack, yanOf, type Period, type Size, type TruckPlDoc,
+  COSTS, EFFECTS, I_DEP, I_SGA, OFFS, ageBands, benchDrivers, byMonth, changeDrivers, dayBuckets, daysInMonth, deciles, ebitPct, fleetRows, fleetYtd, fmtBaht, fmtFull,
+  fmtPct, fmtPts, fmtShort, lossByDept, lossClasses, pack, periodLabel, periodOptions, periodRows, plantRows, prevPeriod, scopeRows, share, statement, statementFull,
+  sumRows, truckRows, unpack, yanOf, ytdPeriod, type Period, type Size, type TruckPlDoc,
 } from "./gpm"
 
 /** one truck-month; costs default to nothing so each test states only what it is about */
@@ -64,6 +64,13 @@ describe("periods", () => {
     expect(prevPeriod({ from: 7, to: 9 }, months)).toEqual({ from: 4, to: 6 })
     expect(prevPeriod({ from: 1, to: 1 }, months)).toBeNull()
     expect(prevPeriod({ from: 1, to: 10 }, months)).toBeNull()
+  })
+  it("year to date = the first month with data up to the end of the period picked", () => {
+    expect(ytdPeriod({ from: 10, to: 10 }, months)).toEqual({ from: 1, to: 10 })
+    expect(ytdPeriod({ from: 4, to: 6 }, months)).toEqual({ from: 1, to: 6 })
+    expect(ytdPeriod({ from: 1, to: 1 }, months)).toEqual({ from: 1, to: 1 })
+    expect(ytdPeriod({ from: 5, to: 5 }, [3, 4, 5])).toEqual({ from: 3, to: 5 })
+    expect(ytdPeriod({ from: 2, to: 2 }, [])).toEqual({ from: 2, to: 2 })
   })
   it("labels and month lengths", () => {
     expect(periodLabel({ from: 7, to: 9 }, 2026)).toBe("ก.ค.–ก.ย. 69")
@@ -201,6 +208,26 @@ describe("fleets, plants, causes, days, age", () => {
     expect(f[1].series.map((s) => s?.n ?? null)).toEqual([null, 1])
     expect(fleetRows(cur, null, d.rows, [1, 2], d.fleets)[0].prev).toBeNull()
   })
+  it("a fleet's year to date: running totals, months that lost money, a month without trucks", () => {
+    const five = ["b1", "b2", "b3", "b4", "b5"], months = [1, 2, 3, 4]
+    const yd = load([
+      ...five.map((p) => doc({ plate: p, month: 1, fleet: "B" })),                                             // 5 × 26,000 = 130,000
+      ...five.map((p) => doc({ plate: p, month: 2, fleet: "B", cost: p === "b1" ? { parts: 90_000 } : {} })),  // 4 × 26,000 − 59,000 = 45,000
+      ...five.map((p) => doc({ plate: p, month: 4, fleet: "B", cost: { parts: 90_000 } })),                    // month 3: no trucks · month 4: 5 × −59,000
+    ])
+    const of = (p: Period) => fleetYtd(fleetRows(periodRows(yd.rows, p), null, yd.rows, months, yd.fleets)[0], months, p)
+    const y = of({ from: 1, to: 4 })
+    expect(y.months.map((x) => x.ebit)).toEqual([130_000, 45_000, 0, -295_000])
+    expect(y.months.map((x) => x.cumEbit)).toEqual([130_000, 175_000, 175_000, -120_000])
+    expect(y.months.map((x) => x.cumRev)).toEqual([500_000, 1_000_000, 1_000_000, 1_500_000])
+    expect(y.months.map((x) => [x.has, x.seen, x.n])).toEqual([[true, true, 5], [true, true, 5], [false, true, 0], [true, true, 5]])
+    expect([y.ran, y.lossMonths, y.avg, y.last]).toEqual([3, 1, -40_000, -295_000])
+    expect(y.months[3].cumEbit).toBeCloseTo(sumRows(yd.rows).ebit, 6) // the last running total is the year's total
+    const h = of({ from: 1, to: 2 }) // the period stops early: later months stay in the run but are outside it
+    expect([h.ran, h.lossMonths, h.avg, h.last]).toEqual([2, 0, 87_500, 45_000])
+    expect(h.months.map((x) => x.inP)).toEqual([true, true, false, false])
+    expect(of({ from: 1, to: 3 }).last).toBeNull() // no trucks in the period's last month
+  })
   it("plants of a fleet, worst first", () => {
     const p = plantRows(cur.filter((r) => r.fleet === "A"))
     expect(p.map((x) => [x.plant, x.sum.n, x.lossTrucks])).toEqual([["P1", 3, 1], ["P2", 4, 1]]) // P1 −12,000 · P2 +4,000
@@ -226,6 +253,10 @@ describe("formatting", () => {
     expect([fmtBaht(36_044_189), fmtBaht(-4_570_756), fmtBaht(190_000), fmtBaht(99_999.4), fmtBaht(-5_272), fmtBaht(0)]).toEqual(["36.04M", "−4.57M", "0.19M", "99,999", "−5,272", "0"])
     expect(fmtFull(-4_570_756.27)).toBe("−4,570,756")
   })
+  it("short: for a bar with little room, thousands as K under 100,000", () => {
+    expect([fmtShort(1_729_283), fmtShort(-804_112), fmtShort(100_000), fmtShort(99_600), fmtShort(18_155), fmtShort(-30_537), fmtShort(-402), fmtShort(0), fmtShort(-0.3)]).toEqual(["1.73M", "−0.80M", "0.10M", "100K", "18K", "−31K", "−402", "0", "0"])
+    expect([fmtShort(1_729_283, 1), fmtShort(-804_112, 1), fmtShort(72_454_009, 1), fmtShort(18_155, 1)]).toEqual(["1.7M", "−0.8M", "72.5M", "18K"])
+  })
   it("percent and points", () => {
     expect([fmtPct(0.0649), fmtPct(-0.183), fmtPct(null), fmtPct(0.5, 0)]).toEqual(["6.5%", "−18.3%", "—", "50%"])
     expect([fmtPts(0.011), fmtPts(-0.0108), fmtPts(0)]).toEqual(["+1.1 จุด", "−1.1 จุด", "0.0 จุด"])
@@ -246,7 +277,8 @@ describe.skipIf(!FILE || !ANSWERS || !fs.existsSync(FILE) || !fs.existsSync(ANSW
     fleets: Record<string, { n: number; rev: number; ebit: number; lossTrucks: number; perMonth: number }>; plants: Record<string, { n: number; ebit: number }> | null
     change: { frm: number; to: number; rev: number[]; cost: number[] } | null
   }
-  const ans = FILE && ANSWERS && fs.existsSync(ANSWERS) ? (JSON.parse(fs.readFileSync(ANSWERS, "utf8")) as { months: number[]; rows: number; trucks: number; cases: Record<string, Case> }) : null
+  type Ytd = { months: { m: number; has: boolean; n: number; ebit: number; rev: number; cumEbit: number; cumRev: number }[]; ran: number; lossMonths: number; avg: number; last: number | null; n: number; trucks: number; rev: number; ebit: number; lossTrucks: number; perMonth: number }
+  const ans = FILE && ANSWERS && fs.existsSync(ANSWERS) ? (JSON.parse(fs.readFileSync(ANSWERS, "utf8")) as { months: number[]; rows: number; trucks: number; cases: Record<string, Case>; ytd: Record<string, Record<string, Ytd>> }) : null
   const data = FILE && fs.existsSync(FILE) ? load((JSON.parse(fs.readFileSync(FILE, "utf8")) as { docs: TruckPlDoc[] }).docs) : null
   const P: Record<string, Period> = { m10: { from: 10, to: 10 }, m9: { from: 9, to: 9 }, m1: { from: 1, to: 1 }, q3: { from: 7, to: 9 }, q2: { from: 4, to: 6 }, y: { from: 1, to: 10 } }
   const near = (a: number, b: number, what: string, tol = 0.06) => expect(Math.abs(a - b), `${what}: ${a} vs ${b}`).toBeLessThan(tol)
@@ -302,6 +334,25 @@ describe.skipIf(!FILE || !ANSWERS || !fs.existsSync(FILE) || !fs.existsSync(ANSW
       n++
     }
     expect(n).toBeGreaterThan(100)
+  })
+  it("year to date, fleet by fleet: sums, running totals, months that lost money", () => {
+    let n = 0
+    for (const [key, fleets] of Object.entries(ans!.ytd)) {
+      const [upto, size] = key.split("|"), months = data!.meta.months
+      const scope = scopeRows(data!, "", size as Size), p = ytdPeriod({ from: Number(upto), to: Number(upto) }, months)
+      const fr = fleetRows(periodRows(scope, p), null, scope, months, data!.fleets)
+      expect(fr.map((x) => x.fleet).sort(), `${key} fleets`).toEqual(Object.keys(fleets).sort())
+      for (const f of fr) {
+        const a = fleets[f.fleet], y = fleetYtd(f, months, p), w = `${key} ${f.fleet}`
+        expect([f.sum.n, f.sum.trucks, f.lossTrucks, y.ran, y.lossMonths], w).toEqual([a.n, a.trucks, a.lossTrucks, a.ran, a.lossMonths])
+        near(f.sum.rev, a.rev, `${w} rev`); near(f.sum.ebit, a.ebit, `${w} ebit`); near(f.perMonth, a.perMonth, `${w} per month`, 0.001); near(y.avg, a.avg, `${w} avg`)
+        if (a.last == null) expect(y.last, `${w} last`).toBeNull(); else near(y.last ?? NaN, a.last, `${w} last`)
+        expect(y.months.map((x) => [x.m, x.has, x.n]), `${w} months`).toEqual(a.months.map((x) => [x.m, x.has, x.n]))
+        y.months.forEach((x, i) => { near(x.ebit, a.months[i].ebit, `${w} m${x.m} ebit`); near(x.rev, a.months[i].rev, `${w} m${x.m} rev`); near(x.cumEbit, a.months[i].cumEbit, `${w} m${x.m} running ebit`, 0.12); near(x.cumRev, a.months[i].cumRev, `${w} m${x.m} running rev`, 0.12) })
+        n++
+      }
+    }
+    expect(n).toBeGreaterThan(60)
   })
   it("headline numbers of ต.ค. 69 and of the year", () => {
     const oct = sumRows(periodRows(data!.rows, P.m10)), y = sumRows(data!.rows)

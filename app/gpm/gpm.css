@@ -8,3 +8,9 @@
   --gp-profit: #199e70;
   --gp-loss: #e66767;
 }
+
+/* the four tabs on a phone: keep each name on one line (Thai breaks mid-word) by giving up side padding */
+.gpm [role="tablist"] button { white-space: nowrap; }
+@media (max-width: 430px) {
+  .gpm [role="tablist"] button { padding-inline: 10px; }
+}

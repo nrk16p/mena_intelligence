@@ -17,7 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/u
 import { downloadXlsx } from "@/app/loss-making-truck/excel"
 import {
   CLASS_LABEL, SIZE_LABEL, TH_MONTH, byMonth, daysPerTruck, ebitPct, ebitPerTruck, fleetRows, fmtBaht, fmtFull, fmtNum, fmtPct, gpmPct, periodLabel, periodOptions, periodRows, prevPeriod, revPerDay, scopeRows,
-  share, statementFull, sumRows, truckRows, unpack, yanOf, type Data, type Payload, type Row, type Size,
+  share, statementFull, sumRows, truckRows, unpack, yanOf, ytdPeriod, type Data, type Payload, type Row, type Size,
 } from "@/lib/gpm"
 import { FleetTab, MonthTab, OverviewTab, TruckTiles, type Ctx, type Tab, type TruckFilter } from "./tiles"
 import { TruckTable } from "./trucks"
@@ -127,12 +127,14 @@ function Board({ d }: { d: Data }) {
     const cur = periodRows(scope, period), prev = periodRows(scope, prevP)
     const curAll = fleet ? periodRows(sized, period) : cur
     const sum = sumRows(cur)
+    const ytdP = ytdPeriod(period, months), ytdRows = periodRows(sized, ytdP)
     return {
       period, prevP, scope, cur, prev, sum, psum: prevP ? sumRows(prev) : null,
       label: periodLabel(period, year), prevLabel: prevP ? periodLabel(prevP, year) : "",
       series: byMonth(scope, months), trucks: truckRows(cur, d.rows, d.trucks, months),
       fleets: fleetRows(curAll, prevP ? periodRows(sized, prevP) : null, sized, months, d.fleets),
       fsum: fleet ? sumRows(curAll) : sum, fLoss: lossOf(curAll).n, loss: lossOf(cur), ploss: prevP ? lossOf(prev) : null,
+      ytdP, ytdLabel: periodLabel(ytdP, year), ytdFleets: fleetRows(ytdRows, null, sized, months, d.fleets), ysum: sumRows(ytdRows), yLoss: lossOf(ytdRows).n,
     }
   }, [d, months, year, opt, fleet, size])
   const c: Ctx = { d, months, year, ...calc, fleet, setFleet, pickMonth, openTrucks, setTab }
@@ -184,6 +186,10 @@ function Board({ d }: { d: Data }) {
         ["ฟลีท", "คัน·เดือน", "คัน", "รายได้", "GPM", "EBIT", "EBIT %", "รถขาดทุน", "วันทำงานต่อคัน", "ค่ายานยนต์", "EBIT คันปกติ"],
         ...calc.fleets.map((f) => [f.fleet, f.sum.n, f.sum.trucks, Math.round(f.sum.rev), Math.round(f.sum.gpm), Math.round(f.sum.ebit), ebitPct(f.sum) == null ? null : Math.round(ebitPct(f.sum)! * 1000) / 10, f.lossTrucks, Math.round((daysPerTruck(f.sum) ?? 0) * 10) / 10, Math.round(yanOf(f.sum)), Math.round(f.sum.bench)]),
       ] },
+      { name: "รายฟลีท สะสม", rows: [
+        [`ฟลีท (สะสม ${calc.ytdLabel})`, "คัน·เดือน", "คัน", "รายได้", "GPM", "EBIT", "EBIT %", "รถขาดทุน", "วันทำงานต่อคัน", "ค่ายานยนต์", "EBIT คันปกติ"],
+        ...calc.ytdFleets.map((f) => [f.fleet, f.sum.n, f.sum.trucks, Math.round(f.sum.rev), Math.round(f.sum.gpm), Math.round(f.sum.ebit), ebitPct(f.sum) == null ? null : Math.round(ebitPct(f.sum)! * 1000) / 10, f.lossTrucks, Math.round((daysPerTruck(f.sum) ?? 0) * 10) / 10, Math.round(yanOf(f.sum)), Math.round(f.sum.bench)]),
+      ] },
       { name: "รายเดือน", rows: [
         ["บรรทัด", ...live.map((y) => TH_MONTH[y.m]), "รวม"],
         ...lines.map((l, i) => [l.label, ...live.map((y) => Math.round(statementFull(y.x)[i].v)), Math.round(l.v)]),
@@ -219,7 +225,7 @@ function Board({ d }: { d: Data }) {
             </span>
             <span className="ml-auto flex flex-wrap items-center gap-1.5">
               {calc.prevP && <span className="mr-1 text-[11.5px] text-white/70" style={NUMS}>▲▼ เทียบ {calc.prevLabel}</span>}
-              <button type="button" onClick={exportXlsx} title="ดาวน์โหลดรายคัน รายฟลีท รายเดือน ตามตัวกรอง (Excel)" className={HEAD_BTN}><Download className="size-3.5" />Excel</button>
+              <button type="button" onClick={exportXlsx} title="ดาวน์โหลดรายคัน รายฟลีท (ช่วงที่เลือกและสะสมทั้งปี) รายเดือน ตามตัวกรอง (Excel)" className={HEAD_BTN}><Download className="size-3.5" />Excel</button>
               <span className="ml-1 text-[11.5px] text-white/70">ทั้งหน้า</span>
               <DarkSeg label="มุมมองทั้งหน้า" value={view.view} options={VIEW_OPTS} onChange={(v) => setView((x) => ({ view: v, stamp: x.stamp + 1 }))} />
             </span>

@@ -4,16 +4,16 @@
  * The tiles of /gpm, four tabs: ภาพรวม · รายเดือน · รายฟลีท · รายคัน (the truck table is in trucks.tsx).
  * Same pieces as /mixer-utilize (numbered tile, chart | table, expand, one opening sentence that reads its own numbers).
  */
-import { useState } from "react"
+import { useContext, useState } from "react"
 import { ArrowRight } from "lucide-react"
-import { DashCard, Hot, Insight, NUMS } from "@/app/mixer-utilize/dash"
+import { BigCtx, DashCard, Hot, Insight, NUMS } from "@/app/mixer-utilize/dash"
 import { Seg } from "@/app/mixer-utilize/ui"
 import {
-  CLASS_LABEL, I_DEP, OFFS, TH_MONTH, ageBands, benchDrivers, changeDrivers, dayBuckets, daysPerTruck, deciles, div, ebitPct, fmtBaht, fmtFull, fmtNum, fmtPct, gpmPct,
+  CLASS_LABEL, I_DEP, OFFS, TH_MONTH, ageBands, benchDrivers, changeDrivers, dayBuckets, daysPerTruck, deciles, div, ebitPct, fleetYtd, fmtBaht, fmtFull, fmtNum, fmtPct, fmtShort, gpmPct,
   inPeriod, lossByDept, lossClasses, monthLabel, plantRows, revPerDay, share, statement, statementFull, sumRows, yanOf,
-  type Data, type FleetRow, type Period, type Row, type Sum, type TruckRow,
+  type Data, type FleetRow, type FleetYtd, type Period, type Row, type Sum, type TruckRow,
 } from "@/lib/gpm"
-import { Cols, DivBars, EMPTY, LOSS, PROFIT, Strip, Waterfall, signColor, tint, type Step } from "./parts"
+import { Cols, DivBars, EMPTY, LOSS, PROFIT, Strip, Waterfall, signColor, tint, type Col, type Step } from "./parts"
 
 export type TruckFilter = { kind: "all" | "loss" | "chronic" | "parked" | "profit"; dept?: string }
 export type Tab = "overview" | "month" | "fleet" | "truck"
@@ -25,6 +25,8 @@ export type Ctx = {
   trucks: TruckRow[]
   /** every fleet of the size picked, whatever the fleet filter, with their total: the fleet lists keep showing all of them */
   fleets: FleetRow[]; fsum: Sum; fLoss: number
+  /** year to date as of the period: first month with data → the period's last month, same fleets and size, never the fleet filter */
+  ytdP: Period; ytdLabel: string; ytdFleets: FleetRow[]; ysum: Sum; yLoss: number
   fleet: string; setFleet: (f: string) => void; pickMonth: (m: number) => void
   openTrucks: (f: TruckFilter) => void; setTab: (t: Tab) => void
 }
@@ -146,17 +148,25 @@ function MonthTile({ c }: { c: Ctx }) {
   )
 }
 
+type FM = "cur" | "ytd"
 function FleetBarsTile({ c }: { c: Ctx }) {
-  const rows = [...c.fleets].sort((a, b) => Number(a.tiny) - Number(b.tiny) || b.sum.ebit - a.sum.ebit)
+  const [m, setM] = useState<FM>("cur")
+  // nothing to switch to when the period already starts at the first month
+  const canYtd = c.ytdP.from < c.period.from, ytd = canYtd && m === "ytd"
+  const list = ytd ? c.ytdFleets : c.fleets, total = ytd ? c.ysum : c.fsum, loss = ytd ? c.yLoss : c.fLoss, label = ytd ? `สะสม ${c.ytdLabel}` : c.label
+  const rows = [...list].sort((a, b) => Number(a.tiny) - Number(b.tiny) || b.sum.ebit - a.sum.ebit)
   const real = rows.filter((f) => !f.tiny), neg = real.filter((f) => f.sum.ebit < 0)
-  const top = real[0], bottom = real[real.length - 1]
+  const top = real[0], bottom = real[real.length - 1], word = ytd ? "สะสม" : ""
+  const pick = (dark: boolean) => <Seg dark={dark} label="ช่วงของการ์ดนี้" size="sm" value={ytd ? "ytd" : "cur"} set={setM} items={[["cur", c.label], ["ytd", "สะสมทั้งปี (YTD)"]]} />
   return (
-    <DashCard no="1.3" tone="force" wide title={`EBIT รายฟลีท · ${c.label}`} sub="เรียงจากกำไรมากไปน้อย · สีเทา = ฟลีทที่มีรถไม่ถึง 5 คัน ไม่นำมาจัดอันดับ · กดชื่อเพื่อกรองทั้งหน้า"
+    <DashCard no="1.3" tone="force" wide title={`EBIT รายฟลีท · ${label}`} sub="เรียงจากกำไรมากไปน้อย · สีเทา = ฟลีทที่มีรถไม่ถึง 5 คัน ไม่นำมาจัดอันดับ · กดชื่อเพื่อกรองทั้งหน้า"
+      action={canYtd ? <span className="hidden @[520px]:inline-flex">{pick(true)}</span> : undefined}
       table={{ columns: [{ label: "ฟลีท" }, { label: "คัน·เดือน", num: true }, { label: "รายได้", num: true }, { label: "EBIT", num: true }, { label: "EBIT %", num: true }, { label: "รถขาดทุน", num: true }],
-        rows: rows.map((f) => [f.fleet, f.sum.n, fmtFull(f.sum.rev), fmtFull(f.sum.ebit), fmtPct(ebitPct(f.sum)), f.lossTrucks]), total: ["รวม", c.fsum.n, fmtFull(c.fsum.rev), fmtFull(c.fsum.ebit), fmtPct(ebitPct(c.fsum)), c.fLoss] }}>
-      {top && <Insight>กำไรสูงสุด <Good>{top.fleet} {fmtBaht(top.sum.ebit)}</Good>{neg.length ? <> · ขาดทุน {fmtNum(neg.length)} ฟลีท รวม <Hot>{fmtBaht(neg.reduce((a, f) => a + f.sum.ebit, 0))}</Hot> หนักสุด <Hot>{bottom.fleet}</Hot> ({fmtPct(ebitPct(bottom.sum))})</> : <> · ไม่มีฟลีทขาดทุน</>}</Insight>}
+        rows: rows.map((f) => [f.fleet, f.sum.n, fmtFull(f.sum.rev), fmtFull(f.sum.ebit), fmtPct(ebitPct(f.sum)), f.lossTrucks]), total: ["รวม", total.n, fmtFull(total.rev), fmtFull(total.ebit), fmtPct(ebitPct(total)), loss] }}>
+      {canYtd && <div className="@[520px]:hidden">{pick(false)}</div>}
+      {top && <Insight>กำไร{word}สูงสุด <Good>{top.fleet} {fmtBaht(top.sum.ebit)}</Good>{neg.length ? <> · ขาดทุน{word} {fmtNum(neg.length)} ฟลีท รวม <Hot>{fmtBaht(neg.reduce((a, f) => a + f.sum.ebit, 0))}</Hot> หนักสุด <Hot>{bottom.fleet}</Hot> ({fmtPct(ebitPct(bottom.sum))})</> : <> · ไม่มีฟลีทขาดทุน{word}</>}</Insight>}
       <DivBars rows={rows.map((f) => ({ k: f.fleet, name: f.fleet, v: f.sum.ebit, text: `${fmtBaht(f.sum.ebit)} · ${fmtPct(ebitPct(f.sum))}`, muted: f.tiny, on: c.fleet === f.fleet,
-        title: `${f.fleet} · ${fmtNum(f.perMonth, 1)} คันต่อเดือน · รายได้ ${fmtFull(f.sum.rev)} · EBIT ${fmtFull(f.sum.ebit)}`, onClick: () => c.setFleet(c.fleet === f.fleet ? "" : f.fleet) }))} />
+        title: `${f.fleet} · ${label} · ${fmtNum(f.perMonth, 1)} คันต่อเดือน · รายได้ ${fmtFull(f.sum.rev)} · EBIT ${fmtFull(f.sum.ebit)}`, onClick: () => c.setFleet(c.fleet === f.fleet ? "" : f.fleet) }))} />
     </DashCard>
   )
 }
@@ -308,45 +318,161 @@ export function MonthTab({ c }: { c: Ctx }) {
 // ════════ รายฟลีท ════════
 function FleetTable({ c }: { c: Ctx }) {
   const rows = [...c.fleets].sort((a, b) => Number(a.tiny) - Number(b.tiny) || b.sum.ebit - a.sum.ebit)
-  const thB = "border-b border-(--dash-ring) px-2 py-1.5 text-[11.5px] font-semibold text-(--dash-mut) whitespace-nowrap", th = `${thB} text-right`
+  const thB = "border-b border-(--dash-ring) px-2 py-1.5 align-bottom text-[11.5px] font-semibold text-(--dash-mut) whitespace-nowrap", th = `${thB} text-right`
   const td = "border-b border-(--dash-grid) px-2 py-1.5 text-right whitespace-nowrap"
-  const line = (name: React.ReactNode, s: Sum, f: FleetRow | null, lossTrucks: number, key: string) => {
+  // year to date beside the period, unless the period already starts at the first month
+  const showY = c.ytdP.from < c.period.from, yBy = new Map(c.ytdFleets.map((f) => [f.fleet, f.sum]))
+  // which columns drop out as the tile narrows; the two year-to-date columns take room, so the rest give way one step sooner
+  const H = showY
+    ? { per: "hidden @lg:table-cell", rev: "hidden @md:table-cell", loss: "hidden @md:table-cell", strip: "hidden @3xl:table-cell", mid: "hidden @4xl:table-cell", wide: "hidden @6xl:table-cell", last: "hidden @6xl:table-cell", ypct: "hidden @2xl:table-cell" }
+    : { per: "hidden @md:table-cell", rev: "", loss: "hidden @md:table-cell", strip: "hidden @2xl:table-cell", mid: "hidden @3xl:table-cell", wide: "hidden @4xl:table-cell", last: "hidden @5xl:table-cell", ypct: "" }
+  const line = (name: React.ReactNode, s: Sum, f: FleetRow | null, lossTrucks: number, key: string, y: Sum | null) => {
     const d = f?.prev && f.prev.n ? s.ebit - f.prev.ebit : null
     return (
       <tr key={key} onClick={f ? () => c.setFleet(c.fleet === f.fleet ? "" : f.fleet) : undefined} className={f ? `cursor-pointer hover:bg-(--dash-hover) ${c.fleet === f.fleet ? "bg-(--dash-hover)" : ""} ${f.tiny ? "text-(--dash-mut)" : ""}` : "bg-(--mp-total) font-bold"}>
-        <th scope="row" className="border-b border-(--dash-grid) px-2 py-1.5 text-left font-semibold">{name}{f?.tiny ? <span className="ml-1.5 text-[11px] font-normal text-(--dash-mut)" title="รถไม่ถึง 5 คันต่อเดือน ตัวเลขแกว่งแรง ไม่นำมาจัดอันดับ">ฐานเล็ก</span> : null}</th>
-        <td className={td}>{fmtNum(f ? f.perMonth : s.n / Math.max(1, c.period.to - c.period.from + 1), 0)}</td>
-        <td className={td}>{fmtBaht(s.rev)}</td>
-        <td className={`${td} hidden @3xl:table-cell`}>{fmtPct(gpmPct(s))}</td>
+        <th scope="row" className="border-b border-(--dash-grid) px-2 py-1.5 text-left font-semibold">{name}{f?.tiny ? <span className="ml-1.5 inline-block whitespace-nowrap text-[11px] font-normal text-(--dash-mut)" title="รถไม่ถึง 5 คันต่อเดือน ตัวเลขแกว่งแรง ไม่นำมาจัดอันดับ">ฐานเล็ก</span> : null}</th>
+        <td className={`${td} ${H.per}`}>{fmtNum(f ? f.perMonth : s.n / Math.max(1, c.period.to - c.period.from + 1), 0)}</td>
+        <td className={`${td} ${H.rev}`}>{fmtBaht(s.rev)}</td>
+        <td className={`${td} ${H.mid}`}>{fmtPct(gpmPct(s))}</td>
         <td className={`${td} font-bold`} style={f && !f.tiny ? { color: signColor(s.ebit) } : undefined}>{fmtBaht(s.ebit)}</td>
         <td className={td} style={f && !f.tiny ? tint(ebitPct(s), 0.25) : undefined}>{fmtPct(ebitPct(s))}</td>
-        <td className={`${td} hidden @4xl:table-cell`}>{fmtFull(div(s.ebit, s.n) ?? 0)}</td>
-        <td className={td}>{fmtNum(lossTrucks)}<span className="text-(--dash-mut)"> / {fmtNum(s.trucks)}</span></td>
-        <td className={`${td} hidden @3xl:table-cell`}>{fmtNum(daysPerTruck(s) ?? 0, 1)}</td>
-        <td className={`${td} hidden @5xl:table-cell`}>{fmtNum(Math.round(revPerDay(s) ?? 0))}</td>
-        <td className={`${td} hidden @4xl:table-cell`}>{pctOfRev(yanOf(s), s)}</td>
-        <td className={`${td} hidden @2xl:table-cell`}>{f ? <Strip values={f.series.map((x) => (x ? x.ebit : null))} months={c.months} /> : null}</td>
-        <td className={`${td} hidden @3xl:table-cell`} style={d == null ? undefined : { color: signColor(d) }}>{d == null ? "—" : signed(d)}</td>
+        {showY && <>
+          <td className={`${td} border-l font-bold`} style={f && !f.tiny && y ? { color: signColor(y.ebit) } : undefined}>{y ? fmtBaht(y.ebit) : "—"}</td>
+          <td className={`${td} ${H.ypct}`} style={f && !f.tiny && y ? tint(ebitPct(y), 0.25) : undefined}>{y ? fmtPct(ebitPct(y)) : "—"}</td>
+        </>}
+        <td className={`${td} ${H.wide}`}>{fmtFull(div(s.ebit, s.n) ?? 0)}</td>
+        <td className={`${td} ${H.loss}`}>{fmtNum(lossTrucks)}<span className="text-(--dash-mut)"> / {fmtNum(s.trucks)}</span></td>
+        <td className={`${td} ${H.mid}`}>{fmtNum(daysPerTruck(s) ?? 0, 1)}</td>
+        <td className={`${td} ${H.last}`}>{fmtNum(Math.round(revPerDay(s) ?? 0))}</td>
+        <td className={`${td} ${H.wide}`}>{pctOfRev(yanOf(s), s)}</td>
+        <td className={`${td} ${H.strip}`}>{f ? <Strip values={f.series.map((x) => (x ? x.ebit : null))} months={c.months} /> : null}</td>
+        <td className={`${td} ${H.mid}`} style={d == null ? undefined : { color: signColor(d) }}>{d == null ? "—" : signed(d)}</td>
       </tr>
     )
   }
+  // a fleet that ran earlier in the year but has no truck in this period: only its year-to-date numbers, so the column adds up to its total
+  const gone = showY ? c.ytdFleets.filter((f) => !rows.some((r) => r.fleet === f.fleet)).sort((a, b) => b.sum.ebit - a.sum.ebit) : []
+  const idle = (f: FleetRow) => (
+    <tr key={`ytd-${f.fleet}`} className="text-(--dash-mut)">
+      <th scope="row" className="border-b border-(--dash-grid) px-2 py-1.5 text-left font-semibold">{f.fleet}<span className="ml-1.5 inline-block whitespace-nowrap text-[11px] font-normal" title={`ไม่มีรถวิ่งใน ${c.label} แสดงเฉพาะตัวเลขสะสม ${c.ytdLabel}`}>ไม่มีรถ</span></th>
+      <td className={`${td} ${H.per}`}>—</td><td className={`${td} ${H.rev}`}>—</td><td className={`${td} ${H.mid}`}>—</td><td className={td}>—</td><td className={td}>—</td>
+      <td className={`${td} border-l font-bold`}>{fmtBaht(f.sum.ebit)}</td>
+      <td className={`${td} ${H.ypct}`}>{fmtPct(ebitPct(f.sum))}</td>
+      <td className={`${td} ${H.wide}`}>—</td><td className={`${td} ${H.loss}`}>—</td><td className={`${td} ${H.mid}`}>—</td><td className={`${td} ${H.last}`}>—</td><td className={`${td} ${H.wide}`}>—</td>
+      <td className={`${td} ${H.strip}`}><Strip values={f.series.map((x) => (x ? x.ebit : null))} months={c.months} /></td>
+      <td className={`${td} ${H.mid}`}>—</td>
+    </tr>
+  )
   return (
-    <DashCard no="3.1" tone="force" full title={`สรุปรายฟลีท · ${c.label}`} sub={`รถขาดทุน = คันที่ EBIT รวมของช่วงติดลบ ÷ คันทั้งหมด · 10 เดือน = EBIT แต่ละเดือนของปี แท่งขึ้นคือกำไร แท่งลงคือขาดทุน${c.prevP ? ` · เทียบ = EBIT ต่างจาก ${c.prevLabel}` : ""} · กดแถวเพื่อกรองทั้งหน้า`}>
+    <DashCard no="3.1" tone="force" full title={`สรุปรายฟลีท · ${c.label}`} sub={`${showY ? `สะสม (YTD) = ${c.ytdLabel} · ` : ""}รถขาดทุน = คันที่ EBIT รวมของช่วงติดลบ ÷ คันทั้งหมด · 10 เดือน = EBIT แต่ละเดือนของปี แท่งขึ้นคือกำไร แท่งลงคือขาดทุน${c.prevP ? ` · เทียบ = EBIT ต่างจาก ${c.prevLabel}` : ""} · กดแถวเพื่อกรองทั้งหน้า`}>
       {rows.length ? (
         <div className="@container overflow-x-auto">
           <table className="w-full border-collapse text-[12.5px]" style={NUMS}>
             <thead><tr>
-              <th className={`${thB} text-left`}>ฟลีท</th><th className={th}>คัน/เดือน</th><th className={th}>รายได้</th><th className={`${th} hidden @3xl:table-cell`}>GPM %</th><th className={th}>EBIT</th><th className={th}>EBIT %</th>
-              <th className={`${th} hidden @4xl:table-cell`}>EBIT/คัน/เดือน</th><th className={th}>รถขาดทุน</th><th className={`${th} hidden @3xl:table-cell`}>วัน/คัน</th><th className={`${th} hidden @5xl:table-cell`}>รายได้/วัน</th>
-              <th className={`${th} hidden @4xl:table-cell`}>ยานยนต์ %</th><th className={`${th} hidden @2xl:table-cell`}>{c.months.length} เดือน</th><th className={`${th} hidden @3xl:table-cell`}>เทียบ</th>
+              <th className={`${thB} text-left`}>ฟลีท</th><th className={`${th} ${H.per}`}>คัน/เดือน</th><th className={`${th} ${H.rev}`}>รายได้</th><th className={`${th} ${H.mid}`}>GPM %</th><th className={th}>EBIT</th><th className={th}>EBIT %</th>
+              {showY && <><th className={`${th} border-l`}>EBIT สะสม<span className="block text-[10.5px] font-normal">{TH_MONTH[c.ytdP.from]}–{TH_MONTH[c.ytdP.to]}</span></th><th className={`${th} ${H.ypct}`}>EBIT %<span className="block text-[10.5px] font-normal">สะสม</span></th></>}
+              <th className={`${th} ${H.wide}`}>EBIT/คัน/เดือน</th><th className={`${th} ${H.loss}`}>รถขาดทุน</th><th className={`${th} ${H.mid}`}>วัน/คัน</th><th className={`${th} ${H.last}`}>รายได้/วัน</th>
+              <th className={`${th} ${H.wide}`}>ยานยนต์ %</th><th className={`${th} ${H.strip}`}>{c.months.length} เดือน</th><th className={`${th} ${H.mid}`}>เทียบ</th>
             </tr></thead>
             <tbody>
-              {rows.map((f) => line(f.fleet, f.sum, f, f.lossTrucks, f.fleet))}
-              {line("รวม", c.fsum, null, c.fLoss, "__total")}
+              {rows.map((f) => line(f.fleet, f.sum, f, f.lossTrucks, f.fleet, yBy.get(f.fleet) ?? null))}
+              {gone.map(idle)}
+              {line("รวม", c.fsum, null, c.fLoss, "__total", c.ysum)}
             </tbody>
           </table>
         </div>
       ) : EMPTY}
+    </DashCard>
+  )
+}
+
+type YM = "ebit" | "ebitp" | "rev"
+type YV = "month" | "cum"
+const YM_NAME: Record<YM, string> = { ebit: "EBIT", ebitp: "EBIT %", rev: "รายได้" }
+const YM_SUM: Record<YM, string> = { ebit: "EBIT สะสม", ebitp: "EBIT % สะสม", rev: "รายได้สะสม" }
+/** the bars of one fleet: each month's own number, or the running total from the first month up to that month */
+function ytdBars(f: FleetRow, y: FleetYtd, m: YM, v: YV): Col[] {
+  const first = y.months[0]?.m
+  return y.months.map((x) => {
+    const cum = v === "cum", show = cum ? x.seen : x.has
+    const E = cum ? x.cumEbit : x.ebit, R = cum ? x.cumRev : x.rev
+    const pct = show ? share(E, R) : null, val = !show ? null : m === "ebit" ? E : m === "rev" ? R : pct == null ? null : pct * 100
+    return { k: String(x.m), name: TH_MONTH[x.m], v: val, text: !show ? "" : m === "ebitp" ? fmtPct(pct) : fmtShort(val ?? 0), short: !show ? "" : m === "ebitp" ? fmtPct(pct, 0) : fmtShort(val ?? 0, 1), dim: !x.inP,
+      title: show ? `${f.fleet} · ${cum ? `สะสม ${TH_MONTH[first]}–${TH_MONTH[x.m]}` : `${TH_MONTH[x.m]} · ${fmtNum(x.n)} คัน`} · รายได้ ${fmtFull(R)} · EBIT ${fmtFull(E)} (${fmtPct(pct)})` : `${f.fleet} · ${TH_MONTH[x.m]} · ไม่มีรถ` }
+  })
+}
+/**
+ * How a fleet's bars fit its card, by the card's own width (container queries, so it holds at any screen, column count or month count):
+ * wide = one row with the full number · tighter = one row, number to one decimal · narrow = two rows of months, full number.
+ * A full number ("−0.80M") takes about 43 px a month and the short one 36 px (54 and 45 in the expanded view, which prints larger),
+ * so 11–12 months need more room than 10. The widths below are of the card's content box, which is what a container query measures.
+ */
+const YTD_FIT = {
+  n10: { one: "hidden @[356px]:block", two: "@[356px]:hidden", swap: ["@[426px]:hidden", "hidden @[426px]:inline"] },
+  n12: { one: "hidden @[428px]:block", two: "@[428px]:hidden", swap: ["@[512px]:hidden", "hidden @[512px]:inline"] },
+  b10: { one: "hidden @[446px]:block", two: "@[446px]:hidden", swap: ["@[536px]:hidden", "hidden @[536px]:inline"] },
+  b12: { one: "hidden @[536px]:block", two: "@[536px]:hidden", swap: ["@[644px]:hidden", "hidden @[644px]:inline"] },
+} satisfies Record<string, { one: string; two: string; swap: [string, string] }>
+/** one fleet of 3.2: the year-to-date total on top, a bar a month under it */
+function YtdCard({ f, c, m, v }: { f: FleetRow; c: Ctx; m: YM; v: YV }) {
+  const big = useContext(BigCtx)
+  const y = fleetYtd(f, c.months, c.ytdP), on = c.fleet === f.fleet, neg = f.sum.ebit < 0
+  const head = m === "rev" ? fmtBaht(f.sum.rev) : m === "ebitp" ? fmtPct(ebitPct(f.sum)) : fmtBaht(f.sum.ebit)
+  const side = m === "rev" ? `EBIT ${fmtPct(ebitPct(f.sum))}` : m === "ebitp" ? fmtBaht(f.sum.ebit) : fmtPct(ebitPct(f.sum))
+  const bars = ytdBars(f, y, m, v), vals = bars.map((x) => x.v ?? 0), dom: [number, number] = [Math.min(0, ...vals), Math.max(0, ...vals)]
+  const fit = YTD_FIT[`${big ? "b" : "n"}${c.months.length > 10 ? 12 : 10}`], half = Math.ceil(bars.length / 2)
+  return (
+    <div className={`@container flex min-w-0 flex-col gap-1 rounded-lg border px-2.5 pt-2 pb-1.5 ${on ? "border-(--dash-ink-2) bg-(--dash-hover)" : "border-(--dash-ring)"}`}>
+      <div className="flex items-baseline gap-2" style={NUMS}>
+        <button type="button" aria-pressed={on} onClick={() => c.setFleet(on ? "" : f.fleet)} title="กดเพื่อกรองทั้งหน้าเป็นฟลีทนี้" className={`min-w-0 flex-1 cursor-pointer truncate text-left font-bold text-(--dash-ink) hover:underline ${big ? "text-[15.5px]" : "text-[13px]"}`}>{f.fleet}</button>
+        <span className={`hidden whitespace-nowrap text-(--dash-mut) @[400px]:inline ${big ? "text-[13px]" : "text-[11px]"}`}>{YM_SUM[m]}</span>
+        <span className={`whitespace-nowrap font-bold leading-none ${big ? "text-[23px]" : "text-[17px]"}`} style={neg && m !== "rev" ? { color: LOSS } : undefined}>{head}</span>
+        <span className={`whitespace-nowrap font-semibold text-(--dash-ink-2) ${big ? "text-[15px]" : "text-[12.5px]"}`}>{side}</span>
+      </div>
+      <p className={`leading-snug text-(--dash-mut) ${big ? "text-[13.5px]" : "text-[11.5px]"}`} style={NUMS}>
+        {m === "rev" ? `EBIT ${fmtBaht(f.sum.ebit)}` : `รายได้ ${fmtBaht(f.sum.rev)}`} · {fmtNum(f.perMonth, 0)} คัน/เดือน · รถขาดทุนสะสม {fmtNum(f.lossTrucks)}/{fmtNum(f.sum.trucks)} คัน · เดือนที่ขาดทุน {y.lossMonths}/{y.ran}
+      </p>
+      <div className={fit.one}><Cols dense height={84} cols={bars} swap={fit.swap} /></div>
+      <div className={`${fit.two} space-y-1.5`}>
+        <Cols dense height={84} cols={bars.slice(0, half)} domain={dom} />
+        <Cols dense height={84} cols={bars.slice(half)} domain={dom} />
+      </div>
+    </div>
+  )
+}
+/** year to date, one small chart a fleet (each on its own scale, so the number on the bar is what to read) */
+function FleetYtdTile({ c }: { c: Ctx }) {
+  const [m, setM] = useState<YM>("ebit")
+  const [v, setV] = useState<YV>("month")
+  const all = [...c.ytdFleets].sort((a, b) => Number(a.tiny) - Number(b.tiny) || b.sum.ebit - a.sum.ebit)
+  const real = all.filter((f) => !f.tiny), tiny = all.filter((f) => f.tiny)
+  const neg = real.filter((f) => f.sum.ebit < 0), top = real[0], worst = real[real.length - 1]
+  // the fleet whose latest month sits furthest under its own monthly average of the year
+  const drop = real.map((f) => ({ f, st: fleetYtd(f, c.months, c.ytdP) })).filter((x) => x.st.last != null && x.st.ran >= 3).map((x) => ({ ...x, d: x.st.last! - x.st.avg })).sort((a, b) => a.d - b.d)[0]
+  const later = c.ytdP.to < c.months[c.months.length - 1]
+  const pick = (dark: boolean) => <>
+    <Seg dark={dark} label="ตัวเลขของแท่ง" size="sm" value={m} set={setM} items={[["ebit", "EBIT"], ["ebitp", "EBIT %"], ["rev", "รายได้"]]} />
+    <Seg dark={dark} label="แท่งรายเดือนหรือสะสม" size="sm" value={v} set={setV} items={[["month", "รายเดือน"], ["cum", "สะสม"]]} />
+  </>
+  // the total row: every fleet together, month by month
+  const mTot = c.months.map((mo, i) => (inPeriod(mo, c.ytdP) ? c.ytdFleets.reduce((a, f) => ({ n: a.n + (f.series[i]?.n ?? 0), e: a.e + (f.series[i]?.ebit ?? 0) }), { n: 0, e: 0 }) : { n: 0, e: 0 })).filter((x) => x.n > 0)
+  return (
+    <DashCard no="3.2" tone="force" full title={`สะสมทั้งปี (YTD) แต่ละฟลีท · ${c.ytdLabel}`}
+      action={<span className="hidden items-center gap-2 @[700px]:inline-flex">{pick(true)}</span>}
+      sub={`ตัวเลขใหญ่ = ${YM_SUM[m]} ${c.ytdLabel} · แท่ง = ${v === "cum" ? `${YM_SUM[m]}ตั้งแต่ ${TH_MONTH[c.ytdP.from]} ถึงเดือนนั้น` : `${YM_NAME[m]} ของแต่ละเดือน`}${m === "rev" ? "" : " ขึ้นคือกำไร ลงคือขาดทุน"} · แกนของแต่ละฟลีทไม่เท่ากัน ให้อ่านตัวเลขบนแท่ง · เรียงตาม EBIT สะสม · สะสมนับถึงเดือนสุดท้ายของช่วงที่เลือก${later ? " แท่งจางคือเดือนหลังจากนั้น" : ""} · กดชื่อฟลีทเพื่อกรองทั้งหน้า`}
+      table={{ columns: [{ label: "ฟลีท" }, { label: "คัน/เดือน", num: true }, { label: "รายได้", num: true }, { label: "GPM %", num: true }, { label: "EBIT", num: true }, { label: "EBIT %", num: true }, { label: "EBIT/คัน/เดือน", num: true }, { label: "รถขาดทุน", num: true }, { label: "รถทั้งหมด", num: true }, { label: "เดือนที่ขาดทุน", num: true }, { label: "วัน/คัน", num: true }, { label: "ยานยนต์ %", num: true }, { label: "ต่างจากคันปกติ", num: true }],
+        rows: all.map((f) => { const st = fleetYtd(f, c.months, c.ytdP); return [f.fleet, fmtNum(f.perMonth, 0), fmtFull(f.sum.rev), fmtPct(gpmPct(f.sum)), fmtFull(f.sum.ebit), fmtPct(ebitPct(f.sum)), fmtFull(div(f.sum.ebit, f.sum.n) ?? 0), f.lossTrucks, f.sum.trucks, `${st.lossMonths}/${st.ran}`, fmtNum(daysPerTruck(f.sum) ?? 0, 1), pctOfRev(yanOf(f.sum), f.sum), fmtFull(f.sum.ebit - f.sum.bench)] }),
+        total: ["รวม", fmtNum(mTot.length ? c.ysum.n / mTot.length : 0, 0), fmtFull(c.ysum.rev), fmtPct(gpmPct(c.ysum)), fmtFull(c.ysum.ebit), fmtPct(ebitPct(c.ysum)), fmtFull(div(c.ysum.ebit, c.ysum.n) ?? 0), c.yLoss, c.ysum.trucks, `${mTot.filter((x) => x.e < 0).length}/${mTot.length}`, fmtNum(daysPerTruck(c.ysum) ?? 0, 1), pctOfRev(yanOf(c.ysum), c.ysum), fmtFull(c.ysum.ebit - c.ysum.bench)] }}>
+      {real.length ? <>
+        <Insight>สะสม {c.ytdLabel} EBIT รวม <b>{fmtBaht(c.ysum.ebit)}</b> ({fmtPct(ebitPct(c.ysum))}) · สูงสุด <Good>{top.fleet} {fmtBaht(top.sum.ebit)}</Good>
+          {neg.length ? <> · ขาดทุนสะสม {fmtNum(neg.length)} ฟลีท รวม <Hot>{fmtBaht(neg.reduce((a, f) => a + f.sum.ebit, 0))}</Hot> หนักสุด <Hot>{worst.fleet}</Hot> ({fmtPct(ebitPct(worst.sum))})</> : <> · ไม่มีฟลีทขาดทุนสะสม</>}
+          {drop && drop.d < 0 ? <> · {TH_MONTH[c.ytdP.to]} ต่ำกว่าค่าเฉลี่ยของตัวเองมากสุด <Hot>{drop.f.fleet}</Hot> ({fmtBaht(drop.st.last!)} เทียบเฉลี่ย {fmtBaht(drop.st.avg)} ต่อเดือน)</> : null}</Insight>
+        <div className="flex flex-wrap items-center gap-2 @[700px]:hidden">{pick(false)}</div>
+        <div className="grid gap-2 @[820px]:grid-cols-2 @[1500px]:grid-cols-3">
+          {real.map((f) => <YtdCard key={f.fleet} f={f} c={c} m={m} v={v} />)}
+        </div>
+        {tiny.length > 0 && <p className="text-[11.5px] text-(--dash-mut)" style={NUMS}>ฟลีทฐานเล็ก (รถไม่ถึง 5 คันต่อเดือน ไม่ทำภาพ ดูได้ในมุมมองตาราง): {tiny.map((f) => `${f.fleet} ${fmtBaht(f.sum.ebit)}`).join(" · ")}</p>}
+      </> : EMPTY}
     </DashCard>
   )
 }
@@ -361,7 +487,7 @@ function FleetHeat({ c }: { c: Ctx }) {
   const style = (v: number | null, tiny: boolean) => (v == null || tiny ? undefined : m === "ebitp" ? tint(v, 0.25) : m === "ebit" ? tint(v, maxEbit) : m === "days" ? tint(v - 24, 8) : tint(-v, 0.6))
   const td = "border-b border-(--dash-grid) px-1.5 py-1.5 text-right whitespace-nowrap"
   return (
-    <DashCard no="3.2" tone="move" full title="ฟลีท × เดือน"
+    <DashCard no="3.3" tone="move" full title="ฟลีท × เดือน"
       action={<Seg dark label="ตัววัด" size="sm" value={m} set={setM} items={[["ebitp", "EBIT %"], ["ebit", "EBIT"], ["days", "วัน/คัน"], ["loss", "% รถขาดทุน"]]} />}
       sub={m === "days" ? "วันทำงานต่อคันของเดือนนั้น · เขียว = มากกว่า 24 วัน แดง = น้อยกว่า" : m === "loss" ? "สัดส่วนรถที่ EBIT ติดลบในเดือนนั้น ยิ่งแดงยิ่งมาก" : "เขียว = กำไร แดง = ขาดทุน ยิ่งเข้มยิ่งมาก · ฟลีทฐานเล็กไม่ลงสี"}>
       {rows.length ? (
@@ -390,7 +516,7 @@ function FleetGapTile({ c }: { c: Ctx }) {
   const rows = c.fleets.filter((f) => !f.tiny).map((f) => ({ f, gap: f.sum.ebit - f.sum.bench })).sort((a, b) => a.gap - b.gap)
   const top = rows[0]
   return (
-    <DashCard no="3.3" tone="gap" wide title="กำไรที่หายจากคันปกติ รายฟลีท" sub="เทียบกับคันปกติของฟลีทตัวเอง จึงเทียบข้ามฟลีทได้ว่าฟลีทไหนยังมีช่องให้เก็บมากสุด · วัน = หายเพราะวิ่งน้อย · ซ่อม = ค่ายานยนต์สูงกว่า"
+    <DashCard no="3.4" tone="gap" wide title="กำไรที่หายจากคันปกติ รายฟลีท" sub="เทียบกับคันปกติของฟลีทตัวเอง จึงเทียบข้ามฟลีทได้ว่าฟลีทไหนยังมีช่องให้เก็บมากสุด · วัน = หายเพราะวิ่งน้อย · ซ่อม = ค่ายานยนต์สูงกว่า"
       table={{ columns: [{ label: "ฟลีท" }, { label: "ต่างจากคันปกติ", num: true }, { label: "วันทำงาน", num: true }, { label: "ยานยนต์", num: true }, { label: "อื่น ๆ", num: true }], rows: rows.map(({ f, gap }) => [f.fleet, fmtFull(gap), fmtFull(f.sum.eff[0]), fmtFull(f.sum.eff[5]), fmtFull(gap - f.sum.eff[0] - f.sum.eff[5])]) }}>
       {top ? <>
         <Insight>หายมากสุด <Hot>{top.f.fleet} {fmtBaht(top.gap)}</Hot> · จากวันทำงาน {fmtBaht(top.f.sum.eff[0])} และค่าซ่อม {fmtBaht(top.f.sum.eff[5])}</Insight>
@@ -404,7 +530,7 @@ function PlantTile({ c }: { c: Ctx }) {
   const all = plantRows(c.cur), neg = all.filter((p) => p.sum.ebit < 0)
   const rows = [...all.slice(0, 9), ...(all.length > 12 ? all.slice(-3) : all.slice(9))]
   return (
-    <DashCard no="3.4" tone="gap" wide title={c.fleet ? `แพล้นท์ของ ${c.fleet}` : "แพล้นท์ที่ขาดทุนมากสุด และดีสุด"} sub={all.length > rows.length ? `โชว์ 9 แพล้นท์ที่แย่สุดและ 3 ที่ดีสุด จากทั้งหมด ${fmtNum(all.length)} แพล้นท์ · ครบทุกแพล้นท์ดูที่มุมมองตาราง` : "รถนับเข้าแพล้นท์ของเดือนนั้น"}
+    <DashCard no="3.5" tone="gap" wide title={c.fleet ? `แพล้นท์ของ ${c.fleet}` : "แพล้นท์ที่ขาดทุนมากสุด และดีสุด"} sub={all.length > rows.length ? `โชว์ 9 แพล้นท์ที่แย่สุดและ 3 ที่ดีสุด จากทั้งหมด ${fmtNum(all.length)} แพล้นท์ · ครบทุกแพล้นท์ดูที่มุมมองตาราง` : "รถนับเข้าแพล้นท์ของเดือนนั้น"}
       table={{ columns: [{ label: "แพล้นท์" }, { label: "คัน·เดือน", num: true }, { label: "รายได้", num: true }, { label: "EBIT", num: true }, { label: "EBIT %", num: true }, { label: "รถขาดทุน", num: true }, { label: "วัน/คัน", num: true }],
         rows: all.map((p) => [p.plant, p.sum.n, fmtFull(p.sum.rev), fmtFull(p.sum.ebit), fmtPct(ebitPct(p.sum)), p.lossTrucks, fmtNum(daysPerTruck(p.sum) ?? 0, 1)]) }}>
       {all.length ? <>
@@ -416,7 +542,7 @@ function PlantTile({ c }: { c: Ctx }) {
 }
 
 export function FleetTab({ c }: { c: Ctx }) {
-  return <><FleetTable c={c} /><FleetHeat c={c} /><FleetGapTile c={c} /><PlantTile c={c} /></>
+  return <><FleetTable c={c} /><FleetYtdTile c={c} /><FleetHeat c={c} /><FleetGapTile c={c} /><PlantTile c={c} /></>
 }
 
 // ════════ รายคัน (the tiles above the table) ════════

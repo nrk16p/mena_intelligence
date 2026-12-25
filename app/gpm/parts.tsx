@@ -85,12 +85,19 @@ export function DivBars({ rows, nameW = 104, textW = 148 }: { rows: BarRow[]; na
 }
 
 // ── columns over time (or over groups), a label on every one ──
-export type Col = { k: string; name: string; v: number | null; text: string; under?: string; dim?: boolean; title?: string; onClick?: () => void }
-export function Cols({ cols, height = 190, color }: { cols: Col[]; height?: number; color?: string }) {
+export type Col = { k: string; name: string; v: number | null; text: string; short?: string; under?: string; dim?: boolean; title?: string; onClick?: () => void }
+/**
+ * `dense` = one of many small charts side by side: smaller type, same rules (a number on every bar, every name shown).
+ * `domain` = [lowest, highest] when the columns are one chart cut into rows and must share a scale.
+ * `swap` = [class of the short label, class of the full one] (container-query classes): which of `short` and `text` shows at which width.
+ */
+export function Cols({ cols, height = 190, color, dense, domain, swap }: { cols: Col[]; height?: number; color?: string; dense?: boolean; domain?: [number, number]; swap?: [string, string] }) {
   const big = useContext(BigCtx)
   const H = big ? Math.round(height * 1.7) : height
-  const vals = cols.map((c) => c.v ?? 0), max = Math.max(0, ...vals), min = Math.min(0, ...vals)
-  const pad = 18, room = H - pad - (min < 0 ? pad : 0), span = max - min || 1
+  const small = !!dense && !big
+  const vals = cols.map((c) => c.v ?? 0), max = Math.max(0, ...vals, domain?.[1] ?? 0), min = Math.min(0, ...vals, domain?.[0] ?? 0)
+  const pad = small ? 15 : 18, room = H - pad - (min < 0 ? pad : 0), span = max - min || 1
+  const numCls = big ? "text-[13.5px]" : small ? "text-[10.5px]" : "text-[11.5px]", nameCls = big ? "text-[13px]" : small ? "text-[10.5px]" : "text-[11.5px]"
   const zero = pad + (max / span) * room // px from the top of the plot to the zero line
   return (
     <div className="flex flex-1 items-stretch gap-1" style={NUMS}>
@@ -101,9 +108,9 @@ export function Cols({ cols, height = 190, color }: { cols: Col[]; height?: numb
             <span className="relative block w-full" style={{ height: H }}>
               <span aria-hidden className="absolute inset-x-0 h-px bg-(--dash-axis)" style={{ top: zero }} />
               {c.v != null && <span className="absolute inset-x-[12%] rounded-[3px]" style={{ top: v < 0 ? zero : zero - h, height: h, background: color ?? signColor(v), opacity: c.dim ? 0.38 : 1 }} />}
-              <span className={`absolute inset-x-0 text-center font-semibold leading-none ${big ? "text-[13.5px]" : "text-[11.5px]"} ${c.dim ? "text-(--dash-ink-2)" : "text-(--dash-ink)"}`} style={v < 0 ? { top: zero + h + 3 } : { top: zero - h - (big ? 16 : 14) }}>{c.text}</span>
+              <span className={`absolute inset-x-0 whitespace-nowrap text-center font-semibold leading-none ${numCls} ${c.dim ? "text-(--dash-ink-2)" : "text-(--dash-ink)"}`} style={v < 0 ? { top: zero + h + 3 } : { top: zero - h - (big ? 16 : small ? 12 : 14) }}>{swap && c.short != null && c.short !== c.text ? <><span className={swap[0]}>{c.short}</span><span className={swap[1]}>{c.text}</span></> : c.text}</span>
             </span>
-            <span className={`mt-1 block text-center leading-tight ${big ? "text-[13px]" : "text-[11.5px]"} ${c.dim ? "text-(--dash-mut)" : "font-semibold text-(--dash-ink)"}`}>{c.name}</span>
+            <span className={`mt-1 block whitespace-nowrap text-center leading-tight ${nameCls} ${c.dim ? "text-(--dash-mut)" : small ? "text-(--dash-ink-2)" : "font-semibold text-(--dash-ink)"}`}>{c.name}</span>
             {c.under != null && <span className={`block text-center leading-tight text-(--dash-mut) ${big ? "text-[12.5px]" : "text-[11px]"}`}>{c.under}</span>}
           </>
         )
