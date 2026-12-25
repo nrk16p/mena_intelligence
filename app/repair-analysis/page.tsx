@@ -1,8 +1,7 @@
 "use client"
 
-import React, { useEffect, useState, useMemo, useRef } from "react"
-import { ChevronDown, ChevronUp, Info, X, Download } from "lucide-react"
-import * as XLSX from "xlsx"
+import React, { useEffect, useState, useMemo, useRef, useId } from "react"
+import { ChevronDown, ChevronUp, ChevronRight, Info, X, Download, Loader2, RefreshCw } from "lucide-react"
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -76,9 +75,63 @@ function fmt(v: number | null | undefined) {
 const MONTH_TH = ["", "ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."]
 
 function labelToDisplay(label: string) {
-  // "01/2026" → "ม.ค. 26"
-  const [mm, yyyy] = label.split("/")
-  return `${MONTH_TH[parseInt(mm)]} ${yyyy.slice(2)}`
+  // "01/2026" → "ม.ค. 69" (ปี พ.ศ. 2 หลัก — "ม.ค. 26" คนอ่านเป็น 2526)
+  const [mm, yyyy] = (label ?? "").split("/")
+  const m = Number(mm)
+  const y = Number(yyyy)
+  if (!MONTH_TH[m] || !/^\d{4}$/.test(yyyy ?? "") || !y) {
+    return label && label.replace(/[\s/]/g, "") ? label : "ไม่ระบุเดือน"
+  }
+  return `${MONTH_TH[m]} ${String(y + 543).slice(-2)}`
+}
+
+// reported_at "02/01/2026 21:55" → "02/01/69 21:55"
+function reportedToDisplay(s: string) {
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})(.*)$/.exec(s ?? "")
+  if (!m) return s || "—"
+  return `${m[1]}/${m[2]}/${String(Number(m[3]) + 543).slice(-2)}${m[4]}`
+}
+
+type MonthCol = { sortKey: string; label: string; display: string }
+
+const MONTH_KEY_RE = /^20\d{2}\/(0[1-9]|1[0-2])$/
+
+// เดือนที่ขาดหายระหว่างเดือนที่มีข้อมูลยังมีคอลัมน์ (แสดง —)
+// ช่องว่างเกิน 12 เดือนไม่เติม — กันปีพิมพ์ผิดใบเดียว (เช่น 2002) ทำให้ตารางยาวเป็นร้อยคอลัมน์
+const MAX_FILL_GAP = 12
+
+function buildMonths(entries: [string, string][]): MonthCol[] {
+  const labels = new Map(entries)
+  const valid = [...labels.keys()].filter(k => MONTH_KEY_RE.test(k)).sort()
+  const out: MonthCol[] = []
+  const push = (y: number, m: number) => {
+    const mm = String(m).padStart(2, "0")
+    const sortKey = `${y}/${mm}`
+    const label = labels.get(sortKey) ?? `${mm}/${y}`
+    out.push({ sortKey, label, display: labelToDisplay(label) })
+  }
+  valid.forEach((k, i) => {
+    const [y, m] = k.split("/").map(Number)
+    if (i > 0) {
+      const [py, pm] = valid[i - 1].split("/").map(Number)
+      const gap = (y - py) * 12 + (m - pm) - 1
+      if (gap > 0 && gap <= MAX_FILL_GAP) {
+        let fy = py, fm = pm
+        for (let g = 0; g < gap; g++) {
+          fm++
+          if (fm > 12) { fm = 1; fy++ }
+          push(fy, fm)
+        }
+      }
+    }
+    push(y, m)
+  })
+  // วันที่แจ้งว่างหรือผิดรูปแบบ — ต่อท้ายไว้ ตัวเลขจะได้ไม่หายจากตาราง
+  for (const k of [...labels.keys()].filter(k => !MONTH_KEY_RE.test(k)).sort()) {
+    const label = labels.get(k) ?? k
+    out.push({ sortKey: k, label, display: labelToDisplay(label) })
+  }
+  return out
 }
 
 const SOURCE_COLOR: Record<string, string> = {
@@ -97,21 +150,13 @@ const GARAGE_COLOR: Record<string, string> = {
 type PivotRow = { key: string; label: string; byMonth: Record<string, number>; total: number }
 
 type PivotData = {
-  months:    { sortKey: string; label: string; display: string }[]
+  months:    MonthCol[]
   costRows:  PivotRow[]
   countRows: PivotRow[]
   ratioRow:  PivotRow
 }
 
-function buildPivot(pivotCost: PivotCostItem[], pivotCount: PivotCountItem[]): PivotData {
-  // Collect all unique months in order
-  const monthMap = new Map<string, string>()
-  for (const r of pivotCost)  monthMap.set(r._id.sortKey, r._id.label)
-  for (const r of pivotCount) monthMap.set(r._id.sortKey, r._id.label)
-  const months = Array.from(monthMap.entries())
-    .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([sortKey, label]) => ({ sortKey, label, display: labelToDisplay(label) }))
-
+function buildPivot(pivotCost: PivotCostItem[], pivotCount: PivotCountItem[], months: MonthCol[]): PivotData {
   const COST_SOURCES = ["อะไหล่คลัง", "อะไหล่ศูนย์/อู่นอก", "ค่าแรง"] as const
   const COST_LABELS  = ["อะไหล่คลัง (฿)", "อะไหล่ศูนย์/อู่นอก (฿)", "ค่าแรงอู่นอก (฿)"]
 
@@ -125,7 +170,8 @@ function buildPivot(pivotCost: PivotCostItem[], pivotCount: PivotCountItem[]): P
   })
 
   const GARAGES       = ["อู่ใน", "อู่นอก"] as const
-  const GARAGE_LABELS = ["Count อู่ใน (request)", "Count อู่นอก (request)"]
+  // นับเฉพาะใบที่ step = ปิด (ตาม API) — บอกไว้ในชื่อแถวให้ชัด
+  const GARAGE_LABELS = ["จำนวนใบ อู่ใน (ใบที่ปิดแล้ว)", "จำนวนใบ อู่นอก (ใบที่ปิดแล้ว)"]
 
   const countRows = GARAGES.map((g, i) => {
     const byMonth: Record<string, number> = {}
@@ -147,7 +193,7 @@ function buildPivot(pivotCost: PivotCostItem[], pivotCount: PivotCountItem[]): P
   }
   const ratioRow: PivotRow = {
     key:     "ratio",
-    label:   "ค่าแรง / Count อู่นอก (฿/req)",
+    label:   "ค่าแรงต่อใบ อู่นอก (฿)",
     byMonth: ratioByMonth,
     total:   outerGarageRow.total > 0 ? laborRow.total / outerGarageRow.total : 0,
   }
@@ -170,14 +216,23 @@ function MultiSelect({
 }) {
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const listId = useId()
 
   useEffect(() => {
     function handle(e: MouseEvent) {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
     }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") { setOpen(false); triggerRef.current?.focus() }
+    }
     document.addEventListener("mousedown", handle)
-    return () => document.removeEventListener("mousedown", handle)
-  }, [])
+    if (open) document.addEventListener("keydown", onKey)
+    return () => {
+      document.removeEventListener("mousedown", handle)
+      document.removeEventListener("keydown", onKey)
+    }
+  }, [open])
 
   function toggle(opt: string) {
     onChange(value.includes(opt) ? value.filter(v => v !== opt) : [...value, opt])
@@ -192,25 +247,33 @@ function MultiSelect({
   return (
     <div ref={ref} className="relative">
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setOpen(o => !o)}
+        aria-expanded={open}
+        aria-controls={open ? listId : undefined}
+        title={value.length > 1 ? value.join(", ") : undefined}
         className="flex items-center gap-2 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 px-3 py-2 text-sm text-gray-700 dark:text-gray-300 min-w-[160px] max-w-[220px] truncate"
       >
         <span className="flex-1 text-left truncate">{label}</span>
-        {value.length > 0 && (
-          <span
-            role="button"
-            onClick={e => { e.stopPropagation(); onChange([]) }}
-            className="shrink-0 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
-          >
-            <X size={12} />
-          </span>
-        )}
+        {/* ที่ว่างให้ปุ่มล้าง (อยู่นอกปุ่มนี้ เพราะปุ่มซ้อนปุ่มไม่ได้) */}
+        {value.length > 0 && <span className="w-4 shrink-0" aria-hidden />}
         <ChevronDown size={13} className={`shrink-0 text-gray-400 transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
+      {value.length > 0 && (
+        <button
+          type="button"
+          onClick={() => onChange([])}
+          aria-label={`ล้างตัวเลือก ${placeholder}`}
+          title="ล้างตัวเลือก"
+          className="absolute right-[33px] top-1/2 -translate-y-1/2 flex h-4 w-4 items-center justify-center rounded text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
+        >
+          <X size={12} />
+        </button>
+      )}
 
       {open && (
-        <div className="absolute z-50 mt-1 w-56 rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-[#1a1d27] shadow-lg py-1 max-h-64 overflow-y-auto">
+        <div id={listId} role="group" aria-label={placeholder} className="absolute z-50 mt-1 w-56 rounded-xl border border-gray-200 dark:border-white/10 bg-white dark:bg-[#1a1d27] shadow-lg py-1 max-h-64 overflow-y-auto">
           {options.map(opt => (
             <label key={opt} className="flex items-center gap-2.5 px-3 py-2 cursor-pointer hover:bg-gray-50 dark:hover:bg-white/5 text-sm text-gray-700 dark:text-gray-300">
               <input
@@ -239,7 +302,9 @@ function LogicPanel() {
   return (
     <div className="rounded-xl border border-blue-200 dark:border-blue-800/40 bg-blue-50 dark:bg-blue-950/20 overflow-hidden">
       <button
+        type="button"
         onClick={() => setOpen(!open)}
+        aria-expanded={open}
         className="w-full flex items-center justify-between px-5 py-3.5 text-left"
       >
         <div className="flex items-center gap-2 text-blue-700 dark:text-blue-400 font-semibold text-sm">
@@ -338,7 +403,7 @@ function LogicPanel() {
               </tr></thead>
               <tbody className="text-gray-600 dark:text-gray-400">
                 {([
-                  { t:"Pivot รายเดือน",             r:"แหล่งอะไหล่",          c:"เดือน-ปี", v:"มูลค่า (฿) · Count request · อัตราค่าแรง (฿/request)" },
+                  { t:"Pivot รายเดือน",             r:"แหล่งอะไหล่",          c:"เดือน-ปี", v:"มูลค่า (฿) · จำนวนใบ (นับเฉพาะใบที่ปิดแล้ว) · ค่าแรงต่อใบ อู่นอก (฿) = ค่าแรงทุกใบ ÷ จำนวนใบที่ปิดแล้ว" },
                   { t:"ค่าแรงอู่นอก รายสาขา",       r:"สาขา",                 c:"เดือน-ปี", v:"มูลค่าค่าแรง (฿)" },
                   { t:"ราคาเฉลี่ย คลัง vs ศูนย์",  r:"parts_group → part",   c:"—",         v:"Weighted avg price (total_cost/qty) + indicator" },
                   { t:"Row Data",                   r:"แต่ละรายการ",           c:"—",         v:"ทุก field · server-side search · paginate 50 แถว" },
@@ -375,9 +440,12 @@ function PivotTable({ pivot }: { pivot: PivotData }) {
     <div className="rounded-xl border border-gray-200 dark:border-white/8 bg-white dark:bg-white/3 overflow-hidden">
       <div className="px-5 py-3.5 border-b border-gray-100 dark:border-white/8">
         <p className="text-sm font-semibold text-gray-900 dark:text-white">Pivot Table — รายเดือน</p>
-        <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">มูลค่าแหล่งอะไหล่ (฿) และจำนวน request แยกตามอู่</p>
+        <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">มูลค่าแหล่งอะไหล่ (฿) และจำนวนใบแจ้งซ่อมแยกตามอู่ (นับเฉพาะใบที่ปิดแล้ว)</p>
       </div>
 
+      {months.length === 0 ? (
+        <p className="px-5 py-8 text-center text-sm text-gray-400">ไม่มีข้อมูลตามตัวกรองนี้ ลองล้างตัวกรองหรือคำค้น</p>
+      ) : (
       <div className="overflow-x-auto">
         <table className="w-full border-collapse">
           <thead>
@@ -443,6 +511,7 @@ function PivotTable({ pivot }: { pivot: PivotData }) {
           </tbody>
         </table>
       </div>
+      )}
     </div>
   )
 }
@@ -454,12 +523,6 @@ type LaborGroupRow  = { parts_group: string; byMonth: Record<string, number>; by
 type LaborBranchRow = { branch: string; byMonth: Record<string, number>; byCount: Record<string, number>; total: number; totalCount: number; groups: LaborGroupRow[] }
 
 function buildLaborPivot(items: LaborPivotItem[]) {
-  const monthMap = new Map<string, string>()
-  for (const r of items) monthMap.set(r._id.sortKey, r._id.label)
-  const months = Array.from(monthMap.entries())
-    .sort((a, b) => a[0].localeCompare(b[0]))
-    .map(([sortKey, label]) => ({ sortKey, label, display: labelToDisplay(label) }))
-
   // branch → parts_group → part → month → { total, count }
   type Cell = { total: number; count: number }
   type Nest = Map<string, Map<string, Map<string, Cell>>>
@@ -511,37 +574,43 @@ function buildLaborPivot(items: LaborPivotItem[]) {
   const grandTotal   = sumR(totalByMonth)
   const grandCount   = sumR(totalByCount)
 
-  return { months, branchRows, totalByMonth, totalByCount, grandTotal, grandCount }
+  return { branchRows, totalByMonth, totalByCount, grandTotal, grandCount }
 }
 
-function LaborPivotTable({ items }: { items: LaborPivotItem[] }) {
-  const { months, branchRows, totalByMonth, totalByCount, grandTotal, grandCount } = useMemo(() => buildLaborPivot(items), [items])
+// อยู่ระดับ module — ถ้าประกาศใน render ทุกเซลล์จะถูก remount ทุกครั้งที่กดขยาย
+function LaborCell({ v, c, bold = false }: { v?: number; c?: number; bold?: boolean }) {
+  if (!v) return <span className="text-gray-300 dark:text-gray-600">—</span>
+  return (
+    <div className="flex flex-col items-end gap-0.5">
+      <span className={bold ? "font-semibold" : ""}>{fmt(v)}</span>
+      <span className="text-[10px] text-gray-400 dark:text-gray-500">{c ?? 0} ครั้ง</span>
+    </div>
+  )
+}
+
+const ROW_TOGGLE_BTN = "flex w-full items-center gap-1.5 text-left rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400"
+
+function LaborPivotTable({ items, months }: { items: LaborPivotItem[]; months: MonthCol[] }) {
+  const { branchRows, totalByMonth, totalByCount, grandTotal, grandCount } = useMemo(() => buildLaborPivot(items), [items])
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
 
-  if (items.length === 0) return null
-
   const toggle = (key: string) =>
-    setExpanded(prev => { const s = new Set(prev); s.has(key) ? s.delete(key) : s.add(key); return s })
+    setExpanded(prev => { const s = new Set(prev); if (s.has(key)) s.delete(key); else s.add(key); return s })
 
   const thBase = "px-3 py-2.5 text-right text-xs font-semibold text-gray-500 dark:text-gray-400 whitespace-nowrap border-b border-gray-100 dark:border-white/8"
   const thLeft = "px-3 py-2.5 text-left  text-xs font-semibold text-gray-500 dark:text-gray-400 whitespace-nowrap border-b border-gray-100 dark:border-white/8"
-  const dash   = <span className="text-gray-300 dark:text-gray-600">—</span>
-
-  const Cell = ({ v, c, bold = false }: { v?: number; c?: number; bold?: boolean }) =>
-    v ? (
-      <div className="flex flex-col items-end gap-0.5">
-        <span className={bold ? "font-semibold" : ""}>{fmt(v)}</span>
-        <span className="text-[10px] text-gray-400 dark:text-gray-500">{c ?? 0} ครั้ง</span>
-      </div>
-    ) : dash
+  const Cell = LaborCell
 
   return (
     <div className="rounded-xl border border-gray-200 dark:border-white/8 bg-white dark:bg-white/3 overflow-hidden">
       <div className="px-5 py-3.5 border-b border-gray-100 dark:border-white/8">
         <p className="text-sm font-semibold text-gray-900 dark:text-white">ค่าแรงอู่นอก — รายสาขา × เดือน</p>
-        <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">มูลค่าค่าแรงอู่นอก (฿) · คลิกสาขา หรือ parts_group เพื่อขยาย</p>
+        <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">มูลค่าค่าแรงอู่นอก (฿) · กดที่สาขาหรือหมวดเพื่อดูรายการ</p>
       </div>
 
+      {items.length === 0 ? (
+        <p className="px-5 py-8 text-center text-sm text-gray-400">ไม่มีค่าแรงอู่นอกตามตัวกรองนี้</p>
+      ) : (
       <div className="overflow-x-auto">
         <table className="w-full border-collapse">
           <thead>
@@ -562,10 +631,11 @@ function LaborPivotTable({ items }: { items: LaborPivotItem[] }) {
                     className="border-t border-gray-100 dark:border-white/8 cursor-pointer hover:bg-gray-50 dark:hover:bg-white/3 transition-colors"
                   >
                     <td className="px-3 py-2 text-left text-xs font-bold text-gray-900 dark:text-white whitespace-nowrap sticky left-0 bg-white dark:bg-[#0f1117] z-10">
-                      <span className="flex items-center gap-1.5">
-                        {branchOpen ? <ChevronDown size={12} className="text-gray-400 shrink-0" /> : <ChevronUp size={12} className="text-gray-400 shrink-0 rotate-180" />}
+                      {/* ปุ่มไม่มี onClick ของตัวเอง — คลิก/Enter ส่งต่อขึ้นไปที่ <tr> */}
+                      <button type="button" aria-expanded={branchOpen} className={ROW_TOGGLE_BTN}>
+                        {branchOpen ? <ChevronDown size={12} className="text-gray-400 shrink-0" /> : <ChevronRight size={12} className="text-gray-400 shrink-0" />}
                         {branch.branch}
-                      </span>
+                      </button>
                     </td>
                     {months.map(m => (
                       <td key={m.sortKey} className="px-3 py-2 text-right text-xs tabular-nums text-gray-700 dark:text-gray-200 whitespace-nowrap">
@@ -587,11 +657,11 @@ function LaborPivotTable({ items }: { items: LaborPivotItem[] }) {
                           onClick={() => toggle(grpKey)}
                           className="border-t border-gray-50 dark:border-white/5 cursor-pointer bg-gray-50/40 dark:bg-white/[0.018] hover:bg-gray-50 dark:hover:bg-white/3 transition-colors"
                         >
-                          <td className="pl-7 pr-3 py-1.5 text-left text-xs font-semibold text-gray-700 dark:text-gray-200 whitespace-nowrap sticky left-0 bg-gray-50/40 dark:bg-[#0f1117] z-10">
-                            <span className="flex items-center gap-1.5">
-                              {grpOpen ? <ChevronDown size={11} className="text-gray-400 shrink-0" /> : <ChevronUp size={11} className="text-gray-400 shrink-0 rotate-180" />}
+                          <td className="pl-7 pr-3 py-1.5 text-left text-xs font-semibold text-gray-700 dark:text-gray-200 whitespace-nowrap sticky left-0 bg-gray-50 dark:bg-[#0f1117] z-10">
+                            <button type="button" aria-expanded={grpOpen} className={ROW_TOGGLE_BTN}>
+                              {grpOpen ? <ChevronDown size={11} className="text-gray-400 shrink-0" /> : <ChevronRight size={11} className="text-gray-400 shrink-0" />}
                               {grp.parts_group}
-                            </span>
+                            </button>
                           </td>
                           {months.map(m => (
                             <td key={m.sortKey} className="px-3 py-1.5 text-right text-xs tabular-nums text-gray-600 dark:text-gray-300 whitespace-nowrap">
@@ -641,6 +711,7 @@ function LaborPivotTable({ items }: { items: LaborPivotItem[] }) {
           </tbody>
         </table>
       </div>
+      )}
     </div>
   )
 }
@@ -665,7 +736,10 @@ function buildPriceGroups(items: PriceCompItem[]): GroupPrices[] {
     const pm = map.get(parts_group)!
     if (!pm.has(part)) pm.set(part, { part, คลัง: null, ศูนย์: null })
     const e   = pm.get(part)!
-    const avg = item.total_qty > 0 ? item.total_cost / item.total_qty : 0
+    // qty 0 หรือราคาเฉลี่ย ≤ 0 = ไม่มีราคาให้เทียบ → ปล่อยเป็น null (ไม่งั้น % ส่วนต่างพุ่งเป็นล้าน %)
+    if (!(item.total_qty > 0)) continue
+    const avg = item.total_cost / item.total_qty
+    if (!(avg > 0)) continue
     if (source === "อะไหล่คลัง")          e.คลัง  = { avgPrice: avg, count: item.count, total_cost: item.total_cost }
     if (source === "อะไหล่ศูนย์/อู่นอก")  e.ศูนย์ = { avgPrice: avg, count: item.count, total_cost: item.total_cost }
   }
@@ -675,6 +749,14 @@ function buildPriceGroups(items: PriceCompItem[]): GroupPrices[] {
       partsGroup,
       parts: [...pm.values()].sort((a, b) => a.part.localeCompare(b.part)),
     }))
+}
+
+// % ส่วนต่างเทียบราคาศูนย์ — ใช้ที่เดียวทั้งตาราง ตัวกรอง และ Excel; null = ขาดราคาฝั่งใดฝั่งหนึ่ง
+function diffPct(p: PartPrices): number | null {
+  const kp = p.คลัง?.avgPrice
+  const sp = p.ศูนย์?.avgPrice
+  if (kp == null || sp == null || !(sp > 0)) return null
+  return Math.abs((kp - sp) / sp) * 100
 }
 
 function PriceCompTable({ items }: { items: PriceCompItem[] }) {
@@ -696,14 +778,11 @@ function PriceCompTable({ items }: { items: PriceCompItem[] }) {
   useEffect(() => { setExpanded(new Set(allGroups)) }, [items]) // eslint-disable-line react-hooks/exhaustive-deps
 
   function toggleGroup(g: string) {
-    setExpanded(prev => { const s = new Set(prev); s.has(g) ? s.delete(g) : s.add(g); return s })
+    setExpanded(prev => { const s = new Set(prev); if (s.has(g)) s.delete(g); else s.add(g); return s })
   }
 
   function getDiffPct(p: PartPrices): number {
-    const kp = p.คลัง?.avgPrice ?? null
-    const sp = p.ศูนย์?.avgPrice ?? null
-    if (kp === null || sp === null) return 0
-    return Math.abs(((kp - sp) / Math.max(sp, 0.01)) * 100)
+    return diffPct(p) ?? 0
   }
 
   function getComp(p: PartPrices): CompFilter {
@@ -722,8 +801,8 @@ function PriceCompTable({ items }: { items: PriceCompItem[] }) {
   function getImpact(p: PartPrices): number {
     const kp = p.คลัง?.avgPrice ?? null
     const sp = p.ศูนย์?.avgPrice ?? null
-    if (kp === null || sp === null) return 0
-    const pct = Math.abs(((kp - sp) / Math.max(sp, 0.01)) * 100)
+    const pct = diffPct(p)
+    if (kp === null || sp === null || pct === null) return 0
     if (pct < 1) return 0
     const n = kp > sp ? (p.คลัง?.count ?? 0) : (p.ศูนย์?.count ?? 0)
     return Math.abs(kp - sp) * n
@@ -765,47 +844,56 @@ function PriceCompTable({ items }: { items: PriceCompItem[] }) {
   const th = "px-3 py-2.5 text-xs font-semibold text-gray-500 dark:text-gray-400 whitespace-nowrap border-b border-gray-100 dark:border-white/8"
   const td = "px-3 py-2 text-right text-xs tabular-nums whitespace-nowrap"
 
-  function exportExcel() {
-    const rows = visible.flatMap(group =>
-      group.parts.map(p => {
-        const kp   = p.คลัง?.avgPrice  ?? null
-        const sp   = p.ศูนย์?.avgPrice ?? null
-        const diff = kp !== null && sp !== null ? kp - sp : null
-        const pct  = kp !== null && sp !== null
-          ? Math.abs(((kp - sp) / Math.max(sp, 0.01)) * 100)
-          : null
-        const comp = pct == null ? "—"
-          : pct < 1 ? "ใกล้เคียง"
-          : kp! > sp! ? "คลัง แพงกว่า"
-          : "ศูนย์ แพงกว่า"
-        const impactNExport = kp !== null && sp !== null && pct !== null && pct >= 1
-          ? (kp > sp ? (p.คลัง?.count ?? 0) : (p.ศูนย์?.count ?? 0))
-          : 0
-        const impactValExport = kp !== null && sp !== null && pct !== null && pct >= 1
-          ? +Math.abs(kp - sp) * impactNExport
-          : ""
-        return {
-          "parts_group":           group.partsGroup,
-          "part":                  p.part,
-          "avg คลัง (฿)":          kp != null ? +kp.toFixed(2) : "",
-          "count คลัง":            p.คลัง?.count ?? "",
-          "avg ศูนย์/อู่นอก (฿)":  sp != null ? +sp.toFixed(2) : "",
-          "count ศูนย์":           p.ศูนย์?.count ?? "",
-          "ส่วนต่าง (฿)":          diff != null ? +Math.abs(diff).toFixed(2) : "",
-          "ส่วนต่าง (%)":          pct  != null ? +pct.toFixed(2)  : "",
-          "เปรียบเทียบ":           comp,
-          "ส่วนต่าง×n (฿)":        impactValExport,
-        }
-      })
-    )
-    const ws = XLSX.utils.json_to_sheet(rows)
-    ws["!cols"] = [
-      { wch: 20 }, { wch: 40 }, { wch: 16 }, { wch: 10 },
-      { wch: 22 }, { wch: 10 }, { wch: 14 }, { wch: 12 }, { wch: 18 }, { wch: 16 },
-    ]
-    const wb = XLSX.utils.book_new()
-    XLSX.utils.book_append_sheet(wb, ws, "Price Comparison")
-    XLSX.writeFile(wb, "price_comparison.xlsx")
+  const [exporting, setExporting] = useState(false)
+
+  async function exportExcel() {
+    setExporting(true)
+    try {
+      // โหลด xlsx ตอนกด Export เท่านั้น — ไม่ต้องแบกไฟล์ใหญ่ตั้งแต่เปิดหน้า
+      const XLSX = await import("xlsx")
+      const rows = visible.flatMap(group =>
+        group.parts.map(p => {
+          const kp   = p.คลัง?.avgPrice  ?? null
+          const sp   = p.ศูนย์?.avgPrice ?? null
+          const diff = kp !== null && sp !== null ? kp - sp : null
+          const pct  = diffPct(p)
+          const comp = pct == null ? "—"
+            : pct < 1 ? "ใกล้เคียง"
+            : kp! > sp! ? "คลัง แพงกว่า"
+            : "ศูนย์ แพงกว่า"
+          const impactNExport = kp !== null && sp !== null && pct !== null && pct >= 1
+            ? (kp > sp ? (p.คลัง?.count ?? 0) : (p.ศูนย์?.count ?? 0))
+            : 0
+          const impactValExport = kp !== null && sp !== null && pct !== null && pct >= 1
+            ? +Math.abs(kp - sp) * impactNExport
+            : ""
+          return {
+            "parts_group":           group.partsGroup,
+            "part":                  p.part,
+            "avg คลัง (฿)":          kp != null ? +kp.toFixed(2) : "",
+            "count คลัง":            p.คลัง?.count ?? "",
+            "avg ศูนย์/อู่นอก (฿)":  sp != null ? +sp.toFixed(2) : "",
+            "count ศูนย์":           p.ศูนย์?.count ?? "",
+            "ส่วนต่าง (฿)":          diff != null ? +Math.abs(diff).toFixed(2) : "",
+            "ส่วนต่าง (%)":          pct  != null ? +pct.toFixed(2)  : "",
+            "เปรียบเทียบ":           comp,
+            "ส่วนต่าง×n (฿)":        impactValExport,
+          }
+        })
+      )
+      const ws = XLSX.utils.json_to_sheet(rows)
+      ws["!cols"] = [
+        { wch: 20 }, { wch: 40 }, { wch: 16 }, { wch: 10 },
+        { wch: 22 }, { wch: 10 }, { wch: 14 }, { wch: 12 }, { wch: 18 }, { wch: 16 },
+      ]
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, ws, "Price Comparison")
+      XLSX.writeFile(wb, `price_comparison_${new Date().toLocaleDateString("sv-SE")}.xlsx`)
+    } catch {
+      alert("สร้างไฟล์ Excel ไม่สำเร็จ ลองกดใหม่อีกครั้ง")
+    } finally {
+      setExporting(false)
+    }
   }
 
   return (
@@ -814,13 +902,15 @@ function PriceCompTable({ items }: { items: PriceCompItem[] }) {
       <div className="px-5 py-3.5 border-b border-gray-100 dark:border-white/8 flex items-center justify-between gap-4">
         <div>
           <p className="text-sm font-semibold text-gray-900 dark:text-white">ราคาเฉลี่ย — คลัง vs ศูนย์/อู่นอก</p>
-          <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">เปรียบเทียบราคาเฉลี่ยต่อหน่วย (weighted avg) แยกตาม parts_group → part</p>
+          <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">เปรียบเทียบราคาเฉลี่ยต่อหน่วย (weighted avg) แยกตามหมวด → อะไหล่ · แสดงเฉพาะอะไหล่ที่มีราคาทั้งสองฝั่ง</p>
         </div>
         <button
+          type="button"
           onClick={exportExcel}
-          className="flex items-center gap-1.5 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 px-3 py-2 text-xs text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-white/10 transition-colors shrink-0"
+          disabled={exporting || visible.length === 0}
+          className="flex items-center gap-1.5 rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 px-3 py-2 text-xs text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-white/10 transition-colors shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
         >
-          <Download size={13} />
+          {exporting ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
           Export Excel
         </button>
       </div>
@@ -829,16 +919,17 @@ function PriceCompTable({ items }: { items: PriceCompItem[] }) {
       <div className="px-5 py-3 border-b border-gray-100 dark:border-white/8 space-y-3">
         {/* Row 1: search inputs + clear */}
         <div className="flex flex-wrap gap-3 items-center">
-          <MultiSelect options={allGroups} value={selGroups} onChange={setSelGroups} placeholder="ทุก parts_group" />
-          <div className="relative">
+          <MultiSelect options={allGroups} value={selGroups} onChange={setSelGroups} placeholder="ทุกหมวดอะไหล่" />
+          <div className="relative w-full sm:w-auto">
             <input
               value={partQ}
               onChange={e => setPartQ(e.target.value)}
               placeholder="ค้นหาชื่ออะไหล่..."
-              className="rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 px-3 py-2 text-xs text-gray-700 dark:text-gray-300 placeholder-gray-400 w-56"
+              aria-label="ค้นหาชื่ออะไหล่"
+              className="rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 pl-3 pr-7 py-2 text-xs text-gray-700 dark:text-gray-300 placeholder-gray-400 w-full sm:w-56"
             />
             {partQ && (
-              <button onClick={() => setPartQ("")} className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200">
+              <button type="button" aria-label="ล้างคำค้น" onClick={() => setPartQ("")} className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200">
                 <X size={12} />
               </button>
             )}
@@ -934,7 +1025,7 @@ function PriceCompTable({ items }: { items: PriceCompItem[] }) {
         <table className="w-full border-collapse text-xs">
           <thead className="sticky top-0 z-20">
             <tr className="bg-gray-50 dark:bg-[#13151f]">
-              <th className={`${th} text-left sticky left-0 top-0 bg-gray-50 dark:bg-[#13151f] z-30 min-w-[260px]`}>parts_group / part</th>
+              <th className={`${th} text-left sticky left-0 top-0 bg-gray-50 dark:bg-[#13151f] z-30 min-w-[260px]`}>หมวด / อะไหล่</th>
               <th className={`${th} text-right bg-emerald-50 dark:bg-emerald-950/40`}>avg คลัง (฿)</th>
               <th className={`${th} text-right bg-emerald-50 dark:bg-emerald-950/40`}>n</th>
               <th className={`${th} text-right bg-blue-50 dark:bg-blue-950/40`}>avg ศูนย์/อู่นอก (฿)</th>
@@ -955,12 +1046,14 @@ function PriceCompTable({ items }: { items: PriceCompItem[] }) {
                       className="cursor-pointer bg-gray-50/70 dark:bg-white/2 hover:bg-gray-100 dark:hover:bg-white/5 transition-colors"
                       onClick={() => toggleGroup(group.partsGroup)}
                     >
-                      <td className="px-3 py-2.5 sticky left-0 bg-gray-50/80 dark:bg-[#13151f] z-10" colSpan={7}>
-                        <div className="flex items-center gap-2 font-semibold text-gray-800 dark:text-white">
-                          <span className="text-gray-400 text-[10px] w-3 shrink-0">{expanded.has(group.partsGroup) ? "▾" : "▸"}</span>
+                      <td className="px-3 py-2.5 sticky left-0 bg-gray-50 dark:bg-[#13151f] z-10" colSpan={7}>
+                        <button type="button" aria-expanded={expanded.has(group.partsGroup)} className={`${ROW_TOGGLE_BTN} gap-2 font-semibold text-gray-800 dark:text-white`}>
+                          {expanded.has(group.partsGroup)
+                            ? <ChevronDown size={12} className="text-gray-400 shrink-0" />
+                            : <ChevronRight size={12} className="text-gray-400 shrink-0" />}
                           {group.partsGroup}
                           <span className="font-normal text-gray-400">({group.parts.length} รายการ)</span>
-                        </div>
+                        </button>
                       </td>
                       <td className="px-3 py-2.5 text-right text-xs font-bold tabular-nums text-orange-600 dark:text-orange-400 bg-orange-50/60 dark:bg-orange-950/20 whitespace-nowrap">
                         {groupImpact > 0 ? fmt(groupImpact) : <span className="text-gray-300 dark:text-gray-600 font-normal">—</span>}
@@ -976,9 +1069,9 @@ function PriceCompTable({ items }: { items: PriceCompItem[] }) {
                   const kHigh = kp !== null && sp !== null && kp > sp
                   const sHigh = kp !== null && sp !== null && sp > kp
 
+                  const pct = diffPct(p)
                   let indicator: React.ReactNode = <span className="text-gray-300 dark:text-gray-600">—</span>
-                  if (kp !== null && sp !== null) {
-                    const pct = Math.abs(((kp - sp) / Math.max(sp, 0.01)) * 100)
+                  if (kp !== null && sp !== null && pct !== null) {
                     if (pct < 1) {
                       indicator = <span className="text-gray-400">ใกล้เคียง</span>
                     } else if (kp > sp) {
@@ -991,9 +1084,7 @@ function PriceCompTable({ items }: { items: PriceCompItem[] }) {
                   const impactN = kp !== null && sp !== null
                     ? (kp > sp ? (p.คลัง?.count ?? 0) : (p.ศูนย์?.count ?? 0))
                     : 0
-                  const pctForImpact = kp !== null && sp !== null
-                    ? Math.abs(((kp - sp) / Math.max(sp, 0.01)) * 100)
-                    : 0
+                  const pctForImpact = pct ?? 0
                   const impactVal = kp !== null && sp !== null && pctForImpact >= 1
                     ? Math.abs(kp - sp) * impactN
                     : null
@@ -1030,7 +1121,7 @@ function PriceCompTable({ items }: { items: PriceCompItem[] }) {
             ))}
             {visible.length === 0 && (
               <tr>
-                <td colSpan={8} className="px-5 py-8 text-center text-sm text-gray-400">ไม่พบข้อมูล</td>
+                <td colSpan={8} className="px-5 py-8 text-center text-sm text-gray-400">ไม่พบอะไหล่ที่มีราคาทั้งสองฝั่งตามตัวกรองนี้ ลองล้างตัวกรอง</td>
               </tr>
             )}
           </tbody>
@@ -1041,6 +1132,21 @@ function PriceCompTable({ items }: { items: PriceCompItem[] }) {
 }
 
 // ── Main Page ──────────────────────────────────────────────────────────────────
+
+const ROW_COLS: { label: string; right?: boolean; lgOnly?: boolean }[] = [
+  { label: "เลข MR / วันที่แจ้ง" },
+  { label: "สาขา" },
+  { label: "ทะเบียน" },
+  { label: "ช่าง", lgOnly: true },
+  { label: "หมวด" },
+  { label: "อะไหล่" },
+  { label: "จำนวน", right: true },
+  { label: "ราคา/หน่วย", right: true },
+  { label: "รวม", right: true },
+  { label: "อู่" },
+  { label: "แหล่ง" },
+  { label: "หมายเหตุ", lgOnly: true },
+]
 
 export default function RepairAnalysisPage() {
   const PAGE_SIZE = 50
@@ -1054,6 +1160,9 @@ export default function RepairAnalysisPage() {
   const [totalCount, setTotalCount] = useState(0)
   const [filters,    setFilters]    = useState<ApiResponse["filters"]>({ branches: [], sources: [], garages: [], partsGroups: [] })
   const [loading,    setLoading]    = useState(true)
+  const [loaded,     setLoaded]     = useState(false)   // โหลดสำเร็จอย่างน้อย 1 ครั้งแล้ว
+  const [error,      setError]      = useState<string | null>(null)
+  const [reloadKey,  setReloadKey]  = useState(0)
   const [searchInput, setSearchInput] = useState("")
   const [search,      setSearch]      = useState("")
   const [page,        setPage]        = useState(0)
@@ -1070,42 +1179,76 @@ export default function RepairAnalysisPage() {
   }, [searchInput])
 
   useEffect(() => {
+    // ยกเลิกคำขอเก่าเมื่อกรองใหม่ — ผลที่ช้ากว่าจะได้ไม่ทับผลล่าสุด
+    const ctrl = new AbortController()
     async function load() {
       setLoading(true)
+      setError(null)
       const params = new URLSearchParams()
       if (branches.length)    params.set("branch",     branches.join(","))
       if (sources.length)     params.set("source",     sources.join(","))
       if (garages.length)     params.set("garage",     garages.join(","))
       if (partsGroups.length) params.set("partsGroup", partsGroups.join(","))
       if (search)             params.set("search",     search)
-      const res  = await fetch(`/api/repair-analysis?${params}`)
-      const json: ApiResponse = await res.json()
-      if (json.success) {
-        setData(json.data)
-        setTotalCount(json.totalCount)
-        setSummary(json.summary)
-        setPivotCost(json.pivotCost)
-        setPivotCount(json.pivotCount)
-        setPriceComp(json.priceComp)
-        setLaborPivot(json.laborPivot)
-        setFilters(json.filters)
+      try {
+        const res = await fetch(`/api/repair-analysis?${params}`, { signal: ctrl.signal })
+        let json: (Partial<ApiResponse> & { error?: string }) | null = null
+        try { json = await res.json() } catch { json = null }
+        if (ctrl.signal.aborted) return
+        if (!res.ok || !json || !json.success) {
+          setError(`โหลดข้อมูลไม่สำเร็จ${res.ok ? "" : ` (HTTP ${res.status})`} ลองกดโหลดใหม่ ถ้ายังไม่ได้ให้แจ้งทีม IT`)
+          return
+        }
+        setData(json.data ?? [])
+        setTotalCount(json.totalCount ?? 0)
+        setSummary(json.summary ?? [])
+        setPivotCost(json.pivotCost ?? [])
+        setPivotCount(json.pivotCount ?? [])
+        setPriceComp(json.priceComp ?? [])
+        setLaborPivot(json.laborPivot ?? [])
+        if (json.filters) setFilters(json.filters)
         setPage(0)
+        setLoaded(true)
+      } catch {
+        if (ctrl.signal.aborted) return
+        setError("ต่อเซิร์ฟเวอร์ไม่ได้ เช็กอินเทอร์เน็ตแล้วกดโหลดใหม่")
+      } finally {
+        if (!ctrl.signal.aborted) setLoading(false)
       }
-      setLoading(false)
     }
     load()
-  }, [branches, sources, garages, partsGroups, search])
+    return () => ctrl.abort()
+  }, [branches, sources, garages, partsGroups, search, reloadKey])
 
-  const pivot    = useMemo(() => buildPivot(pivotCost, pivotCount), [pivotCost, pivotCount])
+  // เดือนชุดเดียวกันทั้งสอง pivot และเติมเดือนที่ไม่มีข้อมูลให้ครบ
+  const months = useMemo(() => buildMonths([
+    ...pivotCost.map(r => [r._id.sortKey, r._id.label] as [string, string]),
+    ...pivotCount.map(r => [r._id.sortKey, r._id.label] as [string, string]),
+    ...laborPivot.map(r => [r._id.sortKey, r._id.label] as [string, string]),
+  ]), [pivotCost, pivotCount, laborPivot])
+  const pivot    = useMemo(() => buildPivot(pivotCost, pivotCount, months), [pivotCost, pivotCount, months])
   const pageCount = Math.max(1, Math.ceil(data.length / PAGE_SIZE))
   const pageRows  = data.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)
   const totalCost = summary.reduce((s, r) => s + r.total_cost, 0)
+  const hasFilter = branches.length > 0 || sources.length > 0 || garages.length > 0 || partsGroups.length > 0
+  const dim       = loading ? "opacity-60 transition-opacity" : "transition-opacity"
+
+  const retryBtn = (
+    <button
+      type="button"
+      onClick={() => setReloadKey(k => k + 1)}
+      className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 dark:border-rose-800/50 bg-white dark:bg-white/5 px-3 py-1.5 text-xs font-medium text-rose-700 dark:text-rose-300 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+    >
+      <RefreshCw size={12} />
+      โหลดใหม่
+    </button>
+  )
 
   return (
     <div className="space-y-6">
       {/* Header */}
       <div>
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Repair Analysis</h1>
+        <h1 className="text-2xl font-bold text-gray-900 dark:text-white">วิเคราะห์ใบแจ้งซ่อม (MR)</h1>
         <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
           ข้อมูลการซ่อมบำรุงจาก ATMS — จำแนกตามแหล่งอะไหล่และประเภทอู่
         </p>
@@ -1138,22 +1281,48 @@ export default function RepairAnalysisPage() {
           options={filters.partsGroups}
           value={partsGroups}
           onChange={setPartsGroups}
-          placeholder="ทุก parts_group"
+          placeholder="ทุกหมวดอะไหล่"
         />
-        {(branches.length > 0 || sources.length > 0 || garages.length > 0 || partsGroups.length > 0) && (
+        {hasFilter && (
           <button
+            type="button"
             onClick={() => { setBranches([]); setSources([]); setGarages([]); setPartsGroups([]) }}
             className="text-xs text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 underline underline-offset-2"
           >
             ล้างตัวกรอง
           </button>
         )}
+        {loading && loaded && (
+          <span role="status" className="inline-flex items-center gap-1.5 text-xs text-gray-400">
+            <Loader2 size={13} className="animate-spin" />
+            กำลังโหลด…
+          </span>
+        )}
       </div>
 
-      {loading ? (
-        <div className="flex items-center justify-center h-40 text-sm text-gray-400">กำลังโหลด...</div>
+      {error && loaded && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-200 dark:border-rose-800/40 bg-rose-50 dark:bg-rose-950/20 px-4 py-3 text-sm text-rose-700 dark:text-rose-300">
+          <span>{error} · ตัวเลขด้านล่างยังเป็นชุดก่อนหน้า</span>
+          {retryBtn}
+        </div>
+      )}
+
+      {!loaded ? (
+        error ? (
+          <div role="alert" className="flex flex-col items-center justify-center gap-3 h-40 rounded-xl border border-rose-200 dark:border-rose-800/40 bg-rose-50 dark:bg-rose-950/20 text-sm text-rose-700 dark:text-rose-300 px-4 text-center">
+            <span>{error}</span>
+            {retryBtn}
+          </div>
+        ) : (
+          <div role="status" className="flex items-center justify-center gap-2 h-40 text-sm text-gray-400">
+            <Loader2 size={15} className="animate-spin" />
+            กำลังโหลด...
+          </div>
+        )
       ) : (
         <>
+          {/* ไม่ถอดเนื้อหาออกตอนโหลดใหม่ — ช่องค้นหา ตัวกรองราคา และแถวที่ขยายไว้จะไม่หาย */}
+          <div className={`space-y-6 ${dim}`} aria-busy={loading}>
           {/* Summary Cards */}
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
             <div className="rounded-xl border border-gray-200 dark:border-white/8 bg-white dark:bg-white/3 px-5 py-4">
@@ -1177,50 +1346,58 @@ export default function RepairAnalysisPage() {
           <PivotTable pivot={pivot} />
 
           {/* Labor Pivot */}
-          <LaborPivotTable items={laborPivot} />
+          <LaborPivotTable items={laborPivot} months={months} />
 
           {/* แหล่งอะไหล่ bar breakdown */}
           <div className="rounded-xl border border-gray-200 dark:border-white/8 bg-white dark:bg-white/3 px-5 py-4">
-            <p className="text-xs font-semibold uppercase tracking-widest text-gray-400 dark:text-gray-500 mb-3">แหล่งอะไหล่ breakdown</p>
+            <p className="text-xs font-semibold uppercase tracking-widest text-gray-400 dark:text-gray-500 mb-3">สัดส่วนตามแหล่งอะไหล่</p>
             <div className="space-y-2">
               {summary.map(s => {
                 const pct = totalCost > 0 ? (s.total_cost / totalCost) * 100 : 0
                 return (
                   <div key={s._id} className="flex items-center gap-3">
-                    <span className={`shrink-0 w-44 text-xs font-medium px-2 py-0.5 rounded-full ${SOURCE_COLOR[s._id] ?? "bg-gray-100 text-gray-600"}`}>{s._id}</span>
+                    <span className={`shrink-0 w-28 sm:w-44 truncate text-xs font-medium px-2 py-0.5 rounded-full ${SOURCE_COLOR[s._id] ?? "bg-gray-100 text-gray-600"}`} title={s._id}>{s._id}</span>
                     <div className="flex-1 h-2 rounded-full bg-gray-100 dark:bg-white/8 overflow-hidden">
                       <div className="h-2 rounded-full bg-gray-900 dark:bg-white/60" style={{ width: `${pct.toFixed(1)}%` }} />
                     </div>
-                    <span className="text-xs text-gray-500 dark:text-gray-400 w-28 text-right">฿{fmt(s.total_cost)}</span>
+                    <span className="text-xs text-gray-500 dark:text-gray-400 w-24 sm:w-28 text-right">฿{fmt(s.total_cost)}</span>
                     <span className="text-xs text-gray-400 dark:text-gray-500 w-10 text-right">{pct.toFixed(1)}%</span>
                   </div>
                 )
               })}
+              {summary.length === 0 && (
+                <p className="py-2 text-center text-sm text-gray-400">ไม่มีข้อมูลตามตัวกรองนี้</p>
+              )}
             </div>
           </div>
 
           {/* Price Comparison Pivot */}
           <PriceCompTable items={priceComp} />
+          </div>
 
           {/* Row Data Table */}
           <div className="rounded-xl border border-gray-200 dark:border-white/8 bg-white dark:bg-white/3 overflow-hidden">
             {/* Table header + filter */}
             <div className="px-5 py-3.5 border-b border-gray-100 dark:border-white/8 flex flex-wrap items-center justify-between gap-3">
               <div>
-                <p className="text-sm font-semibold text-gray-900 dark:text-white">Row Data</p>
+                <p className="text-sm font-semibold text-gray-900 dark:text-white">รายการแต่ละแถว (Row Data)</p>
                 <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">
                   {`แสดง ${fmt(data.length)} จาก ${fmt(totalCount)} แถว`}
+                  {totalCount > data.length && " · ใช้ช่องค้นหาเพื่อหาแถวที่เหลือ"}
                 </p>
               </div>
-              <div className="relative">
+              <div className="relative w-full sm:w-auto">
                 <input
                   value={searchInput}
                   onChange={e => setSearchInput(e.target.value)}
-                  placeholder="กรอง ทะเบียน / request / ช่าง / อะไหล่ / remark..."
-                  className="rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 px-3 py-2 text-xs text-gray-700 dark:text-gray-300 placeholder-gray-400 w-80"
+                  placeholder="ค้นหา ทะเบียน / เลข MR / ช่าง / อะไหล่ / หมายเหตุ..."
+                  aria-label="ค้นหาในรายการ"
+                  className="rounded-lg border border-gray-200 dark:border-white/10 bg-white dark:bg-white/5 pl-3 pr-7 py-2 text-xs text-gray-700 dark:text-gray-300 placeholder-gray-400 w-full sm:w-80"
                 />
                 {searchInput && (
                   <button
+                    type="button"
+                    aria-label="ล้างคำค้น"
                     onClick={() => setSearchInput("")}
                     className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:hover:text-gray-200"
                   >
@@ -1230,53 +1407,77 @@ export default function RepairAnalysisPage() {
               </div>
             </div>
 
-            <div className="overflow-auto max-h-[560px]">
+            <div className={`overflow-auto max-h-[560px] ${dim}`} aria-busy={loading}>
               <table className="w-full text-xs">
                 <thead className="sticky top-0 z-20">
                   <tr className="border-b border-gray-100 dark:border-white/8 bg-gray-50 dark:bg-[#13151f]">
-                    {["request_code","reported_at","branch","plate_no","mechanic","parts_group","part","qty","unit_price","total","อู่","แหล่งอะไหล่","remark"].map(h => (
-                      <th key={h} className="px-3 py-3 text-left font-semibold text-gray-500 dark:text-gray-400 whitespace-nowrap bg-gray-50 dark:bg-[#13151f]">{h}</th>
+                    {ROW_COLS.map(c => (
+                      <th
+                        key={c.label}
+                        className={`px-3 py-3 font-semibold text-gray-500 dark:text-gray-400 whitespace-nowrap bg-gray-50 dark:bg-[#13151f] ${c.right ? "text-right" : "text-left"} ${c.lgOnly ? "hidden lg:table-cell" : ""}`}
+                      >
+                        {c.label}
+                      </th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
                   {pageRows.map((r, i) => (
-                    <tr key={i} className="border-b border-gray-50 dark:border-white/5 hover:bg-gray-50 dark:hover:bg-white/3 transition-colors">
-                      <td className="px-3 py-2 font-mono text-gray-500 dark:text-gray-400 whitespace-nowrap">{r.request_code}</td>
-                      <td className="px-3 py-2 text-gray-500 dark:text-gray-400 whitespace-nowrap">{r.reported_at}</td>
+                    <tr key={i} className="border-b border-gray-50 dark:border-white/5 hover:bg-gray-50 dark:hover:bg-white/3 transition-colors align-top">
+                      <td className="px-3 py-2 whitespace-nowrap">
+                        <div className="font-mono text-gray-600 dark:text-gray-300">{r.request_code}</div>
+                        <div className="text-[11px] text-gray-400 dark:text-gray-500">{reportedToDisplay(r.reported_at)}</div>
+                      </td>
                       <td className="px-3 py-2 whitespace-nowrap">{r.branch}</td>
                       <td className="px-3 py-2 font-mono whitespace-nowrap">{r.plate_no}</td>
-                      <td className="px-3 py-2 whitespace-nowrap">{r.mechanic}</td>
+                      <td className="px-3 py-2 whitespace-nowrap hidden lg:table-cell">{r.mechanic}</td>
                       <td className="px-3 py-2 whitespace-nowrap">{r.parts_group}</td>
-                      <td className="px-3 py-2 max-w-[200px] truncate" title={r.part}>{r.part}</td>
-                      <td className="px-3 py-2 text-right">{r.qty}</td>
-                      <td className="px-3 py-2 text-right">{fmt(r.unit_price)}</td>
-                      <td className="px-3 py-2 text-right font-medium">{fmt(r.total)}</td>
-                      <td className="px-3 py-2">
+                      <td className="px-3 py-2 min-w-[140px] max-w-[240px]" title={r.part}>
+                        <span className="line-clamp-2 break-words">{r.part}</span>
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums">{r.qty}</td>
+                      <td className="px-3 py-2 text-right tabular-nums">{fmt(r.unit_price)}</td>
+                      <td className="px-3 py-2 text-right tabular-nums font-medium">{fmt(r.total)}</td>
+                      <td className="px-3 py-2 whitespace-nowrap">
                         <span className={`px-2 py-0.5 rounded-full font-medium ${GARAGE_COLOR[r.อู่] ?? "bg-gray-100 text-gray-600"}`}>{r.อู่}</span>
                       </td>
-                      <td className="px-3 py-2">
+                      <td className="px-3 py-2 whitespace-nowrap">
                         <span className={`px-2 py-0.5 rounded-full font-medium ${SOURCE_COLOR[r.แหล่งอะไหล่] ?? "bg-gray-100 text-gray-600"}`}>{r.แหล่งอะไหล่}</span>
                       </td>
-                      <td className="px-3 py-2 max-w-[180px] truncate text-gray-400 dark:text-gray-500" title={r.remark ?? ""}>{r.remark ?? "—"}</td>
+                      <td className="px-3 py-2 min-w-[120px] max-w-[200px] text-gray-400 dark:text-gray-500 hidden lg:table-cell" title={r.remark ?? ""}>
+                        <span className="line-clamp-2 break-words">{r.remark ?? "—"}</span>
+                      </td>
                     </tr>
                   ))}
+                  {pageRows.length === 0 && (
+                    <tr>
+                      <td colSpan={ROW_COLS.length} className="px-5 py-8 text-center text-sm text-gray-400">
+                        ไม่พบรายการ ลองล้างตัวกรองหรือคำค้น
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
 
             {/* Pagination */}
-            <div className="px-5 py-3 border-t border-gray-100 dark:border-white/8 flex items-center justify-between gap-4">
+            <div className="px-5 py-3 border-t border-gray-100 dark:border-white/8 flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs text-gray-400 dark:text-gray-500">
-                แถว {fmt(page * PAGE_SIZE + 1)}–{fmt(Math.min((page + 1) * PAGE_SIZE, data.length))} จาก {fmt(data.length)}
+                {data.length === 0
+                  ? "ไม่มีแถว"
+                  : `แถว ${fmt(page * PAGE_SIZE + 1)}–${fmt(Math.min((page + 1) * PAGE_SIZE, data.length))} จาก ${fmt(data.length)}`}
               </p>
               <div className="flex items-center gap-1.5">
                 <button
+                  type="button"
+                  aria-label="หน้าแรก"
                   onClick={() => setPage(0)}
                   disabled={page === 0}
                   className="px-2 py-1 rounded text-xs border border-gray-200 dark:border-white/10 disabled:opacity-30 hover:bg-gray-50 dark:hover:bg-white/5"
                 >«</button>
                 <button
+                  type="button"
+                  aria-label="หน้าก่อน"
                   onClick={() => setPage(p => Math.max(0, p - 1))}
                   disabled={page === 0}
                   className="px-2 py-1 rounded text-xs border border-gray-200 dark:border-white/10 disabled:opacity-30 hover:bg-gray-50 dark:hover:bg-white/5"
@@ -1285,11 +1486,15 @@ export default function RepairAnalysisPage() {
                   หน้า {page + 1} / {pageCount}
                 </span>
                 <button
+                  type="button"
+                  aria-label="หน้าถัดไป"
                   onClick={() => setPage(p => Math.min(pageCount - 1, p + 1))}
                   disabled={page >= pageCount - 1}
                   className="px-2 py-1 rounded text-xs border border-gray-200 dark:border-white/10 disabled:opacity-30 hover:bg-gray-50 dark:hover:bg-white/5"
                 >›</button>
                 <button
+                  type="button"
+                  aria-label="หน้าสุดท้าย"
                   onClick={() => setPage(pageCount - 1)}
                   disabled={page >= pageCount - 1}
                   className="px-2 py-1 rounded text-xs border border-gray-200 dark:border-white/10 disabled:opacity-30 hover:bg-gray-50 dark:hover:bg-white/5"
