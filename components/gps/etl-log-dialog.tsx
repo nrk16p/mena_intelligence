@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AlertTriangle, CheckCircle2, ExternalLink, Inbox, RefreshCw, RotateCcw, X } from "lucide-react"
 import { sourceColor } from "@/lib/gps-labels"
+import { ApiError, errorText, fetchJson } from "@/components/gps/fetch-json"
 
 // ── Types (ตรงกับ /api/gps/etl-log) ──────────────────────────────────────────
 
@@ -160,16 +161,28 @@ export function EtlLogDialog({ open, onClose }: { open: boolean; onClose: () => 
   const [statusFilter, setStatusFilter] = useState<"all" | "success" | "error">("all")
   const [sourceFilter, setSourceFilter] = useState("")
 
+  // Each chip click starts a new load; only the newest may write the list, or a
+  // slow earlier answer lands last and shows rows for chips no longer selected.
+  const loadAbort = useRef<AbortController | null>(null)
+  // The 30-second reload after a retry: kept so it can be cancelled on close,
+  // and run through loadRef so it uses the filters selected by then.
+  const reloadTimer = useRef<number | null>(null)
+
   const load = useCallback(async () => {
+    loadAbort.current?.abort()
+    const ctrl = new AbortController()
+    loadAbort.current = ctrl
     setLoading(true)
     setError("")
     try {
       const qs = new URLSearchParams({ limit: "300" })
       if (statusFilter !== "all") qs.set("status", statusFilter)
       if (sourceFilter) qs.set("source", sourceFilter)
-      const r = await fetch(`/api/gps/etl-log?${qs}`, { cache: "no-store" })
-      const j = await r.json()
-      if (!j.success) throw new Error(j.message ?? "โหลดไม่สำเร็จ")
+      const j = await fetchJson<{
+        rows?: EtlLogRow[]; summary?: { bySource?: SourceSummary[] }
+        matched?: number; truncated?: boolean; canRetry?: boolean
+      }>(`/api/gps/etl-log?${qs}`, { signal: ctrl.signal }, "กดปุ่มโหลดใหม่ด้านบน")
+      if (ctrl.signal.aborted) return
       setRows(j.rows ?? [])
       setBySource(j.summary?.bySource ?? [])
       setMatched(j.matched ?? 0)
@@ -177,11 +190,17 @@ export function EtlLogDialog({ open, onClose }: { open: boolean; onClose: () => 
       setCanRetry(Boolean(j.canRetry))
       setNow(Date.now())
     } catch (e) {
-      setError(e instanceof Error ? e.message : "โหลดประวัติ ETL ไม่สำเร็จ")
+      if (ctrl.signal.aborted) return
+      setError(`โหลดประวัติ ETL ไม่สำเร็จ: ${errorText(e, "กดปุ่มโหลดใหม่ด้านบน")}`)
     } finally {
-      setLoading(false)
+      if (loadAbort.current === ctrl) setLoading(false)
     }
   }, [statusFilter, sourceFilter])
+
+  const loadRef = useRef(load)
+  useEffect(() => {
+    loadRef.current = load
+  }, [load])
 
   /**
    * สั่ง GitHub Actions ให้ดึงข้อมูลของ source + วันนั้นใหม่อีกครั้ง
@@ -207,22 +226,26 @@ export function EtlLogDialog({ open, onClose }: { open: boolean; onClose: () => 
 
     mark({ phase: "sending" })
     try {
-      const r = await fetch("/api/gps/etl-retry", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ source: row.source, dateKey: row.dateKey }),
-      })
-      const j = await r.json()
-      if (!j.success) {
-        mark({ phase: "failed", message: j.message ?? "สั่งดึงใหม่ไม่สำเร็จ", runsUrl: j.runsUrl })
-        return
-      }
+      const j = await fetchJson<{ runsUrl?: string }>(
+        "/api/gps/etl-retry",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ source: row.source, dateKey: row.dateKey }),
+        },
+        "รอสักครู่แล้วกดอีกครั้ง",
+      )
       mark({ phase: "queued", runsUrl: j.runsUrl })
-      window.setTimeout(() => { if (ref.current?.open) load() }, 30_000)
+      if (reloadTimer.current !== null) window.clearTimeout(reloadTimer.current)
+      reloadTimer.current = window.setTimeout(() => {
+        reloadTimer.current = null
+        if (ref.current?.open) loadRef.current()
+      }, 30_000)
     } catch (e) {
-      mark({ phase: "failed", message: e instanceof Error ? e.message : "สั่งดึงใหม่ไม่สำเร็จ" })
+      const runsUrl = e instanceof ApiError && typeof e.body?.runsUrl === "string" ? e.body.runsUrl : undefined
+      mark({ phase: "failed", message: `สั่งดึงใหม่ไม่สำเร็จ: ${errorText(e, "รอสักครู่แล้วกดอีกครั้ง")}`, runsUrl })
     }
-  }, [load])
+  }, [])
 
   useEffect(() => {
     const el = ref.current
@@ -235,6 +258,18 @@ export function EtlLogDialog({ open, onClose }: { open: boolean; onClose: () => 
   useEffect(() => {
     if (open) load()
   }, [open, load])
+
+  // ปิดหน้าต่าง = ยกเลิกคำขอที่ค้าง และตัวจับเวลาโหลดซ้ำหลังกดดึงใหม่
+  useEffect(() => {
+    if (open) return
+    loadAbort.current?.abort()
+    if (reloadTimer.current !== null) window.clearTimeout(reloadTimer.current)
+    reloadTimer.current = null
+  }, [open])
+  useEffect(() => () => {
+    loadAbort.current?.abort()
+    if (reloadTimer.current !== null) window.clearTimeout(reloadTimer.current)
+  }, [])
 
   // เปิดใหม่ = เริ่มนับหนึ่ง ไม่ให้ป้าย "เข้าคิวแล้ว" ของรอบก่อนค้างมาหลอกตา
   useEffect(() => {
@@ -296,15 +331,20 @@ export function EtlLogDialog({ open, onClose }: { open: boolean; onClose: () => 
         </div>
         <div className="flex items-center gap-1">
           <button
+            type="button"
             onClick={load}
             disabled={loading}
             title="โหลดใหม่"
+            aria-label="โหลดใหม่"
             className="rounded-lg p-1.5 text-gray-400 transition hover:bg-gray-100 hover:text-gray-700 disabled:opacity-40 dark:hover:bg-white/8 dark:hover:text-white"
           >
             <RefreshCw size={15} className={loading ? "animate-spin" : ""} />
           </button>
           <button
+            type="button"
             onClick={onClose}
+            aria-label="ปิด"
+            title="ปิด"
             className="rounded-lg p-1 text-gray-400 transition hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-white/8 dark:hover:text-white"
           >
             <X size={16} />
@@ -333,6 +373,8 @@ export function EtlLogDialog({ open, onClose }: { open: boolean; onClose: () => 
           {bySource.map((s) => (
             <button
               key={s.source}
+              type="button"
+              aria-pressed={sourceFilter === s.source}
               onClick={() => setSourceFilter(sourceFilter === s.source ? "" : s.source)}
               className={`flex items-center justify-between gap-3 rounded-xl border px-3 py-2 text-left transition ${
                 sourceFilter === s.source
@@ -370,11 +412,21 @@ export function EtlLogDialog({ open, onClose }: { open: boolean; onClose: () => 
         {/* ตัวกรอง */}
         <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-gray-100 pt-3 dark:border-white/8">
           <span className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">สถานะ</span>
-          <button onClick={() => setStatusFilter("all")} className={chip(statusFilter === "all")}>ทั้งหมด</button>
-          <button onClick={() => setStatusFilter("success")} className={chip(statusFilter === "success")}>สำเร็จ</button>
-          <button onClick={() => setStatusFilter("error")} className={chip(statusFilter === "error")}>ผิดพลาด</button>
+          {(["all", "success", "error"] as const).map((k) => (
+            <button
+              key={k}
+              type="button"
+              aria-pressed={statusFilter === k}
+              onClick={() => setStatusFilter(k)}
+              className={chip(statusFilter === k)}
+            >
+              {k === "all" ? "ทั้งหมด" : k === "success" ? "สำเร็จ" : "ผิดพลาด"}
+            </button>
+          ))}
           {sourceFilter && (
             <button
+              type="button"
+              aria-label={`ล้างตัวกรอง ${sourceFilter}`}
               onClick={() => setSourceFilter("")}
               className="ml-1 rounded-full border border-cyan-600 bg-cyan-600 px-2.5 py-0.5 text-[11px] font-medium text-white"
             >
@@ -382,6 +434,8 @@ export function EtlLogDialog({ open, onClose }: { open: boolean; onClose: () => 
             </button>
           )}
           <button
+            type="button"
+            aria-pressed={hideResolved}
             onClick={() => setHideResolved((v) => !v)}
             title="error ที่มี success ของวันเดียวกันตามมาทีหลัง"
             className={chip(hideResolved)}
@@ -491,6 +545,7 @@ export function EtlLogDialog({ open, onClose }: { open: boolean; onClose: () => 
                       {canRetry && r.status === "error" && !r.resolvedAt && (
                         <div className="mt-1.5 flex flex-wrap items-center gap-2">
                           <button
+                            type="button"
                             onClick={() => retry(r)}
                             disabled={rt?.phase === "sending" || rt?.phase === "queued"}
                             className="inline-flex items-center gap-1 rounded-lg border border-rose-300 px-2 py-0.5 text-[11px] font-medium text-rose-700 transition hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-rose-800 dark:text-rose-400 dark:hover:bg-rose-900/30"

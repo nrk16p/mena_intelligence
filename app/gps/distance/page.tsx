@@ -1,12 +1,14 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { BookOpen, History, X } from "lucide-react"
+import { BookOpen, ChevronLeft, ChevronRight, History, X } from "lucide-react"
 import * as XLSX from "xlsx"
 import { saveAs } from "file-saver"
 import { ChipRowSkeleton, GpsSpinner, ResultsSkeleton } from "@/components/gps/gps-loader"
 import { EtlLogDialog } from "@/components/gps/etl-log-dialog"
+import { errorText, fetchJson } from "@/components/gps/fetch-json"
 import { SOURCE_COLOR } from "@/lib/gps-labels"
+import { MAX_DAY_KM, RETIRED_SOURCES } from "@/lib/gps-distance"
 import {
   DateRangePicker,
   addDays,
@@ -65,6 +67,8 @@ function fmtShort(v: number) {
 }
 
 const FLEET_PREVIEW = 8
+/** Rows per page of the per-vehicle table — a month is hundreds of trucks. */
+const PAGE_SIZE = 50
 
 function vendorNote(v: VendorHealth) {
   if (v.status === "retired")
@@ -119,11 +123,11 @@ function VendorHealthRow({ vendors }: { vendors: VendorHealth[] }) {
 }
 
 /** Every day of the range, so the export has a column even for silent days. */
-function datesInRange(r: DateRange) {
+function datesInRange(r: DateRange, cap = 400) {
   const out: string[] = []
   // The API refuses ranges longer than 400 days; the bound keeps a bad `end`
   // from spinning here.
-  for (let d = r.start; d && d <= r.end && out.length < 400; d = addDays(d, 1)) out.push(d)
+  for (let d = r.start; d && d <= r.end && out.length < cap; d = addDays(d, 1)) out.push(d)
   return out
 }
 
@@ -131,13 +135,17 @@ function datesInRange(r: DateRange) {
  * The day columns of the export: the 1st of the start month through the last of
  * the end month, so a week-long search still lands on a full calendar month and
  * the columns are always วันที่ 1…สิ้นเดือน. Days outside the searched range
- * stay blank — nothing was asked of them.
+ * carry 0 like any other quiet day (decided when the export was built:
+ * "วันที่ไม่มีข้อมูลเป็น 0").
  */
 function monthGridDates(r: DateRange) {
   const [y, m] = r.end.slice(0, 7).split("-").map(Number)
   // Day 0 of the next month is the last day of this one, leap years included.
   const endOfMonth = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10)
-  return datesInRange({ start: `${r.start.slice(0, 7)}-01`, end: endOfMonth })
+  // A 400-day search padded out to whole months is up to ~461 days. Capping at
+  // 400 here used to drop the last searched days, so the day columns no longer
+  // added up to total_km.
+  return datesInRange({ start: `${r.start.slice(0, 7)}-01`, end: endOfMonth }, 470)
 }
 
 /** Thai abbreviated months, the same ones Excel's mmm prints in a Thai locale. */
@@ -149,10 +157,13 @@ const MONTH_ABBR = [
 /**
  * Day-column labels as dd-mmm ("07-ก.ย."). Written as text rather than as dates
  * formatted with dd-mmm, so the Thai month shows up whatever locale the
- * spreadsheet is opened in.
+ * spreadsheet is opened in. A grid longer than 12 months would repeat a
+ * dd-mmm, so then the Buddhist year is added ("01-ธ.ค.-69").
  */
 function dayHeaders(dates: string[]) {
-  return dates.map((d) => `${d.slice(8, 10)}-${MONTH_ABBR[Number(d.slice(5, 7)) - 1]}`)
+  const base = dates.map((d) => `${d.slice(8, 10)}-${MONTH_ABBR[Number(d.slice(5, 7)) - 1]}`)
+  if (new Set(base).size === base.length) return base
+  return base.map((h, i) => `${h}-${String((Number(dates[i].slice(0, 4)) + 543) % 100).padStart(2, "0")}`)
 }
 
 // ── KPI card ──────────────────────────────────────────────────────────────────
@@ -211,7 +222,10 @@ function LogicDialog({ open, onClose }: { open: boolean; onClose: () => void }) 
           <p className="mt-0.5 text-xs text-gray-400">ที่มาของข้อมูลและวิธีคำนวณแต่ละคอลัมน์</p>
         </div>
         <button
+          type="button"
           onClick={onClose}
+          aria-label="ปิด"
+          title="ปิด"
           className="rounded-lg p-1 text-gray-400 transition hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-white/8 dark:hover:text-white"
         >
           <X size={16} />
@@ -301,9 +315,17 @@ function LogicDialog({ open, onClose }: { open: boolean; onClose: () => void }) 
         <H>ข้อควรระวัง</H>
         <ul className="list-disc space-y-1 pl-4">
           <li>
-            ช่วงวันที่ที่ ETL ยังโหลดไม่ครบทุกเจ้าจะเห็น fleet/สาขา ไม่ครบ — ระบบจะขึ้นแถบเตือนไว้ว่าช่วงนั้นมีข้อมูลกี่แหล่ง
-            และจะมีแถบเตือนสีเหลืองขึ้นให้
+            ช่วงที่ ETL ยังโหลดไม่ครบทุกเจ้า จะมีแถบเหลืองบอกว่ามีข้อมูลกี่แหล่ง — fleet/สาขา ในช่วงนั้นอาจไม่ครบ
           </li>
+          <li>
+            ค่ารายวันที่เกิน {fmt(MAX_DAY_KM)} กม. หรือติดลบ ถือว่ากล่องผิดปกติ ไม่นับ (ใช้ค่าของเจ้าอื่นแทน)
+            — ยอดที่นี่จึงอาจต่ำกว่าหน้าเว็บของผู้ให้บริการ
+          </li>
+          {Object.entries(RETIRED_SOURCES).map(([src, last]) => (
+            <li key={src}>
+              {src} ยกเลิกบริการแล้ว นับข้อมูลถึง {dateLabel(last)} เท่านั้น
+            </li>
+          ))}
           <li>
             KPI ด้านบนคำนวณจากแถวที่แสดงอยู่จริง ถ้าพิมพ์ค้นหาในตาราง ตัวเลข KPI จะขยับตามด้วย
           </li>
@@ -340,11 +362,17 @@ function ChipRow({
   return (
     <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-gray-100 dark:border-white/8 pt-3">
       <span className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">{label}</span>
-      <button onClick={onClear} className={chip(selected.size === 0)}>
+      <button type="button" onClick={onClear} aria-pressed={selected.size === 0} className={chip(selected.size === 0)}>
         ทั้งหมด
       </button>
       {options.map((o) => (
-        <button key={o} onClick={() => onToggle(o)} className={chip(selected.has(o))}>
+        <button
+          key={o}
+          type="button"
+          onClick={() => onToggle(o)}
+          aria-pressed={selected.has(o)}
+          className={chip(selected.has(o))}
+        >
           {o}
         </button>
       ))}
@@ -366,6 +394,7 @@ export default function GpsDistancePage() {
   const [branchOptions, setBranchOptions] = useState<string[]>([])
   const [sourceOptions, setSourceOptions] = useState<string[]>([])
   const [optionsLoading, setOptionsLoading] = useState(true)
+  const [optionsError, setOptionsError] = useState("")
 
   // Filter state
   const [range, setRange] = useState<DateRange>({ start: "", end: "" })
@@ -390,27 +419,44 @@ export default function GpsDistancePage() {
   // The chips can be changed without pressing ค้นหา again, so the export re-runs
   // the query that actually produced these rows — not whatever is selected now.
   const [searchedQuery, setSearchedQuery] = useState("")
+  const [page, setPage] = useState(0)
+  // The window the last options response covered. The first call has no range;
+  // its answer sets the default range, which would otherwise fetch the very
+  // same options a second time.
+  const lastOptionsKey = useRef("")
+  // The page opens on the API's default window, so it runs that search once by
+  // itself instead of waiting on an extra click.
+  const autoSearched = useRef(false)
 
   // ── Load filter options (fleet/สาขา/ที่มา follow the chosen date range) ─────
   useEffect(() => {
+    if (range.start && `${range.start}|${range.end}` === lastOptionsKey.current) return
+    // Forget the old window while this one is in flight: if it gets cancelled by
+    // a quick change back, the effect must fetch again rather than skip.
+    lastOptionsKey.current = ""
     let cancelled = false
     async function load() {
       setOptionsLoading(true)
+      setOptionsError("")
       try {
         const qs = range.start && range.end ? `?start=${range.start}&end=${range.end}` : ""
-        const r = await fetch(`/api/gps/distance/options${qs}`, { cache: "no-store" })
-        const j = await r.json()
-        if (cancelled || !j.success) return
+        const j = await fetchJson<{
+          minDate?: string; maxDate?: string; start?: string; end?: string
+          coverage?: Coverage; vendors?: VendorHealth[]
+          fleets?: string[]; branches?: string[]; sources?: string[]
+        }>(`/api/gps/distance/options${qs}`, {}, "ลองรีเฟรชหน้า")
+        if (cancelled) return
         setBounds({ min: j.minDate ?? "", max: j.maxDate ?? "" })
         setCoverage(j.coverage ?? null)
         setVendors(j.vendors ?? [])
         setFleetOptions(j.fleets ?? [])
         setBranchOptions(j.branches ?? [])
         setSourceOptions(j.sources ?? [])
+        if (j.start && j.end) lastOptionsKey.current = `${j.start}|${j.end}`
         // First load: adopt the default window the API picked.
         if (!range.start && j.start && j.end) setRange({ start: j.start, end: j.end })
-      } catch {
-        if (!cancelled) setError("โหลดตัวเลือกไม่สำเร็จ")
+      } catch (e) {
+        if (!cancelled) setOptionsError(`โหลดตัวเลือกไม่สำเร็จ: ${errorText(e, "ลองรีเฟรชหน้า")}`)
       } finally {
         if (!cancelled) setOptionsLoading(false)
       }
@@ -420,32 +466,53 @@ export default function GpsDistancePage() {
   }, [range.start, range.end])
 
   // ── Search ────────────────────────────────────────────────────────────────
+  // One builder for the query, so the "filters changed" check below compares
+  // exactly what ค้นหา would send.
+  const currentQuery = useMemo(() => {
+    if (!range.start || !range.end) return ""
+    const params = new URLSearchParams({ start: range.start, end: range.end })
+    if (selectedFleets.size > 0) params.set("fleet", [...selectedFleets].join(","))
+    if (selectedBranches.size > 0) params.set("branch", [...selectedBranches].join(","))
+    if (selectedSources.size > 0) params.set("source", [...selectedSources].join(","))
+    return params.toString()
+  }, [range.start, range.end, selectedFleets, selectedBranches, selectedSources])
+
   const search = useCallback(async () => {
-    if (!range.start || !range.end) return
+    if (!currentQuery) return
+    const requested = { start: range.start, end: range.end }
     setLoading(true)
     setError("")
     try {
-      const params = new URLSearchParams({ start: range.start, end: range.end })
-      if (selectedFleets.size > 0) params.set("fleet", [...selectedFleets].join(","))
-      if (selectedBranches.size > 0) params.set("branch", [...selectedBranches].join(","))
-      if (selectedSources.size > 0) params.set("source", [...selectedSources].join(","))
-      const r = await fetch(`/api/gps/distance?${params}`, { cache: "no-store" })
-      const j = await r.json()
-      if (j.success) {
-        setRows(j.rows ?? [])
-        setSearchedRange({ start: j.start, end: j.end })
-        setSearchedQuery(params.toString())
-      } else {
-        setError(j.message || "ค้นหาไม่สำเร็จ")
-        setRows([])
-      }
+      const j = await fetchJson<{ rows?: Row[]; start?: string; end?: string }>(
+        `/api/gps/distance?${currentQuery}`,
+        {},
+        "ลองช่วงวันที่สั้นลง หรือกดค้นหาอีกครั้ง",
+      )
+      setRows(j.rows ?? [])
+      // The backend echoes the window it used; fall back to what was asked so
+      // the label and the export never see an undefined date.
+      setSearchedRange({ start: j.start || requested.start, end: j.end || requested.end })
+      setSearchedQuery(currentQuery)
+      setPage(0)
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Network error")
+      setError(`ค้นหาไม่สำเร็จ: ${errorText(e, "ลองกดค้นหาอีกครั้ง")}`)
       setRows([])
+      setSearchedRange(null)
+      setSearchedQuery("")
     } finally {
       setLoading(false)
     }
-  }, [range.start, range.end, selectedFleets, selectedBranches, selectedSources])
+  }, [currentQuery, range.start, range.end])
+
+  useEffect(() => {
+    if (autoSearched.current || !currentQuery) return
+    autoSearched.current = true
+    search()
+  }, [currentQuery, search])
+
+  // Results on screen no longer match the chips/range: say so instead of letting
+  // them read as the answer for what is selected now.
+  const dirty = Boolean(searchedQuery) && currentQuery !== searchedQuery
 
   function toggleIn(setter: (fn: (prev: Set<string>) => Set<string>) => void, value: string) {
     setter((prev) => {
@@ -456,6 +523,7 @@ export default function GpsDistancePage() {
   }
 
   function toggleSort(key: SortKey) {
+    setPage(0)
     if (sortKey === key) {
       setSortDir((d) => (d === "asc" ? "desc" : "asc"))
     } else {
@@ -515,6 +583,13 @@ export default function GpsDistancePage() {
     return { list, max }
   }, [visibleRows])
 
+  const pageCount = Math.max(1, Math.ceil(visibleRows.length / PAGE_SIZE))
+  // Clamped rather than reset in an effect: a shorter list after typing in the
+  // search box can never leave the table on an empty page.
+  const safePage = Math.min(page, pageCount - 1)
+  const pageStart = safePage * PAGE_SIZE
+  const pageRows = visibleRows.slice(pageStart, pageStart + PAGE_SIZE)
+
   // ── Export ────────────────────────────────────────────────────────
   // Two sheets: "distance-summary" is the read-it-first roll-up, and
   // "distance-period" is the per-vehicle grid with one column per day of the
@@ -528,9 +603,11 @@ export default function GpsDistancePage() {
     setExporting(true)
     setError("")
     try {
-      const r = await fetch(`/api/gps/distance?${searchedQuery}&daily=1`, { cache: "no-store" })
-      const j = await r.json()
-      if (!j.success) throw new Error(j.message || "ดึงข้อมูลรายวันไม่สำเร็จ")
+      const j = await fetchJson<{ rows?: DailyRow[] }>(
+        `/api/gps/distance?${searchedQuery}&daily=1`,
+        {},
+        "ลองช่วงวันที่สั้นลง หรือกด Excel อีกครั้ง",
+      )
 
       const daily = new Map<string, Map<string, number>>()
       for (const row of (j.rows ?? []) as DailyRow[]) {
@@ -538,7 +615,7 @@ export default function GpsDistancePage() {
       }
       buildWorkbook(searchedRange, daily)
     } catch (e) {
-      setError(e instanceof Error ? e.message : "ส่งออก Excel ไม่สำเร็จ")
+      setError(`ส่งออก Excel ไม่สำเร็จ: ${errorText(e, "ลองกด Excel อีกครั้ง")}`)
     } finally {
       setExporting(false)
     }
@@ -635,9 +712,28 @@ export default function GpsDistancePage() {
   const tdBase = "px-3 py-2 text-right text-xs tabular-nums text-gray-700 dark:text-gray-300 whitespace-nowrap"
   const tdLeft = "px-3 py-2 text-left text-xs text-gray-700 dark:text-gray-300 whitespace-nowrap"
 
-  function SortArrow({ k }: { k: SortKey }) {
-    if (sortKey !== k) return <span className="ml-1 text-gray-300 dark:text-gray-600">↕</span>
-    return <span className="ml-1 text-cyan-500">{sortDir === "asc" ? "↑" : "↓"}</span>
+  function sortArrow(k: SortKey) {
+    if (sortKey !== k) return <span aria-hidden className="ml-1 text-gray-300 dark:text-gray-600">↕</span>
+    return <span aria-hidden className="ml-1 text-cyan-500">{sortDir === "asc" ? "↑" : "↓"}</span>
+  }
+
+  /** A sortable header: the button makes it reachable by keyboard, aria-sort
+   *  tells a screen reader which column the table is sorted by. */
+  function sortTh(k: SortKey, label: string, cls: string) {
+    return (
+      <th
+        className={cls}
+        aria-sort={sortKey === k ? (sortDir === "asc" ? "ascending" : "descending") : "none"}
+      >
+        <button
+          type="button"
+          onClick={() => toggleSort(k)}
+          className="cursor-pointer rounded font-semibold hover:text-gray-800 focus-visible:outline-2 focus-visible:outline-cyan-500 dark:hover:text-gray-200"
+        >
+          {label}{sortArrow(k)}
+        </button>
+      </th>
+    )
   }
 
   // ── UI ────────────────────────────────────────────────────────────────────
@@ -655,8 +751,10 @@ export default function GpsDistancePage() {
           </p>
         </div>
         <button
+          type="button"
           onClick={() => setEtlOpen(true)}
           title="ประวัติการโหลดข้อมูล (ETL)"
+          aria-label="ประวัติการโหลดข้อมูล (ETL)"
           className="rounded-xl border border-gray-200 p-2 text-gray-500 transition hover:border-cyan-500 hover:text-cyan-600 dark:border-white/10 dark:text-gray-400 dark:hover:text-cyan-400"
         >
           <History size={16} />
@@ -691,9 +789,12 @@ export default function GpsDistancePage() {
 
           {/* Search button */}
           <button
+            type="button"
             onClick={search}
             disabled={loading || !range.start || !range.end}
-            className="rounded-xl bg-cyan-600 px-6 py-1.5 text-xs font-semibold text-white hover:bg-cyan-700 disabled:opacity-40 transition"
+            className={`rounded-xl bg-cyan-600 px-6 py-1.5 text-xs font-semibold text-white hover:bg-cyan-700 disabled:opacity-40 transition ${
+              dirty && !loading ? "ring-2 ring-amber-400 ring-offset-1 dark:ring-offset-[#1a1d27]" : ""
+            }`}
           >
             {loading ? (
               <span className="inline-flex items-center gap-1.5">
@@ -709,6 +810,12 @@ export default function GpsDistancePage() {
             <span className="text-[11px] text-gray-400">
               ผลลัพธ์ {rangeLabel(searchedRange)} · {daysInRange(searchedRange)} วัน ·{" "}
               {fmt(rows.length)} คัน
+            </span>
+          )}
+
+          {dirty && !loading && (
+            <span role="status" className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+              ตัวกรองเปลี่ยนแล้ว กด ค้นหา เพื่ออัปเดตผล
             </span>
           )}
         </div>
@@ -763,16 +870,22 @@ export default function GpsDistancePage() {
         )}
       </div>
 
-      {error && (
-        <div className="rounded-2xl border border-red-200 dark:border-red-900/40 bg-red-50 dark:bg-red-950/20 px-4 py-3 text-xs text-red-600 dark:text-red-400">
-          {error}
+      {[optionsError, error].filter(Boolean).map((msg) => (
+        <div
+          key={msg}
+          role="alert"
+          className="rounded-2xl border border-red-200 dark:border-red-900/40 bg-red-50 dark:bg-red-950/20 px-4 py-3 text-xs text-red-600 dark:text-red-400"
+        >
+          {msg}
         </div>
-      )}
+      ))}
 
       {/* Empty state */}
-      {!searchedRange && !loading && !error && (
+      {!searchedRange && !loading && !error && !optionsError && (
         <div className="rounded-2xl border border-dashed border-gray-200 dark:border-white/10 px-6 py-12 text-center">
-          <p className="text-sm text-gray-400">เลือกช่วงวันที่ และ Fleet แล้วกด &ldquo;ค้นหา&rdquo;</p>
+          <p className="text-sm text-gray-400">
+            {optionsLoading ? "กำลังโหลดตัวเลือก…" : <>เลือกช่วงวันที่แล้วกด &ldquo;ค้นหา&rdquo;</>}
+          </p>
         </div>
       )}
 
@@ -787,7 +900,7 @@ export default function GpsDistancePage() {
 
       {/* Results */}
       {!loading && rows.length > 0 && (
-        <div className="gps-fade-in flex flex-col gap-4">
+        <div className={`gps-fade-in flex flex-col gap-4 transition-opacity ${dirty ? "opacity-60" : ""}`}>
           {/* KPI */}
           <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
             <Kpi label="ระยะทางรวม" value={fmtShort(kpi.totalKm)} unit="km" />
@@ -847,8 +960,10 @@ export default function GpsDistancePage() {
             <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-gray-100 dark:border-white/8">
               <div className="flex items-center gap-2.5">
                 <button
+                  type="button"
                   onClick={() => setLogicOpen(true)}
                   title="ระบบคิดตัวเลขนี้มาอย่างไร"
+                  aria-label="ระบบคิดตัวเลขนี้มาอย่างไร"
                   className="rounded-xl border border-gray-200 p-1.5 text-gray-500 transition hover:border-cyan-500 hover:text-cyan-600 dark:border-white/10 dark:text-gray-400 dark:hover:text-cyan-400"
                 >
                   <BookOpen size={15} />
@@ -864,11 +979,13 @@ export default function GpsDistancePage() {
                 <input
                   type="text"
                   value={textFilter}
-                  onChange={(e) => setTextFilter(e.target.value)}
+                  onChange={(e) => { setTextFilter(e.target.value); setPage(0) }}
+                  aria-label="ค้นหาในตาราง"
                   placeholder="ค้นหาทะเบียน / fleet / สาขา…"
                   className="rounded-xl border border-gray-200 dark:border-white/10 bg-transparent px-3 py-1.5 text-xs dark:text-white outline-none focus:border-cyan-500 placeholder:text-gray-300 dark:placeholder:text-gray-600 min-w-50"
                 />
                 <button
+                  type="button"
                   onClick={exportExcel}
                   disabled={exporting}
                   title="ดาวน์โหลด Excel — ชีต distance-summary และ distance-period (รายคัน × รายวัน)"
@@ -891,38 +1008,24 @@ export default function GpsDistancePage() {
                 <thead className="sticky top-0 z-10">
                   <tr className="bg-gray-50 dark:bg-[#12151d]">
                     <th className={`${thLeft} w-10 text-center`}>#</th>
-                    <th className={`${thLeft} cursor-pointer`} onClick={() => toggleSort("vehicleNo")}>
-                      ทะเบียน<SortArrow k="vehicleNo" />
-                    </th>
-                    <th className={`${thLeft} cursor-pointer`} onClick={() => toggleSort("fleet")}>
-                      Fleet<SortArrow k="fleet" />
-                    </th>
-                    <th className={`${thLeft} cursor-pointer`} onClick={() => toggleSort("branch")}>
-                      สาขา<SortArrow k="branch" />
-                    </th>
-                    <th className={thLeft}>ยี่ห้อ</th>
-                    <th className={`${thBase} cursor-pointer`} onClick={() => toggleSort("distanceKm")}>
-                      ระยะทางรวม (km)<SortArrow k="distanceKm" />
-                    </th>
-                    <th className={`${thBase} cursor-pointer`} onClick={() => toggleSort("activeDays")}>
-                      วันวิ่ง<SortArrow k="activeDays" />
-                    </th>
-                    <th className={`${thBase} cursor-pointer`} onClick={() => toggleSort("avgDayKm")}>
-                      เฉลี่ย/วัน<SortArrow k="avgDayKm" />
-                    </th>
-                    <th className={`${thBase} cursor-pointer`} onClick={() => toggleSort("maxDayKm")}>
-                      สูงสุด/วัน<SortArrow k="maxDayKm" />
-                    </th>
+                    {sortTh("vehicleNo", "ทะเบียน", thLeft)}
+                    {sortTh("fleet", "Fleet", thLeft)}
+                    {sortTh("branch", "สาขา", thLeft)}
+                    <th className={`${thLeft} hidden xl:table-cell`}>ยี่ห้อ</th>
+                    {sortTh("distanceKm", "ระยะทางรวม (km)", thBase)}
+                    {sortTh("activeDays", "วันวิ่ง", thBase)}
+                    {sortTh("avgDayKm", "เฉลี่ย/วัน", thBase)}
+                    {sortTh("maxDayKm", "สูงสุด/วัน", thBase)}
                     <th className={thLeft}>แหล่ง GPS</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {visibleRows.map((r, i) => (
+                  {pageRows.map((r, i) => (
                     <tr
                       key={r.vehicleNo}
                       className="border-t border-gray-50 dark:border-white/5 hover:bg-cyan-50/40 dark:hover:bg-cyan-950/20 transition-colors"
                     >
-                      <td className={`${tdBase} text-center text-gray-300 dark:text-gray-600`}>{i + 1}</td>
+                      <td className={`${tdBase} text-center text-gray-300 dark:text-gray-600`}>{pageStart + i + 1}</td>
                       <td className={`${tdLeft} font-mono font-medium text-gray-900 dark:text-white`}>
                         {r.vehicleNo}
                       </td>
@@ -932,7 +1035,7 @@ export default function GpsDistancePage() {
                         </span>
                       </td>
                       <td className={tdLeft}>{r.branch}</td>
-                      <td className={`${tdLeft} text-gray-400`}>{r.brand}</td>
+                      <td className={`${tdLeft} hidden text-gray-400 xl:table-cell`}>{r.brand}</td>
                       <td className={`${tdBase} font-bold text-gray-900 dark:text-white`}>
                         {fmt(r.distanceKm, 1)}
                       </td>
@@ -944,8 +1047,8 @@ export default function GpsDistancePage() {
                       </td>
                       <td className={tdBase}>{fmt(r.avgDayKm, 1)}</td>
                       <td className={tdBase}>{fmt(r.maxDayKm, 1)}</td>
-                      <td className={tdLeft}>
-                        <div className="flex flex-wrap items-center gap-1">
+                      <td className={`${tdLeft} whitespace-normal`}>
+                        <div className="flex min-w-24 max-w-48 flex-wrap items-center gap-1">
                           {r.allSources.map((s) => {
                             const used = r.usedSources.includes(s)
                             return (
@@ -978,11 +1081,42 @@ export default function GpsDistancePage() {
               </table>
             </div>
 
-            {/* Footer total */}
-            <div className="flex items-center justify-between border-t border-gray-100 dark:border-white/8 bg-gray-50 dark:bg-white/3 px-5 py-3 text-xs">
-              <span className="text-gray-400">รวม {fmt(visibleRows.length)} คัน</span>
+            {/* Footer: paging + total */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-100 dark:border-white/8 bg-gray-50 dark:bg-white/3 px-5 py-3 text-xs">
+              <div className="flex items-center gap-2 text-gray-400">
+                <span>
+                  {visibleRows.length === 0
+                    ? "ไม่มีคันที่ตรงกับคำค้น"
+                    : `แสดง ${fmt(pageStart + 1)}–${fmt(pageStart + pageRows.length)} จาก ${fmt(visibleRows.length)} คัน`}
+                </span>
+                {pageCount > 1 && (
+                  <span className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setPage(safePage - 1)}
+                      disabled={safePage === 0}
+                      aria-label="หน้าก่อน"
+                      title="หน้าก่อน"
+                      className="rounded-lg border border-gray-200 p-1 text-gray-500 transition hover:border-gray-400 disabled:opacity-30 dark:border-white/10 dark:text-gray-400"
+                    >
+                      <ChevronLeft size={14} />
+                    </button>
+                    <span className="tabular-nums">{safePage + 1}/{pageCount}</span>
+                    <button
+                      type="button"
+                      onClick={() => setPage(safePage + 1)}
+                      disabled={safePage >= pageCount - 1}
+                      aria-label="หน้าถัดไป"
+                      title="หน้าถัดไป"
+                      className="rounded-lg border border-gray-200 p-1 text-gray-500 transition hover:border-gray-400 disabled:opacity-30 dark:border-white/10 dark:text-gray-400"
+                    >
+                      <ChevronRight size={14} />
+                    </button>
+                  </span>
+                )}
+              </div>
               <span className="font-bold tabular-nums text-gray-900 dark:text-white">
-                {fmt(kpi.totalKm, 1)} km
+                รวม {fmt(kpi.totalKm, 1)} km
               </span>
             </div>
           </div>
