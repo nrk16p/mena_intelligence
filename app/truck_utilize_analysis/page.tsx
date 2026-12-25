@@ -5,9 +5,44 @@ import { useSetAiContext } from "@/lib/ai-context";
 import { AiInsightsPanel } from "@/components/ai-insights-panel";
 import { FLEET_MAP, FLEET_ORDER, FLEET_COLORS } from "@/lib/fleets";
 import {
-  ComposedChart, Bar, Line, Cell,
-  XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ReferenceLine,
+  ComposedChart, Bar, Line, Cell, LabelList,
+  XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine,
 } from "recharts";
+
+// ── Bangkok "today" (ค่าเริ่มต้นปี/เดือน ต้องเลื่อนตามปีจริง ไม่ fix ไว้) ─────────
+function bkkToday(): { yy: string; mm: string } {
+  const s = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit" })
+    .format(new Date()); // "2026-12"
+  const [y, m] = s.split("-");
+  return { yy: y.slice(2), mm: m };
+}
+const pad2 = (n: number) => String(n).padStart(2, "0");
+const FIRST_YY = 23; // ปีแรกที่มีข้อมูลให้เลือก
+function errMsg(e: unknown, fallback: string): string {
+  return e instanceof Error && e.message ? e.message : fallback;
+}
+async function readJson(res: Response): Promise<{ success?: boolean; error?: string; [k: string]: unknown }> {
+  try { return await res.json(); }
+  catch { return { success: false, error: `รหัส ${res.status}` }; }
+}
+
+// ── Detail filters (ค่าที่ใช้กับตารางจริง แยกจากค่าที่พิมพ์อยู่ในช่อง) ─────────────
+interface DetailFilters {
+  startDate: string; endDate: string; monthYear: string; plant: string;
+  status: string; groupStatus: string; licensePlate: string; fleetGroupId: string;
+}
+function detailParams(f: DetailFilters): URLSearchParams {
+  const p = new URLSearchParams();
+  if (f.startDate)    p.set("start_date", f.startDate);
+  if (f.endDate)      p.set("end_date", f.endDate);
+  if (f.monthYear)    p.set("month_year", f.monthYear);
+  if (f.plant)        p.set("plant", f.plant);
+  if (f.status)       p.set("status", f.status);
+  if (f.groupStatus)  p.set("group_status", f.groupStatus);
+  if (f.licensePlate) p.set("license_plate", f.licensePlate);
+  if (f.fleetGroupId) p.set("fleet_group_id", f.fleetGroupId);
+  return p;
+}
 
 // ── Status helpers ────────────────────────────────────────────────────────
 const STATUS_LABEL: Record<string, string> = {
@@ -37,7 +72,6 @@ const GROUP_STYLE: Record<string,string> = {
 const GROUP_LABEL: Record<string,string> = { working:"ทำงาน", repair:"ซ่อม", idle:"ว่าง", unknown:"ไม่ระบุ" };
 
 // ── Fleet helpers ─────────────────────────────────────────────────────────
-const TOTAL_COLOR = "#374151";
 const MONTHS      = ["01","02","03","04","05","06","07","08","09","10","11","12"] as const;
 const MONTH_NAMES = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"] as const;
 
@@ -60,10 +94,6 @@ function pctBg(n: number): string {
 }
 
 // ── Date / change helpers ─────────────────────────────────────────────────
-function prevYearMY(my: string): string {
-  const [mm, yy] = my.split("-");
-  return `${mm}-${(parseInt(yy, 10) - 1).toString().padStart(2, "0")}`;
-}
 function fmtChange(n: number | null): string {
   if (n == null) return "—";
   return (n > 0 ? "+" : "") + n.toFixed(1) + "%";
@@ -102,41 +132,63 @@ interface RepairJob {
   dueDate?: string; completedDate?: string; mrNo?: string;
 }
 const PAGE_SIZES = [25,50,100] as const;
+// จุดข้อมูลกราฟ: key ปี ("2025","2026") = Break % ของปีนั้น
+type BarPoint = { month: string; mm: string; yoy: number | null; mom: number | null; [year: string]: string | number | null };
+const numOf = (v: unknown): number | null => (typeof v === "number" ? v : null);
+const pctLabel = (v: unknown) => { const n = numOf(v); return n != null && n > 0 ? n + "%" : ""; };
 
 // ═══════════════════════════════════════════════════════════════════════════
 export default function TruckUtilizeAnalysisPage() {
   const setAiContext = useSetAiContext();
   const [tab, setTab] = useState<"breakdown"|"detail">("breakdown");
+  const [today] = useState(bkkToday);
+  const defaultYy2 = today.yy;                              // ปีปัจจุบัน (Bangkok)
+  const defaultYy1 = pad2(Number(today.yy) - 1);            // ปีฐาน = ปีก่อน
+  const yearOptions = Array.from(
+    { length: Math.max(1, Number(today.yy) - FIRST_YY + 1) },
+    (_, i) => pad2(FIRST_YY + i),
+  );
 
   // ── Breakdown state ──────────────────────────────────────────────────
-  const [yy1, setYy1]             = useState("25");   // base year  e.g. "25" = 2025
-  const [yy2, setYy2]             = useState("26");   // current year e.g. "26" = 2026
-  const [inputYy1, setInputYy1]   = useState("25");
-  const [inputYy2, setInputYy2]   = useState("26");
+  const [yy1, setYy1]             = useState(defaultYy1);   // base year  e.g. "25" = 2025
+  const [yy2, setYy2]             = useState(defaultYy2);   // current year e.g. "26" = 2026
+  const [inputYy1, setInputYy1]   = useState(defaultYy1);
+  const [inputYy2, setInputYy2]   = useState(defaultYy2);
   const [bdRows1,  setBdRows1]    = useState<BreakdownRow[]>([]);
   const [bdRows2,  setBdRows2]    = useState<BreakdownRow[]>([]);
-  const [bdLoading, setBdLoading] = useState(false);
+  const [bdLoading, setBdLoading] = useState(true);
   const [bdError,   setBdError]   = useState("");
   const [selectedFleets, setSelectedFleets] = useState<Set<string>>(new Set(FLEET_ORDER));
   const [fromMM, setFromMM] = useState("01");
   const [toMM,   setToMM]   = useState("12");
+  const [bdReload, setBdReload] = useState(0); // กด Apply ซ้ำ = โหลดใหม่ (เช่นหลังโหลดพลาด)
 
-  const fetchBreakdown = useCallback(async () => {
+  const fetchBreakdown = useCallback(async (signal: AbortSignal) => {
     setBdLoading(true); setBdError("");
     try {
       const [r1, r2] = await Promise.all([
-        fetch(`/api/truck-utilize/breakdown?start=01-${yy1}&end=12-${yy1}`),
-        fetch(`/api/truck-utilize/breakdown?start=01-${yy2}&end=12-${yy2}`),
+        fetch(`/api/truck-utilize/breakdown?start=01-${yy1}&end=12-${yy1}`, { signal }),
+        fetch(`/api/truck-utilize/breakdown?start=01-${yy2}&end=12-${yy2}`, { signal }),
       ]);
-      const [j1, j2] = await Promise.all([r1.json(), r2.json()]);
-      if (!j1.success) throw new Error(j1.error);
-      setBdRows1(j1.data);
-      setBdRows2(j2.success ? j2.data : []);
-    } catch (e:any) { setBdError(e.message||"Failed to load"); }
-    finally { setBdLoading(false); }
+      const [j1, j2] = await Promise.all([readJson(r1), readJson(r2)]);
+      if (signal.aborted) return;
+      setBdRows1(j1.success ? (j1.data as BreakdownRow[]) : []);
+      setBdRows2(j2.success ? (j2.data as BreakdownRow[]) : []);
+      const failed = [!j1.success && `20${yy1}: ${j1.error ?? "ไม่ทราบสาเหตุ"}`, !j2.success && `20${yy2}: ${j2.error ?? "ไม่ทราบสาเหตุ"}`]
+        .filter(Boolean).join(" · ");
+      if (failed) setBdError(`โหลดข้อมูลไม่สำเร็จ (${failed}) ลองกด Apply อีกครั้ง`);
+    } catch (e: unknown) {
+      if (signal.aborted) return;
+      setBdError(`โหลดข้อมูลไม่สำเร็จ (${errMsg(e, "เชื่อมต่อไม่ได้")}) ลองกด Apply อีกครั้ง`);
+    }
+    finally { if (!signal.aborted) setBdLoading(false); }
   }, [yy1, yy2]);
 
-  useEffect(() => { fetchBreakdown(); }, [fetchBreakdown]);
+  useEffect(() => {
+    const ctrl = new AbortController();
+    fetchBreakdown(ctrl.signal);
+    return () => ctrl.abort();
+  }, [fetchBreakdown, bdReload]);
 
   // ── Push AI context whenever breakdown data updates ────────────────────
   useEffect(() => {
@@ -183,7 +235,7 @@ export default function TruckUtilizeAnalysisPage() {
         const r1 = c1 && c1.truck_count > 0 ? c1.breakdown_count / (c1.truck_count * new Date(2000 + parseInt(yy1), parseInt(mm), 0).getDate()) : null;
         const r2 = c2 && c2.truck_count > 0 ? c2.breakdown_count / (c2.truck_count * new Date(2000 + parseInt(yy2), parseInt(mm), 0).getDate()) : null;
         if (r1 !== null || r2 !== null) {
-          const yoyStr = r1 !== null && r2 !== null ? ` YoY:${((r2 - r1) / r1 * 100).toFixed(1)}%` : "";
+          const yoyStr = r1 !== null && r1 > 0 && r2 !== null ? ` YoY:${((r2 - r1) / r1 * 100).toFixed(1)}%` : "";
           monthParts.push(`${MONTH_NAMES[MONTHS.indexOf(mm)]}:${r1 !== null ? fmtPctN(r1) : "N/A"}→${r2 !== null ? fmtPctN(r2) : "N/A"}${yoyStr}`);
         }
       }
@@ -196,7 +248,7 @@ export default function TruckUtilizeAnalysisPage() {
   function toggleFleet(g: string) {
     setSelectedFleets(prev => {
       const next = new Set(prev);
-      next.has(g) ? next.delete(g) : next.add(g);
+      if (next.has(g)) next.delete(g); else next.add(g);
       return next;
     });
   }
@@ -213,7 +265,11 @@ export default function TruckUtilizeAnalysisPage() {
   const [totalPages, setTotalPages] = useState(0);
   const [loading, setLoading]       = useState(false);
   const [error, setError]           = useState("");
-  const [startDate, setStartDate]   = useState("2025-01-01");
+  const defaultDetail: DetailFilters = {
+    startDate: `20${defaultYy1}-01-01`, endDate: "", monthYear: "", plant: "",
+    status: "", groupStatus: "", licensePlate: "", fleetGroupId: "",
+  };
+  const [startDate, setStartDate]   = useState(defaultDetail.startDate);
   const [endDate, setEndDate]       = useState("");
   const [monthYear, setMonthYear]   = useState("");
   const [plant, setPlant]           = useState("");
@@ -221,11 +277,17 @@ export default function TruckUtilizeAnalysisPage() {
   const [groupStatus, setGroupStatus] = useState("");
   const [licensePlate, setLicensePlate] = useState("");
   const [fleetGroupId, setFleetGroupId] = useState("");
+  // ตัวกรองที่ตารางใช้อยู่จริง — เปลี่ยนเฉพาะตอนกด Search / Clear
+  const [applied, setApplied]       = useState<DetailFilters>(defaultDetail);
+  const [detailOpened, setDetailOpened] = useState(false); // โหลด Detail ครั้งแรกเมื่อเปิดแท็บ
   const [page, setPage]             = useState(1);
   const [pageSize, setPageSize]     = useState<25|50|100>(25);
+  const typedFilters: DetailFilters = { startDate, endDate, monthYear, plant, status, groupStatus, licensePlate, fleetGroupId };
+  const filtersDirty = JSON.stringify(typedFilters) !== JSON.stringify(applied);
 
   // ── Repair reference (mena-wms /repair-external) ─────────────────────
   const [repairRefs, setRepairRefs]   = useState<Record<string, RepairJob[]>>({});
+  const [repairRefState, setRepairRefState] = useState<"loading"|"ok"|"error">("ok");
   const [expandedRowId, setExpandedRowId] = useState<number | null>(null);
 
   // แถวกลุ่ม "ซ่อม" ในหน้านี้ → ดึงงานซ่อมจริงจาก mena-wms มาเทียบ (batch ต่อหน้า)
@@ -234,62 +296,66 @@ export default function TruckUtilizeAnalysisPage() {
     const plates = [...new Set(
       rows.filter(r => deriveGroup(r.status, r.group_status) === "repair").map(r => r.license_plate),
     )];
-    if (!plates.length) { setRepairRefs({}); return; }
-    fetch(`/api/truck-utilize/repair-ref?plates=${encodeURIComponent(plates.join(","))}`)
-      .then(r => r.json())
-      .then(d => setRepairRefs(d.refs ?? {}))
-      .catch(() => setRepairRefs({}));
+    if (!plates.length) { setRepairRefs({}); setRepairRefState("ok"); return; }
+    const ctrl = new AbortController();
+    setRepairRefState("loading");
+    fetch(`/api/truck-utilize/repair-ref?plates=${encodeURIComponent(plates.join(","))}`, { signal: ctrl.signal })
+      .then(r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
+      .then(d => { setRepairRefs(d.refs ?? {}); setRepairRefState("ok"); })
+      .catch(() => { if (ctrl.signal.aborted) return; setRepairRefs({}); setRepairRefState("error"); });
+    return () => ctrl.abort();
   }, [rows]);
 
-  const fetchData = useCallback(async (currentPage: number) => {
+  const fetchData = useCallback(async (f: DetailFilters, currentPage: number, size: number, signal: AbortSignal) => {
     setLoading(true); setError("");
     try {
-      const p = new URLSearchParams();
-      if (startDate)    p.set("start_date", startDate);
-      if (endDate)      p.set("end_date", endDate);
-      if (monthYear)    p.set("month_year", monthYear);
-      if (plant)        p.set("plant", plant);
-      if (status)       p.set("status", status);
-      if (groupStatus)  p.set("group_status", groupStatus);
-      if (licensePlate) p.set("license_plate", licensePlate);
-      if (fleetGroupId) p.set("fleet_group_id", fleetGroupId);
-      p.set("page", String(currentPage)); p.set("page_size", String(pageSize));
-      const res  = await fetch(`/api/truck-utilize?${p.toString()}`);
-      const json: ApiResponse = await res.json();
-      if (!json.success) throw new Error("API error");
-      setRows(json.data); setTotal(json.total); setTotalPages(json.total_pages);
-    } catch (e:any) { setError(e.message||"Failed to load data"); }
-    finally { setLoading(false); }
-  }, [startDate,endDate,monthYear,plant,status,groupStatus,licensePlate,fleetGroupId,pageSize]);
+      const p = detailParams(f);
+      p.set("page", String(currentPage)); p.set("page_size", String(size));
+      const res  = await fetch(`/api/truck-utilize?${p.toString()}`, { signal });
+      const json = await readJson(res) as Partial<ApiResponse> & { error?: string };
+      if (signal.aborted) return;
+      if (!json.success) throw new Error(json.error || `รหัส ${res.status}`);
+      setRows(json.data ?? []); setTotal(json.total ?? 0); setTotalPages(json.total_pages ?? 0);
+    } catch (e: unknown) {
+      if (signal.aborted) return;
+      setError(`โหลดข้อมูลไม่สำเร็จ (${errMsg(e, "เชื่อมต่อไม่ได้")}) ลองกด Search อีกครั้ง`);
+    }
+    finally { if (!signal.aborted) setLoading(false); }
+  }, []);
 
-  useEffect(() => { fetchData(page); /* eslint-disable-next-line */ }, [page, pageSize]);
+  useEffect(() => {
+    if (!detailOpened) return;
+    const ctrl = new AbortController();
+    fetchData(applied, page, pageSize, ctrl.signal);
+    return () => ctrl.abort();
+  }, [detailOpened, applied, page, pageSize, fetchData]);
+
+  function applySearch() { setApplied({ ...typedFilters }); setPage(1); }
+  function clearDetailFilters() {
+    setStartDate(defaultDetail.startDate); setEndDate(""); setMonthYear("");
+    setPlant(""); setStatus(""); setGroupStatus(""); setLicensePlate(""); setFleetGroupId("");
+    setApplied({ ...defaultDetail }); setPage(1);
+  }
 
   const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
   async function handleExport() {
-    setExporting(true);
+    setExporting(true); setExportError("");
     try {
-      const p = new URLSearchParams();
-      if (startDate)    p.set("start_date", startDate);
-      if (endDate)      p.set("end_date", endDate);
-      if (monthYear)    p.set("month_year", monthYear);
-      if (plant)        p.set("plant", plant);
-      if (status)       p.set("status", status);
-      if (groupStatus)  p.set("group_status", groupStatus);
-      if (licensePlate) p.set("license_plate", licensePlate);
-      if (fleetGroupId) p.set("fleet_group_id", fleetGroupId);
-
-      const res = await fetch(`/api/truck-utilize/export?${p.toString()}`);
-      if (!res.ok) throw new Error(`Export failed (${res.status})`);
+      const res = await fetch(`/api/truck-utilize/export?${detailParams(applied).toString()}`);
+      if (!res.ok) throw new Error(`รหัส ${res.status}`);
 
       const blob = await res.blob();
       const url  = URL.createObjectURL(blob);
       const a    = document.createElement("a");
       a.href     = url;
       a.download = `truck_utilize_${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a);
       a.click();
-      URL.revokeObjectURL(url);
-    } catch (e: any) {
-      alert(e.message || "Export failed");
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e: unknown) {
+      setExportError(`Export ไม่สำเร็จ (${errMsg(e, "เชื่อมต่อไม่ได้")}) ลองกดอีกครั้ง`);
     } finally {
       setExporting(false);
     }
@@ -351,8 +417,8 @@ export default function TruckUtilizeAnalysisPage() {
       ? parseFloat(((pct2 - prevPct2) / prevPct2 * 100).toFixed(1))
       : null;
 
-    const point: Record<string, any> = {
-      month: MONTH_NAMES[i],
+    const point: BarPoint = {
+      month: MONTH_NAMES[i] + (yy2 === today.yy && mm === today.mm ? "*" : ""),
       mm,
       [label1]: pct1,
       [label2]: pct2,
@@ -377,9 +443,13 @@ export default function TruckUtilizeAnalysisPage() {
     s+visibleMonths.reduce((s2,mm)=>s2+(pivot2[g]?.[`${mm}-${yy2}`]?.breakdown_count??0),0),0);
   const totalBD1 = activeFleets.reduce((s,g)=>
     s+visibleMonths.reduce((s2,mm)=>s2+(pivot1[g]?.[`${mm}-${yy1}`]?.breakdown_count??0),0),0);
+  // เดือนปัจจุบันยังไม่จบ: ตัวหารใช้วันทั้งเดือน (สูตรเดิม) → % ต่ำกว่าจริง จึงทำเครื่องหมาย และไม่นับใน Best/Worst
+  const partialMM = yy2 === today.yy ? today.mm : null;
+  const isPartial = (mm: string) => mm === partialMM;
   let bestMonth: string|null = null, bestPct = Infinity;
   let worstMonth: string|null = null, worstPct = -Infinity;
   for (const mm of visibleMonths) {
+    if (isPartial(mm)) continue;
     const t = totals2[`${mm}-${yy2}`];
     if (!t || t.cap === 0) continue;
     const pct = t.bd/t.cap*100;
@@ -395,9 +465,10 @@ export default function TruckUtilizeAnalysisPage() {
       <h1 className="text-2xl font-bold">Truck Utilize Analysis</h1>
 
       {/* ── Tabs ── */}
-      <div className="flex border-b">
+      <div className="flex border-b" role="tablist" aria-label="มุมมอง">
         {([["breakdown","Break %"],["detail","รายละเอียด"]] as const).map(([key, label]) => (
-          <button key={key} onClick={() => setTab(key)}
+          <button key={key} type="button" role="tab" aria-selected={tab === key}
+            onClick={() => { setTab(key); if (key === "detail") setDetailOpened(true); }}
             className={`px-5 py-2.5 text-sm font-medium border-b-2 transition -mb-px ${
               tab === key
                 ? "border-blue-600 text-blue-600"
@@ -423,16 +494,18 @@ export default function TruckUtilizeAnalysisPage() {
               <div className="flex items-center gap-1 rounded-lg border border-gray-200 dark:border-zinc-700 bg-gray-50 dark:bg-zinc-800 px-2 py-1.5 shrink-0">
                 <div className="flex flex-col items-center px-1.5">
                   <span className="text-[9px] text-gray-400 uppercase tracking-wide leading-none mb-0.5">Base</span>
-                  <input value={`20${inputYy1}`}
-                    onChange={e => setInputYy1(e.target.value.replace("20","").slice(0,2))}
-                    className="w-12 text-center text-sm font-bold bg-transparent focus:outline-none text-gray-700 dark:text-gray-200" />
+                  <select aria-label="ปีฐาน" value={inputYy1} onChange={e => setInputYy1(e.target.value)}
+                    className="text-sm font-bold bg-transparent border-none focus:outline-none text-gray-700 dark:text-gray-200 cursor-pointer">
+                    {yearOptions.map(yy => <option key={yy} value={yy}>{2000 + Number(yy)} (พ.ศ. {2543 + Number(yy)})</option>)}
+                  </select>
                 </div>
                 <span className="text-[11px] text-gray-300 dark:text-zinc-600 font-semibold">vs</span>
                 <div className="flex flex-col items-center px-1.5">
                   <span className="text-[9px] text-gray-400 uppercase tracking-wide leading-none mb-0.5">Current</span>
-                  <input value={`20${inputYy2}`}
-                    onChange={e => setInputYy2(e.target.value.replace("20","").slice(0,2))}
-                    className="w-12 text-center text-sm font-bold bg-transparent focus:outline-none text-blue-600 dark:text-blue-400" />
+                  <select aria-label="ปีปัจจุบัน" value={inputYy2} onChange={e => setInputYy2(e.target.value)}
+                    className="text-sm font-bold bg-transparent border-none focus:outline-none text-blue-600 dark:text-blue-400 cursor-pointer">
+                    {yearOptions.map(yy => <option key={yy} value={yy}>{2000 + Number(yy)} (พ.ศ. {2543 + Number(yy)})</option>)}
+                  </select>
                 </div>
               </div>
 
@@ -440,7 +513,8 @@ export default function TruckUtilizeAnalysisPage() {
               <div className="flex items-center gap-1 rounded-lg border border-gray-200 dark:border-zinc-700 bg-gray-50 dark:bg-zinc-800 px-2 py-1.5 shrink-0">
                 <div className="flex flex-col items-center px-1.5">
                   <span className="text-[9px] text-gray-400 uppercase tracking-wide leading-none mb-0.5">From</span>
-                  <select value={fromMM} onChange={e => setFromMM(e.target.value)}
+                  <select aria-label="เดือนเริ่ม" value={fromMM}
+                    onChange={e => { const v = e.target.value; setFromMM(v); if (v > toMM) setToMM(v); }}
                     className="text-sm font-bold bg-transparent border-none focus:outline-none text-gray-700 dark:text-gray-200 cursor-pointer">
                     {MONTHS.map((mm,i) => <option key={mm} value={mm}>{MONTH_NAMES[i]}</option>)}
                   </select>
@@ -448,14 +522,15 @@ export default function TruckUtilizeAnalysisPage() {
                 <span className="text-[11px] text-gray-300 dark:text-zinc-600">→</span>
                 <div className="flex flex-col items-center px-1.5">
                   <span className="text-[9px] text-gray-400 uppercase tracking-wide leading-none mb-0.5">To</span>
-                  <select value={toMM} onChange={e => setToMM(e.target.value)}
+                  <select aria-label="เดือนสุดท้าย" value={toMM}
+                    onChange={e => { const v = e.target.value; setToMM(v); if (v < fromMM) setFromMM(v); }}
                     className="text-sm font-bold bg-transparent border-none focus:outline-none text-gray-700 dark:text-gray-200 cursor-pointer">
                     {MONTHS.map((mm,i) => <option key={mm} value={mm}>{MONTH_NAMES[i]}</option>)}
                   </select>
                 </div>
               </div>
 
-              <button onClick={() => { setYy1(inputYy1); setYy2(inputYy2); }}
+              <button type="button" onClick={() => { setYy1(inputYy1); setYy2(inputYy2); setBdReload(n => n + 1); }}
                 className="px-3 py-1.5 bg-blue-600 text-white rounded-lg text-sm font-medium hover:bg-blue-700 transition shrink-0">
                 Apply
               </button>
@@ -466,12 +541,12 @@ export default function TruckUtilizeAnalysisPage() {
               {/* Fleet pills */}
               <div className="flex items-center gap-1.5 flex-wrap min-w-0">
                 <span className="text-[11px] text-gray-400 font-semibold uppercase tracking-wide shrink-0">Fleet</span>
-                <button onClick={toggleAllFleets}
+                <button type="button" onClick={toggleAllFleets}
                   className="text-[11px] text-blue-500 hover:underline shrink-0 mr-1">
                   {selectedFleets.size === FLEET_ORDER.length ? "Clear" : "All"}
                 </button>
                 {FLEET_ORDER.filter(g => FLEET_MAP[g]).map(g => (
-                  <button key={g} onClick={() => toggleFleet(g)}
+                  <button key={g} type="button" aria-pressed={selectedFleets.has(g)} onClick={() => toggleFleet(g)}
                     className={`px-2.5 py-1 rounded-full text-xs font-semibold border transition shrink-0 ${
                       selectedFleets.has(g)
                         ? "text-white border-transparent"
@@ -487,14 +562,25 @@ export default function TruckUtilizeAnalysisPage() {
           </div>
 
           {/* Legend */}
-          <div className="flex items-center gap-5 text-xs text-gray-500">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-gray-500">
             <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-green-500 inline-block"/> &lt; 5% ดี</span>
             <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-yellow-500 inline-block"/> 5–10% ปานกลาง</span>
             <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-red-500 inline-block"/> &gt; 10% สูง</span>
-            <span className="ml-auto text-gray-400">= Total B/BA ÷ (Truck × Day)</span>
+            <span className="sm:ml-auto text-gray-400">= Total B/BA ÷ (Truck × Day)</span>
           </div>
+          {partialMM && visibleMonths.includes(partialMM as typeof MONTHS[number]) && (
+            <p className="text-xs text-amber-600 dark:text-amber-400">
+              * {MONTH_NAMES[MONTHS.indexOf(partialMM as typeof MONTHS[number])]} {label2} ยังไม่จบเดือน ตัวเลขยังต่ำกว่าจริง และไม่นับใน Best / Worst Month
+            </p>
+          )}
 
-          {bdError && <p className="text-red-500 text-sm">{bdError}</p>}
+          {bdError && <p role="alert" className="text-red-500 text-sm">{bdError}</p>}
+          {!bdLoading && activeFleets.length === 0 && (
+            <p className="text-sm text-gray-500">ยังไม่ได้เลือก Fleet กดชื่อ Fleet ด้านบน หรือกด All</p>
+          )}
+          {!bdLoading && !bdError && activeFleets.length > 0 && bdRows1.length === 0 && bdRows2.length === 0 && (
+            <p className="text-sm text-gray-500">ไม่มีข้อมูลของปี {label1} และ {label2} ลองเลือกปีอื่นแล้วกด Apply</p>
+          )}
 
           {/* ── Stat Cards ── */}
           {!bdLoading && (
@@ -513,7 +599,7 @@ export default function TruckUtilizeAnalysisPage() {
               </div>
               {/* Total BD events */}
               <div className="bg-white dark:bg-zinc-900 rounded-xl border p-4">
-                <p className="text-xs text-gray-400 mb-1">Total BD Events — {label2}</p>
+                <p className="text-xs text-gray-400 mb-1">วันรถเสีย (B/BA) — {label2}</p>
                 <p className="text-2xl font-bold tabular-nums text-gray-800 dark:text-gray-100">{totalBD2.toLocaleString()}</p>
                 <div className="flex items-center gap-1 mt-1 text-xs text-gray-400">
                   <span>vs {label1}: {totalBD1.toLocaleString()}</span>
@@ -548,14 +634,14 @@ export default function TruckUtilizeAnalysisPage() {
           )}
 
           {bdLoading ? (
-            <div className="bg-white dark:bg-zinc-900 rounded-xl border py-20 text-center text-gray-400">Loading...</div>
+            <div className="bg-white dark:bg-zinc-900 rounded-xl border py-20 text-center text-gray-400">กำลังโหลด…</div>
           ) : (
             <>
               {/* ── Grouped Bar + MoM Line Chart ── */}
               <div className="bg-white dark:bg-zinc-900 rounded-xl border p-4">
-                <div className="flex items-center justify-between mb-3">
+                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 mb-3">
                   <p className="text-sm font-semibold">Break % — {label1} vs {label2}</p>
-                  <div className="flex items-center gap-4 text-xs text-gray-500">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-500">
                     <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-sm bg-slate-400 inline-block"/>{label1}</span>
                     <span className="flex items-center gap-1.5">
                       <span className="flex gap-0.5">
@@ -571,25 +657,27 @@ export default function TruckUtilizeAnalysisPage() {
                 <ResponsiveContainer width="100%" height={380}>
                   <ComposedChart data={visibleBarData} margin={{top:20,right:60,left:0,bottom:5}} barGap={2} barCategoryGap="25%">
                     <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-                    <XAxis dataKey="month" tick={{fontSize:11}} />
-                    <YAxis yAxisId="bd" tickFormatter={v => v+"%"} tick={{fontSize:11}} domain={[0,"auto"]} />
-                    <YAxis yAxisId="mom" orientation="right" tickFormatter={v => v+"%"} tick={{fontSize:11}} />
-                    <Legend wrapperStyle={{fontSize:11}} />
+                    <XAxis dataKey="month" tick={{fontSize:11}} interval={0} />
+                    <YAxis yAxisId="bd" tickFormatter={v => v+"%"} tick={{fontSize:11}} domain={[0,"auto"]}
+                      label={{value:"Break %", angle:-90, position:"insideLeft", fontSize:10, fill:"#9ca3af"}} />
+                    <YAxis yAxisId="mom" orientation="right" tickFormatter={v => (v>0?"+":"")+v+"%"} tick={{fontSize:11}}
+                      label={{value:"MoM %", angle:90, position:"insideRight", fontSize:10, fill:"#818cf8"}} />
                     <Tooltip
-                      content={({ active, payload, label }: any) => {
-                        if (!active || !payload?.length) return null;
+                      content={({ active, payload, label }: { active?: boolean; payload?: readonly { payload?: BarPoint }[]; label?: string | number }) => {
+                        if (!active || !payload?.length || !payload[0].payload) return null;
                         const d = payload[0].payload;
+                        const v1 = numOf(d[label1]), v2 = numOf(d[label2]);
                         return (
                           <div className="bg-white dark:bg-zinc-800 border border-gray-200 dark:border-zinc-600 rounded-lg shadow-lg p-3 text-xs min-w-[210px]">
                             <p className="font-bold text-sm mb-2">{label}</p>
                             <div className="flex justify-between gap-6 mb-1">
                               <span className="text-slate-500">{label1}</span>
-                              <span className="font-medium text-slate-600">{d[label1] != null ? d[label1]+"%" : "—"}</span>
+                              <span className="font-medium text-slate-600">{v1 != null ? v1+"%" : "—"}</span>
                             </div>
                             <div className="flex justify-between gap-6 mb-1">
                               <span className="text-gray-700 font-medium">{label2}</span>
-                              <span className={`font-bold ${d[label2] != null ? pctColor(d[label2]/100) : "text-gray-400"}`}>
-                                {d[label2] != null ? d[label2]+"%" : "—"}
+                              <span className={`font-bold ${v2 != null ? pctColor(v2/100) : "text-gray-400"}`}>
+                                {v2 != null ? v2+"%" : "—"}
                               </span>
                             </div>
                             <div className="flex justify-between gap-6 mb-1">
@@ -610,12 +698,13 @@ export default function TruckUtilizeAnalysisPage() {
                       label={{value:"5%", position:"insideTopRight",fontSize:10,fill:"#f59e0b"}} />
                     <ReferenceLine yAxisId="mom" y={0} stroke="#818cf8" strokeDasharray="3 3" />
                     {/* Base year bar — flat gray */}
-                    <Bar yAxisId="bd" dataKey={label1} name={label1} fill="#94a3b8" radius={[2,2,0,0]} maxBarSize={22} />
+                    <Bar yAxisId="bd" dataKey={label1} name={label1} fill="#94a3b8" radius={[2,2,0,0]} maxBarSize={22}
+                      label={{position:"top", fontSize:9, fill:"#94a3b8", formatter:pctLabel}} />
                     {/* Current year bar — colored by threshold */}
                     <Bar yAxisId="bd" dataKey={label2} name={label2} radius={[3,3,0,0]} maxBarSize={22}
-                      label={{position:"top", fontSize:9, formatter:(v:any)=>v!=null&&v>0?v+"%":""}}>
-                      {barChartData.map((entry, i) => (
-                        <Cell key={i} fill={entry[label2] != null ? barFill(entry[label2]) : "#e2e8f0"} />
+                      label={{position:"top", fontSize:9, formatter:pctLabel}}>
+                      {visibleBarData.map(entry => (
+                        <Cell key={entry.mm} fill={numOf(entry[label2]) != null ? barFill(numOf(entry[label2])!) : "#e2e8f0"} />
                       ))}
                     </Bar>
                     {/* MoM line — current year only */}
@@ -623,7 +712,10 @@ export default function TruckUtilizeAnalysisPage() {
                       stroke="#6366f1" strokeWidth={2}
                       dot={{r:4, fill:"#6366f1", strokeWidth:0}}
                       activeDot={{r:6}}
-                      connectNulls={false} />
+                      connectNulls={false}>
+                      <LabelList dataKey="mom" position="top" fontSize={9} fill="#6366f1"
+                        formatter={(v: unknown) => { const n = numOf(v); return n != null ? (n > 0 ? "+" : "") + n + "%" : ""; }} />
+                    </Line>
                   </ComposedChart>
                 </ResponsiveContainer>
               </div>
@@ -637,7 +729,10 @@ export default function TruckUtilizeAnalysisPage() {
                       <th className="px-3 py-3 text-center text-xs font-semibold text-gray-500 uppercase tracking-wide border-b border-r border-gray-200 dark:border-zinc-700 whitespace-nowrap">Year</th>
                       <th className="px-3 py-3 text-center text-xs font-semibold text-gray-500 uppercase tracking-wide border-b border-gray-200 dark:border-zinc-700">Trucks</th>
                       {visibleMonths.map(mm => (
-                        <th key={mm} className="px-3 py-3 text-center text-xs font-semibold text-gray-400 border-b border-gray-200 dark:border-zinc-700 min-w-[60px]">{MONTH_NAMES[MONTHS.indexOf(mm as typeof MONTHS[number])]}</th>
+                        <th key={mm} className="px-3 py-3 text-center text-xs font-semibold text-gray-400 border-b border-gray-200 dark:border-zinc-700 min-w-[60px]"
+                          title={isPartial(mm) ? "ยังไม่จบเดือน" : undefined}>
+                          {MONTH_NAMES[MONTHS.indexOf(mm as typeof MONTHS[number])]}{isPartial(mm) ? "*" : ""}
+                        </th>
                       ))}
                     </tr>
                   </thead>
@@ -736,6 +831,9 @@ export default function TruckUtilizeAnalysisPage() {
                     </tr>
                   </tfoot>
                 </table>
+                <p className="px-4 py-2 text-[11px] text-gray-400 border-t border-gray-100 dark:border-zinc-800">
+                  ตัวเลขบน = Break % · ตัวเลขล่าง = คันเสียเฉลี่ยต่อวัน · ↑↓ เทียบเดือนเดียวกันของ {label1}
+                </p>
               </div>
             </>
           )}
@@ -749,33 +847,33 @@ export default function TruckUtilizeAnalysisPage() {
           <div className="bg-white dark:bg-zinc-900 rounded-xl border p-4 space-y-4">
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               <div className="flex flex-col gap-1">
-                <label className="text-xs text-gray-500">Start Date</label>
-                <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)}
+                <label htmlFor="tu-start" className="text-xs text-gray-500">Start Date</label>
+                <input id="tu-start" type="date" value={startDate} onChange={e => setStartDate(e.target.value)}
                   className="border rounded px-2 py-1.5 text-sm dark:bg-zinc-800 dark:border-zinc-700" />
               </div>
               <div className="flex flex-col gap-1">
-                <label className="text-xs text-gray-500">End Date</label>
-                <input type="date" value={endDate} onChange={e => setEndDate(e.target.value)}
+                <label htmlFor="tu-end" className="text-xs text-gray-500">End Date</label>
+                <input id="tu-end" type="date" value={endDate} onChange={e => setEndDate(e.target.value)}
                   className="border rounded px-2 py-1.5 text-sm dark:bg-zinc-800 dark:border-zinc-700" />
               </div>
               <div className="flex flex-col gap-1">
-                <label className="text-xs text-gray-500">Month Year (MM-YY)</label>
-                <input type="text" placeholder="e.g. 01-25" value={monthYear} onChange={e => setMonthYear(e.target.value)}
+                <label htmlFor="tu-month" className="text-xs text-gray-500">Month Year (MM-YY)</label>
+                <input id="tu-month" type="text" placeholder="เช่น 01-26" value={monthYear} onChange={e => setMonthYear(e.target.value)}
                   className="border rounded px-2 py-1.5 text-sm dark:bg-zinc-800 dark:border-zinc-700" />
               </div>
               <div className="flex flex-col gap-1">
-                <label className="text-xs text-gray-500">License Plate</label>
-                <input type="text" placeholder="Search plate..." value={licensePlate} onChange={e => setLicensePlate(e.target.value)}
+                <label htmlFor="tu-plate" className="text-xs text-gray-500">License Plate</label>
+                <input id="tu-plate" type="text" placeholder="Search plate..." value={licensePlate} onChange={e => setLicensePlate(e.target.value)}
                   className="border rounded px-2 py-1.5 text-sm dark:bg-zinc-800 dark:border-zinc-700" />
               </div>
               <div className="flex flex-col gap-1">
-                <label className="text-xs text-gray-500">Plant</label>
-                <input type="text" placeholder="Plant name..." value={plant} onChange={e => setPlant(e.target.value)}
+                <label htmlFor="tu-plant" className="text-xs text-gray-500">Plant</label>
+                <input id="tu-plant" type="text" placeholder="Plant name..." value={plant} onChange={e => setPlant(e.target.value)}
                   className="border rounded px-2 py-1.5 text-sm dark:bg-zinc-800 dark:border-zinc-700" />
               </div>
               <div className="flex flex-col gap-1">
-                <label className="text-xs text-gray-500">สถานะ (Status)</label>
-                <select value={status} onChange={e => setStatus(e.target.value)}
+                <label htmlFor="tu-status" className="text-xs text-gray-500">สถานะ (Status)</label>
+                <select id="tu-status" value={status} onChange={e => setStatus(e.target.value)}
                   className="border rounded px-2 py-1.5 text-sm dark:bg-zinc-800 dark:border-zinc-700">
                   <option value="">ทั้งหมด</option>
                   <optgroup label="── ทำงาน ──">
@@ -813,8 +911,8 @@ export default function TruckUtilizeAnalysisPage() {
                 </select>
               </div>
               <div className="flex flex-col gap-1">
-                <label className="text-xs text-gray-500">Group Status</label>
-                <select value={groupStatus} onChange={e => setGroupStatus(e.target.value)}
+                <label htmlFor="tu-group" className="text-xs text-gray-500">Group Status</label>
+                <select id="tu-group" value={groupStatus} onChange={e => setGroupStatus(e.target.value)}
                   className="border rounded px-2 py-1.5 text-sm dark:bg-zinc-800 dark:border-zinc-700">
                   <option value="">ทั้งหมด</option>
                   <option value="working">ทำงาน</option>
@@ -823,8 +921,8 @@ export default function TruckUtilizeAnalysisPage() {
                 </select>
               </div>
               <div className="flex flex-col gap-1">
-                <label className="text-xs text-gray-500">Fleet Group</label>
-                <select value={fleetGroupId} onChange={e => setFleetGroupId(e.target.value)}
+                <label htmlFor="tu-fleet" className="text-xs text-gray-500">Fleet Group</label>
+                <select id="tu-fleet" value={fleetGroupId} onChange={e => setFleetGroupId(e.target.value)}
                   className="border rounded px-2 py-1.5 text-sm dark:bg-zinc-800 dark:border-zinc-700">
                   <option value="">ทั้งหมด (All)</option>
                   {FLEET_ORDER.map(g => (
@@ -833,29 +931,30 @@ export default function TruckUtilizeAnalysisPage() {
                 </select>
               </div>
             </div>
-            <div className="flex gap-2">
-              <button onClick={() => { setPage(1); fetchData(1); }}
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={applySearch}
                 className="px-4 py-2 bg-blue-600 text-white rounded text-sm hover:bg-blue-700 transition">Search</button>
-              <button onClick={() => {
-                setStartDate("2025-01-01"); setEndDate(""); setMonthYear("");
-                setPlant(""); setStatus(""); setGroupStatus(""); setLicensePlate(""); setFleetGroupId(""); setPage(1);
-              }} className="px-4 py-2 border rounded text-sm hover:bg-gray-50 dark:hover:bg-zinc-800 transition">Clear</button>
+              <button type="button" onClick={clearDetailFilters}
+                className="px-4 py-2 border rounded text-sm hover:bg-gray-50 dark:hover:bg-zinc-800 transition">Clear</button>
+              {filtersDirty && (
+                <span role="status" className="text-xs text-amber-600 dark:text-amber-400">แก้ตัวกรองแล้ว กด Search เพื่ออัปเดตตาราง</span>
+              )}
             </div>
           </div>
 
           {/* Active filter chips */}
-          {(fleetGroupId || groupStatus || status || plant || licensePlate || monthYear || endDate) && (
-            <div className="flex flex-wrap items-center gap-1.5 text-xs">
-              <span className="text-gray-400 font-medium">Active filters:</span>
-              {fleetGroupId && <span className="bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full">Fleet: {FLEET_MAP[fleetGroupId] ?? fleetGroupId}</span>}
-              {groupStatus  && <span className="bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full">Group: {groupStatus}</span>}
-              {status       && <span className="bg-purple-100 text-purple-700 px-2 py-0.5 rounded-full">Status: {status}</span>}
-              {plant        && <span className="bg-green-100 text-green-700 px-2 py-0.5 rounded-full">Plant: {plant}</span>}
-              {licensePlate && <span className="bg-yellow-100 text-yellow-700 px-2 py-0.5 rounded-full">Plate: {licensePlate}</span>}
-              {monthYear    && <span className="bg-orange-100 text-orange-700 px-2 py-0.5 rounded-full">Month: {monthYear}</span>}
-              {endDate      && <span className="bg-red-100 text-red-700 px-2 py-0.5 rounded-full">End: {endDate}</span>}
-            </div>
-          )}
+          {/* Active filter chips — ตัวกรองที่ตารางใช้อยู่จริง (applied) */}
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <span className="text-gray-400 font-medium">ตัวกรองที่ใช้:</span>
+            {applied.startDate    && <span className="bg-gray-100 text-gray-700 dark:bg-zinc-800 dark:text-gray-300 px-2 py-0.5 rounded-full">Start: {applied.startDate}</span>}
+            {applied.endDate      && <span className="bg-red-100 text-red-700 px-2 py-0.5 rounded-full">End: {applied.endDate}</span>}
+            {applied.fleetGroupId && <span className="bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full">Fleet: {FLEET_MAP[applied.fleetGroupId] ?? applied.fleetGroupId}</span>}
+            {applied.groupStatus  && <span className="bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full">Group: {GROUP_LABEL[applied.groupStatus] ?? applied.groupStatus}</span>}
+            {applied.status       && <span className="bg-purple-100 text-purple-700 px-2 py-0.5 rounded-full">Status: {applied.status}</span>}
+            {applied.plant        && <span className="bg-green-100 text-green-700 px-2 py-0.5 rounded-full">Plant: {applied.plant}</span>}
+            {applied.licensePlate && <span className="bg-yellow-100 text-yellow-700 px-2 py-0.5 rounded-full">Plate: {applied.licensePlate}</span>}
+            {applied.monthYear    && <span className="bg-orange-100 text-orange-700 px-2 py-0.5 rounded-full">Month: {applied.monthYear}</span>}
+          </div>
 
           {/* Group Status reference — รหัสสถานะที่ประกอบแต่ละกลุ่ม (คลิก code เพื่อใส่ filter Status แล้วกด Search) */}
           <div className="bg-white dark:bg-zinc-900 rounded-xl border p-4 space-y-2">
@@ -886,12 +985,12 @@ export default function TruckUtilizeAnalysisPage() {
           </div>
 
           {/* Table header row */}
-          <div className="flex items-center justify-between">
-            <p className="text-sm text-gray-500">{loading ? "Loading..." : `${total.toLocaleString()} records`}</p>
-            <div className="flex items-center gap-3 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm text-gray-500">{loading ? "กำลังโหลด…" : `${total.toLocaleString()} รายการ`}</p>
+            <div className="flex flex-wrap items-center gap-3 text-sm">
               <div className="flex items-center gap-2">
-                <span className="text-gray-500">Rows per page:</span>
-                <select value={pageSize} onChange={e => { setPageSize(Number(e.target.value) as 25|50|100); setPage(1); }}
+                <label htmlFor="tu-pagesize" className="text-gray-500">แถวต่อหน้า:</label>
+                <select id="tu-pagesize" value={pageSize} onChange={e => { setPageSize(Number(e.target.value) as 25|50|100); setPage(1); }}
                   className="border rounded px-2 py-1 text-sm dark:bg-zinc-800 dark:border-zinc-700">
                   {PAGE_SIZES.map(s => <option key={s} value={s}>{s}</option>)}
                 </select>
@@ -903,7 +1002,8 @@ export default function TruckUtilizeAnalysisPage() {
             </div>
           </div>
 
-          {error && <p className="text-red-500 text-sm">{error}</p>}
+          {error && <p role="alert" className="text-red-500 text-sm">{error}</p>}
+          {exportError && <p role="alert" className="text-red-500 text-sm">{exportError}</p>}
 
           <div className="bg-white dark:bg-zinc-900 rounded-xl border overflow-x-auto">
             <table className="w-full text-sm">
@@ -916,9 +1016,9 @@ export default function TruckUtilizeAnalysisPage() {
               </thead>
               <tbody>
                 {loading ? (
-                  <tr><td colSpan={9} className="text-center py-12 text-gray-400">Loading...</td></tr>
+                  <tr><td colSpan={9} className="text-center py-12 text-gray-400">กำลังโหลด…</td></tr>
                 ) : rows.length === 0 ? (
-                  <tr><td colSpan={9} className="text-center py-12 text-gray-400">No records found</td></tr>
+                  <tr><td colSpan={9} className="text-center py-12 text-gray-400">{error ? "—" : "ไม่พบข้อมูลตามตัวกรองนี้ ลองขยายช่วงวันที่ หรือกด Clear"}</td></tr>
                 ) : rows.map(row => {
                   const g = deriveGroup(row.status, row.group_status);
                   const jobs = repairRefs[row.license_plate] ?? [];
@@ -945,8 +1045,9 @@ export default function TruckUtilizeAnalysisPage() {
                           {g === "repair" && (
                             <button type="button" onClick={() => setExpandedRowId(expanded ? null : row.id)}
                               title="ดูงานซ่อมจริงจากระบบอู่นอก (mena-wms)"
+                              aria-label={`ดูงานซ่อมของ ${row.license_plate}`} aria-expanded={expanded}
                               className={`ml-1.5 px-1.5 py-0.5 rounded border text-xs transition ${expanded ? "border-red-400 bg-red-50 text-red-600 dark:bg-red-900/20" : "border-gray-200 dark:border-zinc-700 text-gray-500 hover:bg-gray-100 dark:hover:bg-zinc-800"}`}>
-                              🔧 {jobs.length}
+                              🔧 {repairRefState === "loading" ? "…" : repairRefState === "error" ? "!" : jobs.length}
                             </button>
                           )}
                         </td>
@@ -957,9 +1058,13 @@ export default function TruckUtilizeAnalysisPage() {
                         <tr className="border-b bg-red-50/50 dark:bg-red-900/10">
                           <td colSpan={9} className="px-4 py-3">
                             <p className="text-xs font-semibold text-gray-500 mb-2">
-                              งานซ่อมอู่นอก / อะไหล่ลงคัน ของ {row.license_plate} (อ้างอิง mena-wms · ล่าสุด {jobs.length} งาน)
+                              งานซ่อมอู่นอก / อะไหล่ลงคัน ของ {row.license_plate} (อ้างอิง mena-wms{repairRefState === "ok" ? ` · ล่าสุด ${jobs.length} งาน` : ""})
                             </p>
-                            {jobs.length === 0 ? (
+                            {repairRefState === "loading" ? (
+                              <p className="text-xs text-gray-400">กำลังดึงงานซ่อมจาก mena-wms…</p>
+                            ) : repairRefState === "error" ? (
+                              <p className="text-xs text-red-500">ดึงงานซ่อมจาก mena-wms ไม่ได้ ลองรีเฟรชอีกครั้ง</p>
+                            ) : jobs.length === 0 ? (
                               <p className="text-xs text-gray-400">ไม่พบงานซ่อมของทะเบียนนี้ในระบบอู่นอก — อาจซ่อมอู่ใน หรือทะเบียนสะกดต่างกัน</p>
                             ) : (
                               <table className="w-full text-xs">
@@ -996,12 +1101,12 @@ export default function TruckUtilizeAnalysisPage() {
 
           {totalPages > 1 && (
             <div className="flex items-center justify-between text-sm">
-              <span className="text-gray-500">Page {page} of {totalPages.toLocaleString()}</span>
+              <span className="text-gray-500">หน้า {page} / {totalPages.toLocaleString()}</span>
               <div className="flex gap-1">
-                <button onClick={() => setPage(1)} disabled={page===1} className="px-2 py-1 border rounded disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-zinc-800">«</button>
-                <button onClick={() => setPage(p => Math.max(1,p-1))} disabled={page===1} className="px-3 py-1 border rounded disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-zinc-800">‹</button>
-                <button onClick={() => setPage(p => Math.min(totalPages,p+1))} disabled={page===totalPages} className="px-3 py-1 border rounded disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-zinc-800">›</button>
-                <button onClick={() => setPage(totalPages)} disabled={page===totalPages} className="px-2 py-1 border rounded disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-zinc-800">»</button>
+                <button type="button" aria-label="หน้าแรก" onClick={() => setPage(1)} disabled={page===1} className="px-2 py-1 border rounded disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-zinc-800">«</button>
+                <button type="button" aria-label="หน้าก่อนหน้า" onClick={() => setPage(p => Math.max(1,p-1))} disabled={page===1} className="px-3 py-1 border rounded disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-zinc-800">‹</button>
+                <button type="button" aria-label="หน้าถัดไป" onClick={() => setPage(p => Math.min(totalPages,p+1))} disabled={page===totalPages} className="px-3 py-1 border rounded disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-zinc-800">›</button>
+                <button type="button" aria-label="หน้าสุดท้าย" onClick={() => setPage(totalPages)} disabled={page===totalPages} className="px-2 py-1 border rounded disabled:opacity-40 hover:bg-gray-50 dark:hover:bg-zinc-800">»</button>
               </div>
             </div>
           )}

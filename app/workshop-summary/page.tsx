@@ -56,19 +56,35 @@ function formatShort(v: number) {
   return `${sign}${abs.toFixed(0)}`
 }
 
+// ป้ายบนกราฟ: ปัดเลขให้อ่านง่าย แสดงค่าติดลบด้วย ซ่อนเฉพาะ 0
+function chartLabel(v: unknown) {
+  const n = Number(v)
+  return Number.isFinite(n) && n !== 0 ? formatShort(n) : ""
+}
+
 function formatInt(v: number) {
   return Number(v || 0).toLocaleString(undefined, { maximumFractionDigits: 0 })
 }
 
+// เดือนปัจจุบันตามเวลาไทย (YYYY-MM)
 function nowYM() {
-  const now = new Date()
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit" })
+    .format(new Date())
+    .slice(0, 7)
+}
+
+async function readJson(r: Response): Promise<{ success?: boolean; error?: string; data?: unknown }> {
+  try { return await r.json() }
+  catch { return { success: false } }
 }
 
 // อู่นอก = ใบเบิกของคัน-เดือนนั้นมีรายการ "ค่าแรง" (จ้างซ่อมภายนอก)
 function isOutside(r: PlateDetailRow) {
   return (r.lines || []).some((l) => (l.ชื่อสินค้า || "").includes("ค่าแรง"))
 }
+
+type FlaggedRow = PlateDetailRow & { outside: boolean }
+type LoadedParams = { start: string; end: string; warehouses: string }
 
 // ── Page ──────────────────────────────────────────────────────────────────────
 
@@ -88,50 +104,70 @@ export default function WorkshopSummaryPage() {
   const [loading, setLoading]       = useState(false)
   const [error, setError]           = useState("")
   const [hasLoaded, setHasLoaded]   = useState(false)
+  // ช่วงเดือน + คลังที่ใช้โหลดผลที่เห็นอยู่ (ไว้เตือนเมื่อเปลี่ยนตัวกรองแล้วยังไม่กด Reload)
+  const [loadedParams, setLoadedParams] = useState<LoadedParams | null>(null)
+
+  const rangeInvalid = !startMonth || !endMonth || startMonth > endMonth
+  const currentWhKey = Array.from(selectedWarehouses).sort().join(",")
+  const isStale = hasLoaded && !!loadedParams && (
+    loadedParams.start !== startMonth || loadedParams.end !== endMonth || loadedParams.warehouses !== currentWhKey
+  )
 
   // ── Load data ─────────────────────────────────────────────────────────────
   const loadDetail = useCallback(async () => {
+    if (!startMonth || !endMonth || startMonth > endMonth) return
     setLoading(true)
     setError("")
     setDetailData([])
     setSelectedCostGroups(new Set())
+    const whKey = Array.from(selectedWarehouses).sort().join(",")
     try {
       const params = new URLSearchParams({ start: startMonth, end: endMonth })
       if (selectedWarehouses.size > 0)
         params.set("warehouse", Array.from(selectedWarehouses).join(","))
       const r = await fetch(`/api/cost/detail?${params}`, { cache: "no-store" })
-      const j = await r.json()
-      if (j.success) {
-        setDetailData(j.data || [])
+      const j = await readJson(r)
+      if (r.ok && j.success) {
+        setDetailData((j.data as PlateDetailRow[]) || [])
         setHasLoaded(true)
+        setLoadedParams({ start: startMonth, end: endMonth, warehouses: whKey })
       } else {
-        setError(j.error || "Failed to load")
+        const why = j.error ? ` — ${j.error}` : ""
+        setError(`โหลดข้อมูลไม่สำเร็จ (รหัส ${r.status}${why}) ลองกด Reload อีกครั้ง`)
       }
-    } catch (e: any) {
-      setError(e.message || "Network error")
+    } catch {
+      setError("เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ เช็กอินเทอร์เน็ตแล้วกด Reload อีกครั้ง")
     } finally {
       setLoading(false)
     }
   }, [startMonth, endMonth, selectedWarehouses])
 
   // ── Fetch warehouse options ───────────────────────────────────────────────
+  // รอให้พิมพ์เดือนเสร็จก่อน (debounce) + ยกเลิกคำขอเก่า กันรายการคลังจากช่วงเดือนเก่ามาทับ
   useEffect(() => {
-    async function fetchWarehouses() {
+    if (!startMonth || !endMonth || startMonth > endMonth) return
+    const ctrl = new AbortController()
+    const timer = setTimeout(async () => {
       try {
         const r = await fetch(
           `/api/cost/summary?start=${startMonth}&end=${endMonth}&group_by=${encodeURIComponent("จุดประสงค์ในการเบิก")}`,
-          { cache: "no-store" }
+          { cache: "no-store", signal: ctrl.signal }
         )
-        const j = await r.json()
-        if (j.success) {
-          const whs = Array.from(
-            new Set((j.data || []).map((row: any) => row.warehouse).filter(Boolean))
-          ) as string[]
-          setWarehouseOptions(whs.sort())
-        }
+        if (!r.ok) return
+        const j = await readJson(r)
+        if (ctrl.signal.aborted || !j.success) return
+        const whs = (Array.from(
+          new Set(((j.data as { warehouse?: string }[]) || []).map((row) => row.warehouse).filter(Boolean))
+        ) as string[]).sort()
+        setWarehouseOptions(whs)
+        // คลังที่เลือกไว้แต่ไม่มีในช่วงเดือนใหม่ → เอาออก (ไม่งั้นจะกรองค้างโดยมองไม่เห็นชิป)
+        setSelectedWarehouses((prev) => {
+          const kept = Array.from(prev).filter((w) => whs.includes(w))
+          return kept.length === prev.size ? prev : new Set(kept)
+        })
       } catch {}
-    }
-    fetchWarehouses()
+    }, 400)
+    return () => { clearTimeout(timer); ctrl.abort() }
   }, [startMonth, endMonth])
 
   // ── Available cost groups from loaded data ────────────────────────────────
@@ -141,15 +177,22 @@ export default function WorkshopSummaryPage() {
     return Array.from(set).sort(cgSort)
   }, [detailData])
 
+  // ── อู่ใน/อู่นอก ตัดสินจากรายการเต็มของคัน-เดือน "ก่อน" กรอง Cost Group ─────
+  // (รายการค่าแรงมักอยู่ใต้ CM — ถ้าตัดสินหลังกรอง เลือก PM แล้วคันอู่นอกจะกลายเป็นอู่ใน)
+  const flaggedData = useMemo(
+    (): FlaggedRow[] => detailData.map((r) => ({ ...r, outside: isOutside(r) })),
+    [detailData]
+  )
+
   // ── Cost-group filtered data (line-level, recalc plate_total) ─────────────
-  const cgFilteredData = useMemo((): PlateDetailRow[] => {
-    if (selectedCostGroups.size === 0) return detailData
-    return detailData.flatMap(r => {
+  const cgFilteredData = useMemo((): FlaggedRow[] => {
+    if (selectedCostGroups.size === 0) return flaggedData
+    return flaggedData.flatMap(r => {
       const lines = (r.lines || []).filter(l => selectedCostGroups.has(getCostGroup(l.จุดประสงค์ || "")))
       if (lines.length === 0) return []
       return [{ ...r, lines, plate_total: lines.reduce((s, l) => s + l.cost, 0) }]
     })
-  }, [detailData, selectedCostGroups])
+  }, [flaggedData, selectedCostGroups])
 
   // ── Monthly summary: อู่ใน vs อู่นอก ─────────────────────────────────────
   const monthly = useMemo(() => {
@@ -163,7 +206,7 @@ export default function WorkshopSummaryPage() {
       if (!map.has(r.month_year))
         map.set(r.month_year, { month: r.month_year, auNai: 0, auNok: 0, _naiPlates: new Set(), _nokPlates: new Set() })
       const entry = map.get(r.month_year)!
-      if (isOutside(r)) { entry.auNok += r.plate_total; entry._nokPlates.add(r.plate) }
+      if (r.outside) { entry.auNok += r.plate_total; entry._nokPlates.add(r.plate) }
       else              { entry.auNai += r.plate_total; entry._naiPlates.add(r.plate) }
     })
     return Array.from(map.values())
@@ -189,7 +232,7 @@ export default function WorkshopSummaryPage() {
     let naiCost = 0, nokCost = 0
     const naiPlates = new Set<string>(), nokPlates = new Set<string>()
     cgFilteredData.forEach((r) => {
-      if (isOutside(r)) { nokCost += r.plate_total; nokPlates.add(r.plate) }
+      if (r.outside) { nokCost += r.plate_total; nokPlates.add(r.plate) }
       else              { naiCost += r.plate_total; naiPlates.add(r.plate) }
     })
     const total = naiCost + nokCost
@@ -210,7 +253,7 @@ export default function WorkshopSummaryPage() {
     type Row = { costGroup: string; nai: number; nok: number }
     const map = new Map<string, Row>()
     cgFilteredData.forEach((r) => {
-      const outside = isOutside(r)
+      const outside = r.outside
       ;(r.lines || []).forEach((l) => {
         const cg = getCostGroup(l.จุดประสงค์ || "")
         if (!map.has(cg)) map.set(cg, { costGroup: cg, nai: 0, nok: 0 })
@@ -224,6 +267,8 @@ export default function WorkshopSummaryPage() {
       .sort((a, b) => cgSort(a.costGroup, b.costGroup))
   }, [cgFilteredData])
 
+  // ต้องมีทั้งคันอู่ในและอู่นอก ถึงจะเทียบได้ (ไม่งั้นได้ -100% ซึ่งอ่านผิดเป็น "ถูกกว่า")
+  const hasPremium = totals.naiAvg > 0 && totals.nokCount > 0
   const premiumPct = totals.naiAvg > 0
     ? ((totals.nokAvg - totals.naiAvg) / totals.naiAvg) * 100
     : 0
@@ -243,8 +288,9 @@ export default function WorkshopSummaryPage() {
       <div className="rounded-2xl border border-gray-200 dark:border-white/10 bg-white dark:bg-[#1a1d27] p-4">
         <div className="flex flex-wrap items-end gap-3">
           <div className="flex flex-col gap-1">
-            <label className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">Start</label>
+            <label htmlFor="ws-start" className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">Start</label>
             <input
+              id="ws-start"
               type="month"
               value={startMonth}
               onChange={(e) => setStartMonth(e.target.value)}
@@ -252,8 +298,9 @@ export default function WorkshopSummaryPage() {
             />
           </div>
           <div className="flex flex-col gap-1">
-            <label className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">End</label>
+            <label htmlFor="ws-end" className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">End</label>
             <input
+              id="ws-end"
               type="month"
               value={endMonth}
               onChange={(e) => setEndMonth(e.target.value)}
@@ -263,15 +310,18 @@ export default function WorkshopSummaryPage() {
 
           <button
             onClick={loadDetail}
-            disabled={loading}
+            disabled={loading || rangeInvalid}
             className="rounded-xl bg-gray-900 dark:bg-white px-5 py-1.5 text-xs font-semibold text-white dark:text-gray-900 hover:opacity-80 disabled:opacity-40 transition"
           >
             {loading ? "Loading…" : hasLoaded ? "Reload" : "Load Data"}
           </button>
+          {rangeInvalid && (
+            <p role="alert" className="text-[11px] text-red-500 self-center">เดือนเริ่มต้องไม่เกินเดือนสุดท้าย</p>
+          )}
         </div>
 
         {/* คลังสินค้า chips */}
-        {warehouseOptions.length > 0 && (
+        {(warehouseOptions.length > 0 || selectedWarehouses.size > 0) && (
           <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-gray-100 dark:border-white/8 pt-3">
             <span className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">คลังสินค้า</span>
             {warehouseOptions.map((wh) => {
@@ -279,6 +329,8 @@ export default function WorkshopSummaryPage() {
               return (
                 <button
                   key={wh}
+                  type="button"
+                  aria-pressed={active}
                   onClick={() => setSelectedWarehouses((prev) => {
                     const next = new Set(prev)
                     if (next.has(wh)) next.delete(wh); else next.add(wh)
@@ -314,6 +366,8 @@ export default function WorkshopSummaryPage() {
               return (
                 <button
                   key={cg}
+                  type="button"
+                  aria-pressed={active}
                   onClick={() => setSelectedCostGroups((prev) => {
                     const next = new Set(prev)
                     if (next.has(cg)) next.delete(cg); else next.add(cg)
@@ -346,6 +400,13 @@ export default function WorkshopSummaryPage() {
         <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-600">{error}</div>
       )}
 
+      {/* Stale results */}
+      {isStale && !loading && (
+        <div role="status" className="rounded-xl border border-amber-200 dark:border-amber-900/40 bg-amber-50 dark:bg-amber-950/20 px-4 py-2.5 text-xs text-amber-700 dark:text-amber-300">
+          เปลี่ยนช่วงเดือนหรือคลังแล้ว ตัวเลขด้านล่างยังเป็นของ {loadedParams?.start} ถึง {loadedParams?.end} กด Reload เพื่ออัปเดต
+        </div>
+      )}
+
       {/* Empty state */}
       {!hasLoaded && !loading && !error && (
         <div className="rounded-2xl border border-dashed border-gray-200 dark:border-white/10 py-16 text-center text-xs text-gray-400">
@@ -353,8 +414,15 @@ export default function WorkshopSummaryPage() {
         </div>
       )}
 
+      {/* No data after load */}
+      {hasLoaded && !loading && !error && detailData.length === 0 && (
+        <div className="rounded-2xl border border-dashed border-gray-200 dark:border-white/10 py-16 text-center text-xs text-gray-400">
+          ไม่มีข้อมูลค่าซ่อมในช่วงนี้ ลองขยายช่วงเดือนหรือล้างคลังสินค้า
+        </div>
+      )}
+
       {/* KPI cards */}
-      {hasLoaded && !loading && (
+      {hasLoaded && !loading && detailData.length > 0 && (
         <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
           {/* อู่ใน total */}
           <div className="rounded-2xl border border-sky-100 dark:border-sky-900/40 bg-sky-50 dark:bg-sky-950/20 p-5">
@@ -413,9 +481,9 @@ export default function WorkshopSummaryPage() {
             <div className="flex items-center gap-2 mb-3">
               <span className="rounded px-1.5 py-0.5 text-[10px] font-bold bg-gray-100 dark:bg-white/10 text-gray-600 dark:text-gray-300">เปรียบเทียบ</span>
             </div>
-            <p className="text-[10px] text-gray-400 mb-1">อู่นอกแพงกว่า / คัน</p>
-            <p className={`text-xl font-bold ${premiumPct >= 0 ? "text-red-500" : "text-emerald-500"}`}>
-              {totals.naiAvg > 0 ? `${premiumPct >= 0 ? "+" : ""}${premiumPct.toFixed(0)}%` : "—"}
+            <p className="text-[10px] text-gray-400 mb-1">ส่วนต่างอู่นอกเทียบอู่ใน / คัน</p>
+            <p className={`text-xl font-bold ${!hasPremium ? "text-gray-300" : premiumPct >= 0 ? "text-red-500" : "text-emerald-500"}`}>
+              {hasPremium ? `${premiumPct >= 0 ? "+" : ""}${premiumPct.toFixed(0)}%` : "—"}
             </p>
             <p className="text-[10px] text-gray-400 mt-0.5">
               สัดส่วนอู่นอก {totals.nokShare.toFixed(0)}% ของค่าซ่อมทั้งหมด
@@ -436,18 +504,18 @@ export default function WorkshopSummaryPage() {
               <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" vertical={false} />
               <XAxis
                 dataKey="month"
+                interval={0}
                 tick={{ fontSize: 11, fill: "#9ca3af" }}
+                angle={monthly.length > 12 ? -40 : 0}
+                textAnchor={monthly.length > 12 ? "end" : "middle"}
+                height={monthly.length > 12 ? 48 : 30}
                 axisLine={false}
                 tickLine={false}
               />
               <YAxis
                 yAxisId="cost"
                 orientation="left"
-                tickFormatter={(v) => {
-                  if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`
-                  if (v >= 1_000)     return `${(v / 1_000).toFixed(0)}K`
-                  return String(v)
-                }}
+                tickFormatter={(v) => formatShort(Number(v))}
                 tick={{ fontSize: 11, fill: "#9ca3af" }}
                 axisLine={false}
                 tickLine={false}
@@ -463,11 +531,11 @@ export default function WorkshopSummaryPage() {
                 width={36}
               />
               <Tooltip
-                formatter={(value: any, name: any) => {
+                formatter={(value: unknown, name: unknown) => {
                   if (name === "naiPlates") return [value + " คัน", "อู่ใน (plates)"]
                   if (name === "nokPlates") return [value + " คัน", "อู่นอก (plates)"]
                   const fmt = (v: number) => Number(v).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 }) + " ฿"
-                  return [fmt(value), name === "auNai" ? "อู่ใน (cost)" : "อู่นอก (cost)"]
+                  return [fmt(Number(value)), name === "auNai" ? "อู่ใน (cost)" : "อู่นอก (cost)"]
                 }}
                 labelStyle={{ fontWeight: 600, fontSize: 12 }}
                 contentStyle={{ borderRadius: 12, fontSize: 12, border: "1px solid #e5e7eb" }}
@@ -486,12 +554,7 @@ export default function WorkshopSummaryPage() {
                   dataKey="auNai"
                   position="top"
                   style={{ fontSize: 10, fill: "#0284c7", fontWeight: 600 }}
-                  formatter={(v: any) => {
-                    const n = Number(v)
-                    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
-                    if (n >= 1_000)     return `${(n / 1_000).toFixed(0)}K`
-                    return n > 0 ? String(n) : ""
-                  }}
+                  formatter={chartLabel}
                 />
               </Bar>
               <Bar yAxisId="cost" dataKey="auNok" name="auNok" fill="#f97316" radius={[4, 4, 0, 0]}>
@@ -499,12 +562,7 @@ export default function WorkshopSummaryPage() {
                   dataKey="auNok"
                   position="top"
                   style={{ fontSize: 10, fill: "#ea580c", fontWeight: 600 }}
-                  formatter={(v: any) => {
-                    const n = Number(v)
-                    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
-                    if (n >= 1_000)     return `${(n / 1_000).toFixed(0)}K`
-                    return n > 0 ? String(n) : ""
-                  }}
+                  formatter={chartLabel}
                 />
               </Bar>
               <Line
@@ -517,7 +575,10 @@ export default function WorkshopSummaryPage() {
                 strokeDasharray="4 3"
                 dot={{ r: 3, fill: "#0ea5e9", strokeWidth: 0 }}
                 activeDot={{ r: 5 }}
-              />
+              >
+                <LabelList dataKey="naiPlates" position="bottom" style={{ fontSize: 9, fill: "#0284c7" }}
+                  formatter={(v: unknown) => (Number(v) > 0 ? `${v} คัน` : "")} />
+              </Line>
               <Line
                 yAxisId="plates"
                 dataKey="nokPlates"
@@ -528,7 +589,10 @@ export default function WorkshopSummaryPage() {
                 strokeDasharray="4 3"
                 dot={{ r: 3, fill: "#f97316", strokeWidth: 0 }}
                 activeDot={{ r: 5 }}
-              />
+              >
+                <LabelList dataKey="nokPlates" position="top" style={{ fontSize: 9, fill: "#ea580c" }}
+                  formatter={(v: unknown) => (Number(v) > 0 ? `${v} คัน` : "")} />
+              </Line>
             </ComposedChart>
           </ResponsiveContainer>
         </div>
