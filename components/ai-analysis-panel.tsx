@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import { Brain, RefreshCw, AlertCircle, Building2, BarChart3, AlertTriangle, Zap, Sparkles } from "lucide-react"
-import { useAiContext } from "@/lib/ai-context"
+import { aiErrorText, cleanAiLine, useAiActions, useAiContext } from "@/lib/ai-context"
 
 type SectionKey = "summary" | "workshop" | "costgroup" | "concerns" | "actions"
 
@@ -38,10 +38,7 @@ function parseAnalysis(text: string): AnalysisData {
 
     if (!current) continue
 
-    const cleaned = line
-      .replace(/^[•\-\*\d+\.\)．]\s*/, "")
-      .replace(/[，。、！？！？，]+$/, "")
-      .trim()
+    const cleaned = cleanAiLine(line)
     if (!cleaned || cleaned.length < 4) continue
 
     result[current].push(cleaned)
@@ -56,7 +53,7 @@ function ActionBadge({ text }: { text: string }) {
     const body = text.replace(/^HIGH\s*:\s*/i, "")
     return (
       <div className="flex gap-2 items-start">
-        <span className="mt-0.5 shrink-0 rounded-md px-1.5 py-0.5 text-[9px] font-bold bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400">HIGH</span>
+        <span className="mt-0.5 shrink-0 rounded-md px-1.5 py-0.5 text-[9px] font-bold bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-400">ด่วน</span>
         <p className="text-[12px] leading-relaxed text-gray-700 dark:text-gray-300">{body}</p>
       </div>
     )
@@ -65,7 +62,7 @@ function ActionBadge({ text }: { text: string }) {
     const body = text.replace(/^MEDIUM\s*:\s*/i, "")
     return (
       <div className="flex gap-2 items-start">
-        <span className="mt-0.5 shrink-0 rounded-md px-1.5 py-0.5 text-[9px] font-bold bg-amber-100 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400">MED</span>
+        <span className="mt-0.5 shrink-0 rounded-md px-1.5 py-0.5 text-[9px] font-bold bg-amber-100 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400">กลาง</span>
         <p className="text-[12px] leading-relaxed text-gray-700 dark:text-gray-300">{body}</p>
       </div>
     )
@@ -74,7 +71,7 @@ function ActionBadge({ text }: { text: string }) {
     const body = text.replace(/^LOW\s*:\s*/i, "")
     return (
       <div className="flex gap-2 items-start">
-        <span className="mt-0.5 shrink-0 rounded-md px-1.5 py-0.5 text-[9px] font-bold bg-green-100 dark:bg-green-900/30 text-green-600 dark:text-green-400">LOW</span>
+        <span className="mt-0.5 shrink-0 rounded-md px-1.5 py-0.5 text-[9px] font-bold bg-green-100 dark:bg-green-900/30 text-green-600 dark:text-green-400">รอได้</span>
         <p className="text-[12px] leading-relaxed text-gray-700 dark:text-gray-300">{body}</p>
       </div>
     )
@@ -111,7 +108,7 @@ function SectionCard({ icon, title, accent, children }: SectionCardProps) {
 }
 
 export function AiSectionQuestions({ questions, label }: { questions: string[]; label?: string }) {
-  const { fireTriggerQuestion } = useAiContext()
+  const { fireTriggerQuestion } = useAiActions()
   if (!questions.length) return null
   return (
     <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
@@ -135,35 +132,53 @@ export function AiAnalysisPanel() {
   const [data, setData]       = useState<AnalysisData | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError]     = useState("")
-  const lastContext           = useRef("")
+  // Page data the current result was built from. Click to generate (one LLM call
+  // is ~50s): running on every context change would flood the AI backend while
+  // filters move, and old answers could land over newer ones.
+  const [genFor, setGenFor]   = useState("")
+  const abortRef              = useRef<AbortController | null>(null)
 
-  async function generate(ctx: string, label: string) {
-    setLoading(true); setError(""); setData(null)
+  useEffect(() => () => abortRef.current?.abort(), [])
+
+  const stale = Boolean(genFor) && genFor !== pageContext
+
+  async function generate() {
+    if (!pageContext) return
+    abortRef.current?.abort()
+    const ctrl = new AbortController()
+    abortRef.current = ctrl
+    setLoading(true); setError(""); setData(null); setGenFor(pageContext)
     try {
       const res = await fetch("/api/ai-analysis", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pageContext: ctx, pageLabel: label }),
+        body: JSON.stringify({ pageContext, pageLabel }),
+        signal: ctrl.signal,
       })
       const text = await res.text()
-      if (!res.ok) { setError(text); return }
-      setData(parseAnalysis(text))
-    } catch (e: any) {
-      setError(e.message ?? "Failed to generate analysis")
+      if (ctrl.signal.aborted) return
+      if (!res.ok) { setError(aiErrorText(res.status, text)); return }
+      const parsed = parseAnalysis(text)
+      if (Object.values(parsed).every((rows) => rows.length === 0)) {
+        setError("AI ยังสรุปไม่ได้ ลองกด ↺ อีกครั้ง")
+        return
+      }
+      setData(parsed)
+    } catch (e: unknown) {
+      if (ctrl.signal.aborted || (e instanceof DOMException && e.name === "AbortError")) return
+      setError(aiErrorText(0))
     } finally {
-      setLoading(false)
+      if (abortRef.current === ctrl) {
+        abortRef.current = null
+        setLoading(false)
+      }
     }
   }
 
-  useEffect(() => {
-    if (!pageContext || pageContext === lastContext.current) return
-    lastContext.current = pageContext
-    generate(pageContext, pageLabel)
-  }, [pageContext, pageLabel])
+  if (!pageContext) return null
 
-  if (!pageContext && !loading) return null
-
-  const hasData = data && !loading
+  const showResult = !loading && !stale
+  const hasData = data && showResult
 
   return (
     <div className="rounded-2xl border border-indigo-200 dark:border-indigo-800/40 bg-gradient-to-br from-indigo-50 to-white dark:from-indigo-950/20 dark:to-[#0f1117] px-5 py-4 space-y-4">
@@ -174,25 +189,37 @@ export function AiAnalysisPanel() {
             <Brain size={14} />
           </div>
           <div>
-            <p className="text-[13px] font-semibold text-gray-900 dark:text-white">Senior DA Analysis</p>
+            <p className="text-[13px] font-semibold text-gray-900 dark:text-white">AI วิเคราะห์ให้</p>
             <p className="text-[10px] text-indigo-500 dark:text-indigo-400">
-              {pageLabel ? `วิเคราะห์: ${pageLabel}` : "วิเคราะห์โดย qwen2.5:7b"}
+              {pageLabel ? `จาก ${pageLabel}` : "จากข้อมูลบนหน้านี้"}
             </p>
           </div>
         </div>
         <button
-          onClick={() => generate(pageContext, pageLabel)}
+          onClick={generate}
           disabled={loading}
-          title="Regenerate analysis"
+          title="วิเคราะห์ใหม่"
+          aria-label="วิเคราะห์ใหม่"
           className="flex h-7 w-7 items-center justify-center rounded-lg text-gray-400 hover:bg-indigo-100 dark:hover:bg-indigo-900/30 hover:text-indigo-600 transition-colors disabled:opacity-40"
         >
           <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
         </button>
       </div>
 
+      {/* Idle: not yet generated, or the page data changed since the last run */}
+      {!loading && (stale || (!data && !error)) && (
+        <button
+          onClick={generate}
+          className="w-full flex items-center justify-center gap-2 rounded-xl border border-dashed border-indigo-200 dark:border-indigo-700/40 bg-indigo-50/50 dark:bg-indigo-950/10 py-3 text-[12px] text-indigo-500 dark:text-indigo-400 hover:bg-indigo-100 dark:hover:bg-indigo-900/20 transition-all"
+        >
+          <Brain size={13} />
+          {stale ? "ข้อมูลเปลี่ยนแล้ว กดวิเคราะห์ใหม่" : "วิเคราะห์ข้อมูลนี้ด้วย AI"}
+        </button>
+      )}
+
       {/* Error */}
-      {error && !loading && (
-        <div className="flex items-center gap-2 rounded-xl border border-red-200 dark:border-red-800/40 bg-red-50 dark:bg-red-950/20 px-3 py-2.5">
+      {error && showResult && (
+        <div role="alert" className="flex items-center gap-2 rounded-xl border border-red-200 dark:border-red-800/40 bg-red-50 dark:bg-red-950/20 px-3 py-2.5">
           <AlertCircle size={13} className="text-red-500 shrink-0" />
           <p className="text-[12px] text-red-600 dark:text-red-400">{error}</p>
         </div>
@@ -200,7 +227,7 @@ export function AiAnalysisPanel() {
 
       {/* Loading skeleton */}
       {loading && (
-        <div className="space-y-3">
+        <div className="space-y-3" role="status" aria-label="AI กำลังวิเคราะห์">
           {/* Summary skeleton */}
           <div className="rounded-xl border border-indigo-100 dark:border-indigo-800/20 bg-indigo-50/50 dark:bg-indigo-950/10 p-4">
             <div className="h-2.5 w-32 rounded bg-indigo-100 dark:bg-indigo-900/30 animate-pulse mb-3" />
@@ -241,7 +268,7 @@ export function AiAnalysisPanel() {
             {data.workshop.length > 0 && (
               <SectionCard
                 icon={<Building2 size={13} />}
-                title="Workshop Analysis"
+                title="อู่"
                 accent="border-sky-100 dark:border-sky-800/20 bg-sky-50/50 dark:bg-sky-950/10"
               >
                 <ul className="space-y-2">
@@ -259,7 +286,7 @@ export function AiAnalysisPanel() {
             {data.costgroup.length > 0 && (
               <SectionCard
                 icon={<BarChart3 size={13} />}
-                title="Cost Group Analysis"
+                title="กลุ่มค่าใช้จ่าย"
                 accent="border-violet-100 dark:border-violet-800/20 bg-violet-50/50 dark:bg-violet-950/10"
               >
                 <ul className="space-y-2">
@@ -277,7 +304,7 @@ export function AiAnalysisPanel() {
             {data.concerns.length > 0 && (
               <SectionCard
                 icon={<AlertTriangle size={13} />}
-                title="Top Concerns"
+                title="เรื่องที่ต้องดู"
                 accent="border-orange-100 dark:border-orange-800/20 bg-orange-50/50 dark:bg-orange-950/10"
               >
                 <ul className="space-y-2">
@@ -302,7 +329,7 @@ export function AiAnalysisPanel() {
             {data.actions.length > 0 && (
               <SectionCard
                 icon={<Zap size={13} />}
-                title="Actions"
+                title="ควรทำ"
                 accent="border-emerald-100 dark:border-emerald-800/20 bg-emerald-50/50 dark:bg-emerald-950/10"
               >
                 <div className="space-y-2">

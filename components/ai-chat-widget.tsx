@@ -1,8 +1,9 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
+import { usePathname } from "next/navigation"
 import { Bot, Send, X, Loader2, RotateCcw, Database } from "lucide-react"
-import { useAiContext } from "@/lib/ai-context"
+import { aiErrorText, useAiContext } from "@/lib/ai-context"
 
 type Role = "user" | "assistant"
 
@@ -11,6 +12,10 @@ interface Message {
   role: Role
   content: string
   error?: boolean
+  /** Asked on a page that sends no data to the AI: the reply may not match real numbers */
+  noData?: boolean
+  /** Question to resend from an error bubble */
+  retry?: string
 }
 
 function BotAvatar() {
@@ -43,7 +48,12 @@ function TypingDots() {
   )
 }
 
-const WELCOME = "สวัสดีครับ! ผมเป็น AI Assistant ของ MENA Transport\n\nค้นหาข้อมูลบนหน้าที่ต้องการก่อน แล้วถามผมได้เลยครับ เช่น:\n• \"ค่าใช้จ่ายรวมเดือนนี้เท่าไหร่?\"\n• \"กลุ่มไหนค่าใช้จ่ายสูงสุด?\"\n• \"เปรียบเทียบกับปีที่แล้วเป็นอย่างไร?\""
+// Pages that push their data to the AI (useSetAiContext): ภาพรวมค่าซ่อมบำรุง (/cost),
+// ค้นหารายการเบิก (/transaction-detail), ภาพรวมการใช้งานรถ (/truck_utilize_analysis)
+const DATA_PAGES = "ภาพรวมค่าซ่อมบำรุง, ค้นหารายการเบิก หรือภาพรวมการใช้งานรถ"
+const DATA_PATHS = ["/cost", "/transaction-detail", "/truck_utilize_analysis"]
+
+const WELCOME = `สวัสดีครับ ผมเป็นผู้ช่วย AI ของ MENA Transport\n\nเปิดหน้า ${DATA_PAGES} แล้วค้นหาข้อมูลก่อน จากนั้นถามได้เลย เช่น\n• "ค่าใช้จ่ายรวมเดือนนี้เท่าไหร่"\n• "กลุ่มไหนค่าใช้จ่ายสูงสุด"\n• "เทียบกับปีที่แล้วเป็นยังไง"`
 
 // Stable session ID per browser tab (server manages history by this ID)
 function getSessionId(): string {
@@ -58,14 +68,21 @@ function getSessionId(): string {
 
 export function AiChatWidget() {
   const { pageContext, pageLabel, triggerQuestion, clearTriggerQuestion } = useAiContext()
+  const pathname = usePathname()
+  const onDataPage = DATA_PATHS.includes(pathname)
 
   const [open, setOpen]         = useState(false)
   const [messages, setMessages] = useState<Message[]>([{ id: "welcome", role: "assistant", content: WELCOME }])
   const [input, setInput]       = useState("")
   const [loading, setLoading]   = useState(false)
+  // Chip question waiting for the current reply to finish
+  const [queued, setQueued]     = useState("")
   const bottomRef               = useRef<HTMLDivElement>(null)
   const inputRef                = useRef<HTMLTextAreaElement>(null)
+  const launcherRef             = useRef<HTMLButtonElement>(null)
+  const restoreFocus            = useRef(false)
   const sessionId               = useRef<string>("")
+  const abortRef                = useRef<AbortController | null>(null)
 
   useEffect(() => {
     sessionId.current = getSessionId()
@@ -76,52 +93,83 @@ export function AiChatWidget() {
   }, [open, messages])
 
   useEffect(() => {
-    if (open) inputRef.current?.focus()
+    if (open) {
+      inputRef.current?.focus()
+    } else if (restoreFocus.current) {
+      restoreFocus.current = false
+      launcherRef.current?.focus()
+    }
   }, [open])
 
-  // Respond to question chips clicked in AiInsightsPanel
+  // Stop a running request when the widget unmounts
+  useEffect(() => () => abortRef.current?.abort(), [])
+
+  // Question chips (AiInsightsPanel, AiSectionQuestions, concern buttons):
+  // take the question, clear it, then queue it. The send happens in the effect
+  // below, so clearing the trigger can't cancel it.
   useEffect(() => {
     if (!triggerQuestion) return
-    setOpen(true)
+    const q = triggerQuestion
     clearTriggerQuestion()
-    // Small delay so panel opens before auto-sending
-    const t = setTimeout(() => sendMessage(triggerQuestion), 200)
-    return () => clearTimeout(t)
+    setOpen(true)
+    setQueued(q)
+  }, [triggerQuestion, clearTriggerQuestion])
+
+  // Send the queued chip question once the previous reply is done
+  useEffect(() => {
+    if (!queued || loading) return
+    const q = queued
+    setQueued("")
+    void sendMessage(q)
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [triggerQuestion])
+  }, [queued, loading])
 
   async function sendMessage(text: string) {
-    if (!text.trim() || loading) return
+    const question = text.trim()
+    if (!question || loading) return
 
-    const userMsg: Message = { id: crypto.randomUUID(), role: "user", content: text.trim() }
+    const userMsg: Message = { id: crypto.randomUUID(), role: "user", content: question }
     setMessages((prev) => [...prev, userMsg])
     setInput("")
     setLoading(true)
+
+    const ctrl = new AbortController()
+    abortRef.current = ctrl
+    const noData = !pageContext
 
     try {
       const res = await fetch("/api/ai-chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          message: text,
+          message: question,
           sessionId: sessionId.current,
           pageContext,
           pageLabel,
         }),
+        signal: ctrl.signal,
       })
 
-      const reply = await res.text()
+      const reply = (await res.text()).trim()
+      if (ctrl.signal.aborted) return
+      const answer: Message = !res.ok
+        ? { id: crypto.randomUUID(), role: "assistant", content: aiErrorText(res.status, reply), error: true, retry: question }
+        : !reply
+          ? { id: crypto.randomUUID(), role: "assistant", content: "AI ไม่ได้ตอบกลับ ลองถามใหม่อีกครั้ง", error: true, retry: question }
+          : { id: crypto.randomUUID(), role: "assistant", content: reply, noData }
+      setMessages((prev) => [...prev, answer])
+    } catch (e: unknown) {
+      // reset() aborted this request: its answer belongs to the old conversation
+      if (ctrl.signal.aborted || (e instanceof DOMException && e.name === "AbortError")) return
       setMessages((prev) => [
         ...prev,
-        { id: crypto.randomUUID(), role: "assistant", content: reply || "(no response)", error: !res.ok },
-      ])
-    } catch {
-      setMessages((prev) => [
-        ...prev,
-        { id: crypto.randomUUID(), role: "assistant", content: "เชื่อมต่อไม่ได้ กรุณาตรวจสอบว่า AI backend กำลังทำงานอยู่", error: true },
+        { id: crypto.randomUUID(), role: "assistant", content: aiErrorText(0), error: true, retry: question },
       ])
     } finally {
-      setLoading(false)
+      if (abortRef.current === ctrl) {
+        abortRef.current = null
+        setLoading(false)
+      }
     }
   }
 
@@ -135,11 +183,29 @@ export function AiChatWidget() {
   }
 
   function reset() {
+    // Drop the reply still on its way: it answers a question from the old chat
+    abortRef.current?.abort()
+    abortRef.current = null
+    setLoading(false)
+    setQueued("")
     // New session ID clears server-side history too
     sessionId.current = crypto.randomUUID()
     sessionStorage.setItem("ai_session_id", sessionId.current)
     setMessages([{ id: "welcome", role: "assistant", content: WELCOME }])
     setInput("")
+    inputRef.current?.focus()
+  }
+
+  function closeChat() {
+    restoreFocus.current = true
+    setOpen(false)
+  }
+
+  function handlePanelKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
+    if (e.key === "Escape") {
+      e.stopPropagation()
+      closeChat()
+    }
   }
 
   const hasContext = Boolean(pageContext)
@@ -149,9 +215,11 @@ export function AiChatWidget() {
       {/* Floating button */}
       {!open && (
         <button
+          ref={launcherRef}
           onClick={() => setOpen(true)}
           className="fixed bottom-5 right-5 z-50 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-600 text-white shadow-lg hover:bg-emerald-700 transition-all hover:scale-105 active:scale-95"
-          aria-label="Open AI Chat"
+          aria-label={hasContext ? `เปิดแชต AI (มีข้อมูล ${pageLabel})` : "เปิดแชต AI"}
+          title="ถาม AI"
         >
           <Bot size={22} />
           {hasContext && (
@@ -163,23 +231,25 @@ export function AiChatWidget() {
       {/* Chat panel */}
       {open && (
         <div
-          className="fixed bottom-5 right-5 z-50 flex w-[380px] flex-col rounded-2xl border border-gray-200 dark:border-white/10 bg-white dark:bg-[#0f1117] shadow-2xl overflow-hidden"
-          style={{ height: "560px" }}
+          role="dialog"
+          aria-label="แชต AI"
+          onKeyDown={handlePanelKeyDown}
+          className="fixed inset-x-3 bottom-3 sm:inset-x-auto sm:right-5 sm:bottom-5 z-50 flex w-auto sm:w-[380px] h-[min(560px,calc(100dvh-1.5rem))] sm:h-[min(560px,calc(100dvh-2.5rem))] flex-col rounded-2xl border border-gray-200 dark:border-white/10 bg-white dark:bg-[#0f1117] shadow-2xl overflow-hidden"
         >
           {/* Header */}
           <div className="flex items-center justify-between px-4 py-3 bg-emerald-600">
             <div className="flex items-center gap-2.5">
               <Bot size={18} className="text-white" />
               <div>
-                <p className="text-[13px] font-semibold text-white leading-tight">MENA AI Assistant</p>
-                <p className="text-[10px] text-emerald-200 leading-tight">qwen2.5:7b · Ask about fleet & costs</p>
+                <p className="text-[13px] font-semibold text-white leading-tight">ผู้ช่วย AI</p>
+                <p className="text-[10px] text-emerald-200 leading-tight">ถามเรื่องรถและค่าใช้จ่าย</p>
               </div>
             </div>
             <div className="flex items-center gap-1">
-              <button onClick={reset} title="New conversation" className="flex h-7 w-7 items-center justify-center rounded-lg text-emerald-100 hover:bg-emerald-500 transition-colors">
+              <button onClick={reset} title="เริ่มแชตใหม่" aria-label="เริ่มแชตใหม่" className="flex h-7 w-7 items-center justify-center rounded-lg text-emerald-100 hover:bg-emerald-500 transition-colors">
                 <RotateCcw size={13} />
               </button>
-              <button onClick={() => setOpen(false)} title="Close" className="flex h-7 w-7 items-center justify-center rounded-lg text-emerald-100 hover:bg-emerald-500 transition-colors">
+              <button onClick={closeChat} title="ปิดแชต (Esc)" aria-label="ปิดแชต" className="flex h-7 w-7 items-center justify-center rounded-lg text-emerald-100 hover:bg-emerald-500 transition-colors">
                 <X size={15} />
               </button>
             </div>
@@ -197,12 +267,13 @@ export function AiChatWidget() {
           )}
 
           {/* Messages */}
-          <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4">
+          <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4" aria-live="polite" aria-busy={loading}>
             {messages.map((msg) => (
               <div key={msg.id} className={`flex gap-2.5 ${msg.role === "user" ? "flex-row-reverse" : ""}`}>
                 {msg.role === "assistant" ? <BotAvatar /> : <UserAvatar />}
+                <div className={`flex max-w-[80%] min-w-0 flex-col gap-1 ${msg.role === "user" ? "items-end" : "items-start"}`}>
                 <div className={`
-                  max-w-[80%] rounded-2xl px-3 py-2 text-[13px] leading-relaxed whitespace-pre-wrap
+                  max-w-full rounded-2xl px-3 py-2 text-[13px] leading-relaxed whitespace-pre-wrap break-words
                   ${msg.role === "user"
                     ? "bg-emerald-600 text-white rounded-tr-sm"
                     : msg.error
@@ -212,11 +283,27 @@ export function AiChatWidget() {
                 `}>
                   {msg.content}
                 </div>
+                {msg.noData && (
+                  <p className="px-1 text-[10px] text-amber-600 dark:text-amber-400">
+                    ไม่มีข้อมูลจากหน้านี้ คำตอบอาจไม่ตรงกับตัวเลขจริง
+                  </p>
+                )}
+                {msg.error && msg.retry && (
+                  <button
+                    onClick={() => sendMessage(msg.retry!)}
+                    disabled={loading}
+                    className="flex items-center gap-1 px-1 text-[11px] font-medium text-red-600 dark:text-red-400 hover:underline disabled:opacity-40 disabled:no-underline"
+                  >
+                    <RotateCcw size={11} />
+                    ลองอีกครั้ง
+                  </button>
+                )}
+                </div>
               </div>
             ))}
 
             {loading && (
-              <div className="flex gap-2.5">
+              <div className="flex gap-2.5" role="status" aria-label="AI กำลังตอบ">
                 <BotAvatar />
                 <div className="rounded-2xl rounded-tl-sm bg-gray-100 dark:bg-white/6 px-3 py-2">
                   <TypingDots />
@@ -229,9 +316,16 @@ export function AiChatWidget() {
 
           {/* Input */}
           <div className="border-t border-gray-200 dark:border-white/8 p-3">
+            {queued && (
+              <p className="mb-2 truncate text-[11px] text-gray-500 dark:text-gray-400">
+                ถามต่อเมื่อ AI ตอบเสร็จ: {queued}
+              </p>
+            )}
             {!hasContext && (
-              <p className="mb-2 text-center text-[11px] text-gray-400 dark:text-gray-500">
-                ค้นหาข้อมูลบนหน้าก่อน แล้วถามได้เลย
+              <p className="mb-2 text-center text-[11px] leading-snug text-gray-400 dark:text-gray-500">
+                {onDataPage
+                  ? "ค้นหาข้อมูลบนหน้านี้ก่อน แล้วถามได้เลย"
+                  : `หน้านี้ยังไม่ส่งข้อมูลให้ AI ใช้ได้ที่หน้า ${DATA_PAGES}`}
               </p>
             )}
             <div className="flex items-end gap-2 rounded-xl border border-gray-200 dark:border-white/10 bg-gray-50 dark:bg-white/4 px-3 py-2">
@@ -241,6 +335,7 @@ export function AiChatWidget() {
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={handleKeyDown}
+                aria-label="พิมพ์คำถามถึง AI"
                 placeholder={hasContext ? `ถามเกี่ยวกับ ${pageLabel}...` : "ถามเกี่ยวกับข้อมูลฝูงรถ..."}
                 disabled={loading}
                 className="flex-1 resize-none bg-transparent text-[13px] text-gray-800 dark:text-gray-100 placeholder-gray-400 outline-none leading-relaxed max-h-[100px] disabled:opacity-50"
@@ -249,6 +344,8 @@ export function AiChatWidget() {
               <button
                 onClick={send}
                 disabled={!input.trim() || loading}
+                aria-label="ส่งข้อความ"
+                title="ส่ง"
                 className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               >
                 {loading ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
