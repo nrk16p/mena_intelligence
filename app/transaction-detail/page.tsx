@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useCallback, useEffect, useMemo, useState } from "react"
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react"
 import { useSetAiContext } from "@/lib/ai-context"
 import { AiSectionQuestions } from "@/components/ai-analysis-panel"
 import {
@@ -39,10 +39,59 @@ type PlateDetailRow = {
   lines:       DetailLine[]
 }
 
-// ── Cost Group mapping ────────────────────────────────────────────────────────
+// อู่นอก = คัน-เดือนที่มีรายการ "ค่าแรง" — the side belongs to the whole
+// plate-month row (same rule as /cost-report), so it is worked out from the
+// unfiltered lines before any Cost Group chip drops the labour line.
+type ViewRow = PlateDetailRow & { isOutside: boolean }
 
+type LoadedRange = { start: string; end: string; warehouses: string[] }
+
+// Pivot first column stays put while the months scroll
+const STICKY_COL = "sticky left-0 z-10 bg-white dark:bg-[#1a1d27]"
+
+// Main table rows per page (month / cost-group / plate / line rows together)
+const TABLE_PAGE_SIZE = 150
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
+
+type PivotEntry = { cost: number; records: number }
+type PivotCell  = { nai: PivotEntry; nok: PivotEntry }
+const zeroPivot = (): PivotCell => ({ nai: { cost: 0, records: 0 }, nok: { cost: 0, records: 0 } })
+const addEntry  = (target: PivotCell, side: "nai" | "nok", cost: number, records: number) => {
+  target[side].cost    += cost
+  target[side].records += records
+}
+
+const TH_MONTHS_SHORT = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."]
+
+/** "2026-12" → "ธ.ค. 69" (Thai short month + Buddhist year) */
+function fmtMonthTh(ym: string) {
+  const [y, m] = (ym || "").split("-").map(Number)
+  if (!y || !m || m < 1 || m > 12) return ym || "—"
+  return `${TH_MONTHS_SHORT[m - 1]} ${String(y + 543).slice(-2)}`
+}
+
+/** "2026-12" → months since year 0, for adjacency checks */
+function monthIndex(ym: string) {
+  const [y, m] = (ym || "").split("-").map(Number)
+  return y * 12 + (m - 1)
+}
+
+const NAI_BADGE = "bg-sky-100 text-sky-600 dark:bg-sky-900/40 dark:text-sky-300"
+const NOK_BADGE = "bg-orange-100 text-orange-600 dark:bg-orange-900/40 dark:text-orange-300"
+
+function isOutsideRow(r: PlateDetailRow) {
+  return (r.lines || []).some((l) => (l.ชื่อสินค้า || "").includes("ค่าแรง"))
+}
+
+/** Bar/label value: 1.2M / 523K / 523 — never raw decimals */
+function fmtChartValue(v: unknown) {
+  const n = Number(v)
+  if (!Number.isFinite(n) || n <= 0) return ""
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
+  if (n >= 1_000)     return `${(n / 1_000).toFixed(0)}K`
+  return Math.round(n).toLocaleString()
+}
 
 function formatShort(v: number) {
   const abs  = Math.abs(v)
@@ -64,34 +113,13 @@ function nowYM() {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`
 }
 
-// ── Password ──────────────────────────────────────────────────────────────────
-
-const COST_PASSWORD    = "savecost15percent"
-const COST_SESSION_KEY = "cost_authed"
-
 // ── Page ──────────────────────────────────────────────────────────────────────
+// Access is checked server-side in layout.tsx ("ops" permission group).
 
 export default function TransactionDetailPage() {
   const todayYM   = nowYM()
   const todayYear = todayYM.split("-")[0]
   const setAiContext = useSetAiContext()
-
-  // ── Password gate ─────────────────────────────────────────────────────────
-  const [authed, setAuthed]   = useState(true)
-  const [pwInput, setPwInput] = useState("")
-  const [pwError, setPwError] = useState(false)
-
-  function submitPassword(e: React.FormEvent) {
-    e.preventDefault()
-    if (pwInput === COST_PASSWORD) {
-      sessionStorage.setItem(COST_SESSION_KEY, "1")
-      setAuthed(true)
-      setPwError(false)
-    } else {
-      setPwError(true)
-      setPwInput("")
-    }
-  }
 
   // ── Filter state ──────────────────────────────────────────────────────────
   const [startMonth, setStartMonth]     = useState(`${todayYear}-01`)
@@ -107,99 +135,151 @@ export default function TransactionDetailPage() {
   const [showPivotBreakdown, setShowPivotBreakdown]   = useState(false)
   const [showCompareBreakdown, setShowCompareBreakdown] = useState(false)
   const [expandedPivotGroups, setExpandedPivotGroups] = useState<Set<string>>(new Set())
+  // Pivot columns: "all" = one column per month (fits a laptop without sideways
+  // scroll), "split" = อู่ใน + อู่นอก per month, or one side only.
+  const [pivotMode, setPivotMode] = useState<"all" | "split" | "nai" | "nok">("all")
 
   // ── Data state ────────────────────────────────────────────────────────────
   const [detailData, setDetailData]   = useState<PlateDetailRow[]>([])
   const [loading, setLoading]         = useState(false)
   const [error, setError]             = useState("")
   const [hasLoaded, setHasLoaded]     = useState(false)
+  // Range + warehouses the data on screen was actually loaded with
+  const [loadedRange, setLoadedRange] = useState<LoadedRange | null>(null)
+  const [warehouseError, setWarehouseError] = useState(false)
+  const [tablePage, setTablePage]     = useState(0)
 
   // ── Expanded state ────────────────────────────────────────────────────────
   const [expandedMonths, setExpandedMonths]         = useState<Set<string>>(new Set())
   const [expandedCostGroups, setExpandedCostGroups] = useState<Set<string>>(new Set())
   const [expandedPlates, setExpandedPlates]         = useState<Set<string>>(new Set())
   const [expandedCompareGroups, setExpandedCompareGroups] = useState<Set<string>>(new Set())
+  // While a search is active, months/cost groups open by default; this set
+  // holds the ones the user closed again. Cleared when the search changes.
+  const [collapsedWhileSearch, setCollapsedWhileSearch] = useState<Set<string>>(new Set())
 
-  // ── Available warehouses from loaded data ─────────────────────────────────
-  const availableWarehouses = useMemo<string[]>(() => {
-    const s = new Set<string>()
-    detailData.forEach((r) => {
-      // wd field acts as warehouse indicator in detail data
-      if (r.wd) s.add(r.wd)
-    })
-    return Array.from(s).sort()
-  }, [detailData])
+  // ── Month range check ─────────────────────────────────────────────────────
+  const rangeError = !startMonth || !endMonth
+    ? "เลือกเดือนเริ่มและเดือนสิ้นสุดก่อน"
+    : startMonth > endMonth
+      ? "เดือนเริ่มต้องไม่เกินเดือนสิ้นสุด"
+      : ""
 
   // ── Load data ─────────────────────────────────────────────────────────────
+  const loadSeq = useRef(0)
   const loadDetail = useCallback(async () => {
+    if (!startMonth || !endMonth || startMonth > endMonth) return
+    const seq = ++loadSeq.current
+    const warehouses = Array.from(selectedWarehouses).sort()
     setLoading(true)
     setError("")
     setDetailData([])
     setExpandedMonths(new Set())
     setExpandedCostGroups(new Set())
     setExpandedPlates(new Set())
+    setCollapsedWhileSearch(new Set())
     setSelectedCostGroups(new Set())
+    setTablePage(0)
     try {
       const params = new URLSearchParams({ start: startMonth, end: endMonth })
-      if (selectedWarehouses.size > 0)
-        params.set("warehouse", Array.from(selectedWarehouses).join(","))
+      if (warehouses.length > 0) params.set("warehouse", warehouses.join(","))
       const r = await fetch(`/api/cost/detail?${params}`, { cache: "no-store" })
-      const j = await r.json()
-      if (j.success) {
-        setDetailData(j.data || [])
+      const isJson = (r.headers.get("content-type") || "").includes("application/json")
+      const j = isJson ? await r.json().catch(() => null) : null
+      if (seq !== loadSeq.current) return
+      if (r.ok && j?.success) {
+        setDetailData(Array.isArray(j.data) ? j.data : [])
+        setLoadedRange({ start: startMonth, end: endMonth, warehouses })
         setHasLoaded(true)
       } else {
-        setError(j.error || "Failed to load")
+        setHasLoaded(false)
+        setLoadedRange(null)
+        setError(`โหลดข้อมูลไม่สำเร็จ (${r.status}) ลองกดโหลดใหม่อีกครั้ง`)
       }
-    } catch (e: any) {
-      setError(e.message || "Network error")
+    } catch {
+      if (seq !== loadSeq.current) return
+      setHasLoaded(false)
+      setLoadedRange(null)
+      setError("ต่อเซิร์ฟเวอร์ไม่ได้ เช็กอินเทอร์เน็ตแล้วกดโหลดใหม่")
     } finally {
-      setLoading(false)
+      if (seq === loadSeq.current) setLoading(false)
     }
   }, [startMonth, endMonth, selectedWarehouses])
 
+  // Load the default range once on first visit
+  const didAutoLoad = useRef(false)
+  useEffect(() => {
+    if (didAutoLoad.current) return
+    didAutoLoad.current = true
+    void loadDetail()
+  }, [loadDetail])
+
+  // Inputs changed since the last load → data on screen is for the old range
+  const isStale = !!loadedRange && (
+    loadedRange.start !== startMonth ||
+    loadedRange.end !== endMonth ||
+    loadedRange.warehouses.join(",") !== Array.from(selectedWarehouses).sort().join(",")
+  )
+
   // ── Fetch warehouse options ───────────────────────────────────────────────
   useEffect(() => {
-    async function fetchWarehouses() {
+    if (!startMonth || !endMonth || startMonth > endMonth) return
+    const ctrl = new AbortController()
+    // Debounce: the month input fires on every step while typing
+    const timer = setTimeout(async () => {
       try {
         const r = await fetch(
           `/api/cost/summary?start=${startMonth}&end=${endMonth}&group_by=${encodeURIComponent("จุดประสงค์ในการเบิก")}`,
-          { cache: "no-store" }
+          { cache: "no-store", signal: ctrl.signal }
         )
-        const j = await r.json()
-        if (j.success) {
-          const whs = Array.from(
-            new Set((j.data || []).map((row: any) => row.warehouse).filter(Boolean))
-          ) as string[]
-          setWarehouseOptions(whs.sort())
-        }
-      } catch {}
-    }
-    fetchWarehouses()
+        const j = r.ok ? await r.json() : null
+        if (ctrl.signal.aborted) return
+        if (!j?.success) { setWarehouseError(true); return }
+        const whs = (Array.from(
+          new Set((j.data || []).map((row: { warehouse?: string }) => row.warehouse).filter(Boolean))
+        ) as string[]).sort()
+        setWarehouseError(false)
+        setWarehouseOptions(whs)
+        // Drop picks that are no longer in the list, so a hidden chip can't
+        // keep filtering the next load
+        setSelectedWarehouses((prev) => {
+          const kept = Array.from(prev).filter((w) => whs.includes(w))
+          return kept.length === prev.size ? prev : new Set(kept)
+        })
+      } catch {
+        if (!ctrl.signal.aborted) setWarehouseError(true)
+      }
+    }, 300)
+    return () => { clearTimeout(timer); ctrl.abort() }
   }, [startMonth, endMonth])
 
+  // ── Search (deferred so typing stays smooth) ──────────────────────────────
+  const deferredFilter = useDeferredValue(detailFilter)
+  const searchQuery    = deferredFilter.toLowerCase().trim()
+  // 1 character matches most plates — only auto-open groups from 2 characters
+  const isFiltering    = searchQuery.length >= 2
+
   // ── Toggle helpers ────────────────────────────────────────────────────────
-  function toggleMonth(key: string) {
-    setExpandedMonths((prev) => {
+  function toggleIn(setter: React.Dispatch<React.SetStateAction<Set<string>>>, key: string) {
+    setter((prev) => {
       const next = new Set(prev)
       if (next.has(key)) next.delete(key); else next.add(key)
       return next
     })
+  }
+  function toggleMonth(key: string) {
+    toggleIn(isFiltering ? setCollapsedWhileSearch : setExpandedMonths, isFiltering ? `m|${key}` : key)
   }
   function toggleCostGroup(key: string) {
-    setExpandedCostGroups((prev) => {
-      const next = new Set(prev)
-      if (next.has(key)) next.delete(key); else next.add(key)
-      return next
-    })
+    toggleIn(isFiltering ? setCollapsedWhileSearch : setExpandedCostGroups, isFiltering ? `c|${key}` : key)
   }
   function togglePlate(key: string) {
-    setExpandedPlates((prev) => {
-      const next = new Set(prev)
-      if (next.has(key)) next.delete(key); else next.add(key)
-      return next
-    })
+    toggleIn(setExpandedPlates, key)
   }
+  const isMonthOpen = (key: string) =>
+    isFiltering ? !collapsedWhileSearch.has(`m|${key}`) : expandedMonths.has(key)
+  const isCostGroupOpen = (key: string) =>
+    isFiltering ? !collapsedWhileSearch.has(`c|${key}`) : expandedCostGroups.has(key)
 
   // ── Available cost groups from loaded data ────────────────────────────────
   const availableCostGroups = useMemo(() => {
@@ -209,19 +289,20 @@ export default function TransactionDetailPage() {
   }, [detailData])
 
   // ── Cost-group filtered data (line-level filter, recalc plate_total) ──────
-  const cgFilteredData = useMemo((): PlateDetailRow[] => {
-    if (selectedCostGroups.size === 0) return detailData
+  // isOutside is decided from the full row first (see ViewRow).
+  const cgFilteredData = useMemo((): ViewRow[] => {
     return detailData.flatMap(r => {
+      const isOutside = isOutsideRow(r)
+      if (selectedCostGroups.size === 0) return [{ ...r, isOutside }]
       const lines = (r.lines || []).filter(l => selectedCostGroups.has(getCostGroup(l.จุดประสงค์ || "")))
       if (lines.length === 0) return []
-      return [{ ...r, lines, plate_total: lines.reduce((s, l) => s + l.cost, 0) }]
+      return [{ ...r, isOutside, lines, plate_total: lines.reduce((s, l) => s + l.cost, 0) }]
     })
   }, [detailData, selectedCostGroups])
 
   // ── Table data computation ────────────────────────────────────────────────
   const { flat, totalCost, totalPlates, totalRecords } = useMemo(() => {
-    const q           = detailFilter.toLowerCase().trim()
-    const isFiltering = !!q
+    const q = searchQuery
 
     const filtered = cgFilteredData.filter((r) => {
       if (q) {
@@ -229,11 +310,8 @@ export default function TransactionDetailPage() {
         const wdOk    = (r.wd    || "").toLowerCase().includes(q)
         if (!plateOk && !wdOk) return false
       }
-      if (workshopFilter !== "all") {
-        const hasOutside = (r.lines || []).some(l => (l.ชื่อสินค้า || "").includes("ค่าแรง"))
-        if (workshopFilter === "อู่นอก" && !hasOutside) return false
-        if (workshopFilter === "อู่ใน"  &&  hasOutside) return false
-      }
+      if (workshopFilter === "อู่นอก" && !r.isOutside) return false
+      if (workshopFilter === "อู่ใน"  &&  r.isOutside) return false
       return true
     })
 
@@ -249,7 +327,7 @@ export default function TransactionDetailPage() {
     const hierarchy = new Map<string, Map<string, CgData>>()
 
     filtered.forEach((plateRow) => {
-      const plateIsOutside = (plateRow.lines || []).some(l => (l.ชื่อสินค้า || "").includes("ค่าแรง"))
+      const plateIsOutside = plateRow.isOutside
       if (!hierarchy.has(plateRow.month_year)) hierarchy.set(plateRow.month_year, new Map())
       const mMap = hierarchy.get(plateRow.month_year)!
       ;(plateRow.lines || []).forEach((line) => {
@@ -286,12 +364,14 @@ export default function TransactionDetailPage() {
 
       flat.push({ kind: "month", month_year, plateCount: mPlates.size, totalCost: mTotal, totalRecords: mRecords })
 
-      if (isFiltering || expandedMonths.has(month_year)) {
+      const monthOpen = isFiltering ? !collapsedWhileSearch.has(`m|${month_year}`) : expandedMonths.has(month_year)
+      if (monthOpen) {
         Array.from(mMap.values()).sort((a, b) => cgSort(a.costGroup, b.costGroup)).forEach((cgData) => {
           const cgKey = `${month_year}|${cgData.costGroup}`
           flat.push({ kind: "costgroup", cgKey, costGroup: cgData.costGroup, plateCount: cgData.plates.size, totalCost: cgData.totalCost })
 
-          if (isFiltering || expandedCostGroups.has(cgKey)) {
+          const cgOpen = isFiltering ? !collapsedWhileSearch.has(`c|${cgKey}`) : expandedCostGroups.has(cgKey)
+          if (cgOpen) {
             Array.from(cgData.plates.entries()).sort((a, b) => b[1].subtotal - a[1].subtotal).forEach(([plate, pd]) => {
               const groupKey = `${cgKey}|${plate}`
               flat.push({ kind: "plate", groupKey, plate, wd: pd.wd, lines: pd.lines, subtotal: pd.subtotal, isOutside: pd.isOutside })
@@ -309,7 +389,33 @@ export default function TransactionDetailPage() {
     const totalRecords = filtered.reduce((s, r) => s + (r.lines || []).reduce((ss, l) => ss + l.records, 0), 0)
 
     return { flat, totalCost, totalPlates, totalRecords }
-  }, [cgFilteredData, detailFilter, workshopFilter, expandedMonths, expandedCostGroups, expandedPlates])
+  }, [cgFilteredData, searchQuery, isFiltering, workshopFilter, expandedMonths, expandedCostGroups, expandedPlates, collapsedWhileSearch])
+
+  // ── Main table paging ─────────────────────────────────────────────────────
+  // A page that starts mid-month repeats its month / cost-group header rows so
+  // every page still shows which month and group the plates belong to.
+  const tablePageCount = Math.max(1, Math.ceil(flat.length / TABLE_PAGE_SIZE))
+  const safeTablePage  = Math.min(tablePage, tablePageCount - 1)
+  const pagedFlat = useMemo(() => {
+    const start = safeTablePage * TABLE_PAGE_SIZE
+    const slice = flat.slice(start, start + TABLE_PAGE_SIZE)
+    if (start === 0 || slice.length === 0) return slice
+    let lastMonth: (typeof flat)[number] | null = null
+    let lastCg: (typeof flat)[number] | null = null
+    let lastPlate: (typeof flat)[number] | null = null
+    for (let i = start - 1; i >= 0 && !lastMonth; i--) {
+      const row = flat[i]
+      if (row.kind === "plate" && !lastPlate && !lastCg) lastPlate = row
+      if (row.kind === "costgroup" && !lastCg) lastCg = row
+      if (row.kind === "month") lastMonth = row
+    }
+    const head: typeof flat = []
+    if (slice[0].kind !== "month" && lastMonth) head.push(lastMonth)
+    if ((slice[0].kind === "plate" || slice[0].kind === "line") && lastCg) head.push(lastCg)
+    // A page that starts inside an open plate also repeats that plate's row
+    if (slice[0].kind === "line" && lastPlate) head.push(lastPlate)
+    return [...head, ...slice]
+  }, [flat, safeTablePage])
 
   // ── Chart data: อู่ใน vs อู่นอก by month ────────────────────────────────
   const chartData = useMemo(() => {
@@ -323,7 +429,7 @@ export default function TransactionDetailPage() {
       if (!map.has(r.month_year))
         map.set(r.month_year, { month: r.month_year, auNai: 0, auNok: 0, _naiPlates: new Set(), _nokPlates: new Set() })
       const entry     = map.get(r.month_year)!
-      const isOutside = (r.lines || []).some(l => (l.ชื่อสินค้า || "").includes("ค่าแรง"))
+      const isOutside = r.isOutside
       if (isOutside) { entry.auNok += r.plate_total; entry._nokPlates.add(r.plate) }
       else           { entry.auNai += r.plate_total; entry._naiPlates.add(r.plate) }
     })
@@ -347,7 +453,7 @@ export default function TransactionDetailPage() {
     let naiCost = 0, nokCost = 0
     const naiPlates = new Set<string>(), nokPlates = new Set<string>()
     cgFilteredData.forEach((r) => {
-      const isOutside = (r.lines || []).some(l => (l.ชื่อสินค้า || "").includes("ค่าแรง"))
+      const isOutside = r.isOutside
       if (isOutside) { nokCost += r.plate_total; nokPlates.add(r.plate) }
       else           { naiCost += r.plate_total; naiPlates.add(r.plate) }
     })
@@ -375,7 +481,7 @@ export default function TransactionDetailPage() {
     const nokMap = new Map<string, Side>()
 
     cgFilteredData.forEach((plateRow) => {
-      const isOutside = (plateRow.lines || []).some(l => (l.ชื่อสินค้า || "").includes("ค่าแรง"))
+      const isOutside = plateRow.isOutside
       ;(plateRow.lines || []).forEach((line) => {
         if ((line.ชื่อสินค้า || "").includes("ค่าแรง")) return // skip labor lines
         const key = (line.รหัสสินค้า || line.ชื่อสินค้า || "").trim()
@@ -414,13 +520,6 @@ export default function TransactionDetailPage() {
   }, [cgFilteredData])
 
   // ── Pivot: Cost Group → กลุ่มสินค้า × month, split อู่ใน | อู่นอก ────────
-  type PivotEntry = { cost: number; records: number }
-  type PivotCell  = { nai: PivotEntry; nok: PivotEntry }
-  const zeroPivot = (): PivotCell => ({ nai: { cost: 0, records: 0 }, nok: { cost: 0, records: 0 } })
-  const addEntry  = (target: PivotCell, side: "nai" | "nok", cost: number, records: number) => {
-    target[side].cost    += cost
-    target[side].records += records
-  }
 
   const { pivotMonths, pivotTree, pivotColTotal } = useMemo(() => {
     const monthSet = new Set<string>()
@@ -432,7 +531,7 @@ export default function TransactionDetailPage() {
     const colTotal = new Map<string, PivotCell>()
 
     cgFilteredData.forEach((r) => {
-      const isOutside = (r.lines || []).some(l => (l.ชื่อสินค้า || "").includes("ค่าแรง"))
+      const isOutside = r.isOutside
       const side: "nai" | "nok" = isOutside ? "nok" : "nai"
       monthSet.add(r.month_year)
       ;(r.lines || []).forEach((line) => {
@@ -476,20 +575,40 @@ export default function TransactionDetailPage() {
 
   // ── Push rich context to global AI chat widget ───────────────────────────
   useEffect(() => {
-    if (!cgFilteredData.length) return
+    if (loading) return
+    // Describe the range that was actually loaded, not the inputs being edited
+    if (!loadedRange) {
+      setAiContext(
+        error ? `Transaction Detail: data failed to load (${error}). No numbers are available.` : "",
+        error ? "ค้นหารายการเบิก" : "",
+      )
+      return
+    }
+    const period = `${loadedRange.start}→${loadedRange.end}`
+    const whLine = loadedRange.warehouses.length > 0
+      ? [`  Warehouses (คลังสินค้า): ${loadedRange.warehouses.join(", ")}`]
+      : []
+    const label  = `ค้นหารายการเบิก ${fmtMonthTh(loadedRange.start)}–${fmtMonthTh(loadedRange.end)}`
+    if (!cgFilteredData.length) {
+      setAiContext(
+        [`=== Transaction Detail ===`, `No withdrawal records for period ${period}.`, ...whLine,
+          ...(selectedCostGroups.size > 0 ? [`  Cost groups: ${Array.from(selectedCostGroups).join(", ")}`] : [])].join("\n"),
+        label,
+      )
+      return
+    }
     const fmt = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 0 })
     const pct = (a: number, total: number) => total > 0 ? ((a / total) * 100).toFixed(1) + "%" : "N/A"
 
     const viewData = workshopFilter === "all"
       ? cgFilteredData
       : cgFilteredData.filter((r) => {
-          const hasOutside = (r.lines || []).some(l => (l.ชื่อสินค้า || "").includes("ค่าแรง"))
+          const hasOutside = r.isOutside
           return workshopFilter === "อู่นอก" ? hasOutside : !hasOutside
         })
 
     const totalCostAll = viewData.reduce((s, r) => s + r.plate_total, 0)
     const allPlates    = new Set(viewData.map(r => r.plate))
-    const allWDs       = new Set(viewData.map(r => r.wd))
 
     const lines: string[] = [
       `=== Transaction Detail — Senior DA Context ===`,
@@ -501,14 +620,16 @@ export default function TransactionDetailPage() {
       `- CM: Corrective Maintenance (breakdown repair, reactive — cost driver to reduce)`,
       `- T: Tire costs | AC: Accident/collision repair | Tools: Tools & consumables`,
       `- plate_total: All maintenance cost for one truck in the filtered period`,
+      `- เลขรถ: the company truck number of a plate (one truck, not a depot)`,
       ``,
-      `FILTERS ACTIVE: period ${startMonth}→${endMonth}`,
+      `FILTERS ACTIVE: period ${period}`,
+      ...whLine,
       ...(selectedCostGroups.size > 0 ? [`  Cost groups: ${Array.from(selectedCostGroups).join(", ")}`] : []),
       ...(workshopFilter !== "all"     ? [`  Workshop type: ${workshopFilter} only`] : []),
       ``,
       `=== OVERVIEW ===`,
       `Total cost: ${fmt(totalCostAll)} THB`,
-      `Trucks: ${allPlates.size} | Depots (WDs): ${allWDs.size}`,
+      `Trucks: ${allPlates.size}`,
       `Avg cost/truck: ${allPlates.size > 0 ? fmt(totalCostAll / allPlates.size) : "N/A"} THB`,
     ]
 
@@ -516,7 +637,7 @@ export default function TransactionDetailPage() {
     let naiTotal = 0, nokTotal = 0
     const naiSet = new Set<string>(), nokSet = new Set<string>()
     viewData.forEach(r => {
-      const isOut = (r.lines || []).some(l => (l.ชื่อสินค้า || "").includes("ค่าแรง"))
+      const isOut = r.isOutside
       if (isOut) { nokTotal += r.plate_total; nokSet.add(r.plate) }
       else        { naiTotal += r.plate_total; naiSet.add(r.plate) }
     })
@@ -556,21 +677,6 @@ export default function TransactionDetailPage() {
         .forEach(([m, v]) => lines.push(`  ${m}: ${fmt(v)} THB`))
     }
 
-    // Top WDs by cost
-    const wdMap = new Map<string, { cost: number; plates: Set<string> }>()
-    viewData.forEach(r => {
-      if (!wdMap.has(r.wd)) wdMap.set(r.wd, { cost: 0, plates: new Set() })
-      const e = wdMap.get(r.wd)!
-      e.cost += r.plate_total; e.plates.add(r.plate)
-    })
-    if (wdMap.size > 0) {
-      lines.push(``, `=== TOP DEPOTS (WD) BY COST ===`)
-      Array.from(wdMap.entries())
-        .sort((a, b) => b[1].cost - a[1].cost)
-        .slice(0, 8)
-        .forEach(([wd, v]) => lines.push(`  ${wd}: ${fmt(v.cost)} THB | ${v.plates.size} trucks | avg ${fmt(v.cost / v.plates.size)} THB`))
-    }
-
     // Top 15 trucks by cost
     const plateTotals = new Map<string, { wd: string; total: number }>()
     viewData.forEach(r => {
@@ -584,7 +690,7 @@ export default function TransactionDetailPage() {
       .slice(0, 15)
       .forEach(([plate, v]) => {
         const ratio = avgPerTruck > 0 ? (v.total / avgPerTruck).toFixed(1) : "N/A"
-        lines.push(`  ${plate} (WD:${v.wd}): ${fmt(v.total)} THB [${ratio}x avg]`)
+        lines.push(`  ${plate}${v.wd ? ` (เลขรถ ${v.wd})` : ""}: ${fmt(v.total)} THB [${ratio}x avg]`)
       })
 
     // Top items where อู่นอก is most expensive vs อู่ใน (from compareData)
@@ -606,41 +712,18 @@ export default function TransactionDetailPage() {
       )
     }
 
-    setAiContext(lines.join("\n"), `Transaction Detail ${startMonth}–${endMonth}`)
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cgFilteredData, compareData, workshopFilter, selectedCostGroups, startMonth, endMonth, setAiContext])
+    setAiContext(lines.join("\n"), label)
+  }, [cgFilteredData, compareData, workshopFilter, selectedCostGroups, loadedRange, loading, error, setAiContext])
 
-  // ── Password gate UI ──────────────────────────────────────────────────────
-  if (!authed) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-gray-50 dark:bg-[#0f1117]">
-        <form onSubmit={submitPassword} className="w-80 rounded-2xl border border-gray-200 dark:border-white/10 bg-white dark:bg-[#1a1d27] p-8 shadow-sm">
-          <p className="mb-1 text-sm font-semibold text-gray-900 dark:text-white">Transaction Detail</p>
-          <p className="mb-5 text-xs text-gray-400">Enter password to access</p>
-          <input
-            type="password"
-            value={pwInput}
-            onChange={(e) => setPwInput(e.target.value)}
-            placeholder="Password"
-            autoFocus
-            className="mb-3 w-full rounded-xl border border-gray-200 dark:border-white/10 bg-transparent px-4 py-2.5 text-sm outline-none focus:border-gray-400 dark:text-white"
-          />
-          {pwError && <p className="mb-3 text-xs text-red-500">Incorrect password</p>}
-          <button type="submit" className="w-full rounded-xl bg-gray-900 dark:bg-white py-2.5 text-sm font-semibold text-white dark:text-gray-900 hover:opacity-90 transition">
-            Unlock
-          </button>
-        </form>
-      </div>
-    )
-  }
+  const showData = hasLoaded && !loading && !error
 
   // ── Main UI ───────────────────────────────────────────────────────────────
   return (
     <div className="flex flex-col gap-4 p-6">
       {/* Header */}
       <div>
-        <h1 className="text-lg font-bold text-gray-900 dark:text-white">Transaction Detail</h1>
-        <p className="text-xs text-gray-400 mt-0.5">All Plates by Month — Month → Cost Group → Plate → Line</p>
+        <h1 className="text-lg font-bold text-gray-900 dark:text-white">ค้นหารายการเบิก</h1>
+        <p className="text-xs text-gray-400 mt-0.5">ค่าซ่อมทุกคันรายเดือน — เดือน → Cost Group → ทะเบียน → รายการ</p>
       </div>
 
       {/* Filter bar */}
@@ -648,37 +731,43 @@ export default function TransactionDetailPage() {
         <div className="flex flex-wrap items-end gap-3">
           {/* Date range */}
           <div className="flex flex-col gap-1">
-            <label className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">Start</label>
+            <label htmlFor="td-start" className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">เดือนเริ่ม</label>
             <input
+              id="td-start"
               type="month"
               value={startMonth}
               onChange={(e) => setStartMonth(e.target.value)}
-              className="rounded-xl border border-gray-200 dark:border-white/10 bg-transparent px-3 py-1.5 text-xs dark:text-white outline-none focus:border-gray-400"
+              aria-invalid={!!rangeError}
+              className={`rounded-xl border bg-transparent px-3 py-1.5 text-xs dark:text-white outline-none focus:border-gray-400 ${rangeError ? "border-red-300 dark:border-red-800" : "border-gray-200 dark:border-white/10"}`}
             />
           </div>
           <div className="flex flex-col gap-1">
-            <label className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">End</label>
+            <label htmlFor="td-end" className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">เดือนสิ้นสุด</label>
             <input
+              id="td-end"
               type="month"
               value={endMonth}
               onChange={(e) => setEndMonth(e.target.value)}
-              className="rounded-xl border border-gray-200 dark:border-white/10 bg-transparent px-3 py-1.5 text-xs dark:text-white outline-none focus:border-gray-400"
+              aria-invalid={!!rangeError}
+              className={`rounded-xl border bg-transparent px-3 py-1.5 text-xs dark:text-white outline-none focus:border-gray-400 ${rangeError ? "border-red-300 dark:border-red-800" : "border-gray-200 dark:border-white/10"}`}
             />
           </div>
 
           {/* อู่ filter */}
           <div className="flex flex-col gap-1">
-            <label className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">Workshop</label>
-            <div className="flex rounded-xl border border-gray-200 dark:border-white/10 overflow-hidden text-[11px] font-semibold">
+            <span id="td-workshop" className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">อู่</span>
+            <div role="group" aria-labelledby="td-workshop" className="flex rounded-xl border border-gray-200 dark:border-white/10 overflow-hidden text-[11px] font-semibold">
               {(["all", "อู่ใน", "อู่นอก"] as const).map((v) => (
                 <button
                   key={v}
-                  onClick={() => setWorkshopFilter(v)}
+                  type="button"
+                  aria-pressed={workshopFilter === v}
+                  onClick={() => { setWorkshopFilter(v); setTablePage(0) }}
                   className={`px-3 py-1.5 transition border-r last:border-r-0 border-gray-200 dark:border-white/10 ${
                     workshopFilter === v
                       ? v === "อู่นอก" ? "bg-orange-500 text-white"
                       : v === "อู่ใน"  ? "bg-sky-500 text-white"
-                      : "bg-gray-900 text-white"
+                      : "bg-gray-900 text-white dark:bg-white dark:text-gray-900"
                       : "bg-white dark:bg-transparent text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-white/5"
                   }`}
                 >
@@ -688,37 +777,62 @@ export default function TransactionDetailPage() {
             </div>
           </div>
 
-          {/* Plate / WD filter */}
+          {/* Plate / เลขรถ filter */}
           <div className="flex flex-col gap-1 flex-1 min-w-[180px]">
-            <label className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">Filter Plate / WD</label>
+            <label htmlFor="td-search" className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">ค้นหาทะเบียน / เลขรถ</label>
             <input
+              id="td-search"
               type="text"
               value={detailFilter}
-              onChange={(e) => setDetailFilter(e.target.value)}
-              placeholder="ค้นหาทะเบียน หรือ WD…"
+              onChange={(e) => { setDetailFilter(e.target.value); setCollapsedWhileSearch(new Set()); setTablePage(0) }}
+              placeholder="พิมพ์ทะเบียน หรือเลขรถ…"
               className="rounded-xl border border-gray-200 dark:border-white/10 bg-transparent px-3 py-1.5 text-xs dark:text-white outline-none focus:border-gray-400 placeholder:text-gray-300 dark:placeholder:text-gray-600"
             />
           </div>
 
           {/* Load button */}
           <button
+            type="button"
             onClick={loadDetail}
-            disabled={loading}
-            className="rounded-xl bg-gray-900 dark:bg-white px-5 py-1.5 text-xs font-semibold text-white dark:text-gray-900 hover:opacity-80 disabled:opacity-40 transition"
+            disabled={loading || !!rangeError}
+            className={`rounded-xl px-5 py-1.5 text-xs font-semibold transition disabled:opacity-40 ${
+              isStale
+                ? "bg-amber-500 text-white hover:bg-amber-600 ring-2 ring-amber-300 dark:ring-amber-700"
+                : "bg-gray-900 dark:bg-white text-white dark:text-gray-900 hover:opacity-80"
+            }`}
           >
-            {loading ? "Loading…" : hasLoaded ? "Reload" : "Load Data"}
+            {loading ? "กำลังโหลด…" : hasLoaded ? "โหลดใหม่" : "โหลดข้อมูล"}
           </button>
         </div>
 
+        {/* Range check / stale hint / loaded range */}
+        {rangeError ? (
+          <p role="alert" className="mt-2 text-[11px] font-medium text-red-600 dark:text-red-400">{rangeError}</p>
+        ) : isStale && !loading ? (
+          <p className="mt-2 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+            เปลี่ยนช่วงเดือนหรือคลังแล้ว กดโหลดใหม่เพื่อใช้ช่วงนี้ — ตัวเลขด้านล่างยังเป็นของ {fmtMonthTh(loadedRange!.start)}–{fmtMonthTh(loadedRange!.end)}
+          </p>
+        ) : loadedRange && !loading ? (
+          <p className="mt-2 text-[11px] text-gray-400">
+            ข้อมูลช่วง {fmtMonthTh(loadedRange.start)}–{fmtMonthTh(loadedRange.end)}
+            {loadedRange.warehouses.length > 0 && <> · คลัง {loadedRange.warehouses.join(", ")}</>}
+          </p>
+        ) : null}
+
         {/* คลังสินค้า chips */}
-        {warehouseOptions.length > 0 && (
+        {(warehouseOptions.length > 0 || warehouseError) && (
           <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-gray-100 dark:border-white/8 pt-3">
             <span className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">คลังสินค้า</span>
+            {warehouseError && (
+              <span className="text-[11px] text-red-500 dark:text-red-400">โหลดรายชื่อคลังไม่สำเร็จ ลองเปลี่ยนเดือนหรือรีเฟรชหน้า</span>
+            )}
             {warehouseOptions.map((wh) => {
               const active = selectedWarehouses.has(wh)
               return (
                 <button
                   key={wh}
+                  type="button"
+                  aria-pressed={active}
                   onClick={() => setSelectedWarehouses((prev) => {
                     const next = new Set(prev)
                     if (next.has(wh)) next.delete(wh); else next.add(wh)
@@ -736,17 +850,18 @@ export default function TransactionDetailPage() {
             })}
             {selectedWarehouses.size > 0 && (
               <button
+                type="button"
                 onClick={() => setSelectedWarehouses(new Set())}
-                className="text-[11px] text-gray-400 hover:text-gray-600 underline"
+                className="text-[11px] text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 underline"
               >
-                clear
+                ล้าง
               </button>
             )}
           </div>
         )}
 
         {/* Cost Group filter chips */}
-        {availableCostGroups.length > 0 && (
+        {showData && availableCostGroups.length > 0 && (
           <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-gray-100 dark:border-white/8 pt-3">
             <span className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">Cost Group</span>
             {availableCostGroups.map((cg) => {
@@ -754,11 +869,13 @@ export default function TransactionDetailPage() {
               return (
                 <button
                   key={cg}
-                  onClick={() => setSelectedCostGroups((prev) => {
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => { setTablePage(0); setSelectedCostGroups((prev) => {
                     const next = new Set(prev)
                     if (next.has(cg)) next.delete(cg); else next.add(cg)
                     return next
-                  })}
+                  }) }}
                   className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
                     active
                       ? "border-indigo-600 bg-indigo-600 text-white dark:border-indigo-400 dark:bg-indigo-400 dark:text-gray-900"
@@ -771,43 +888,54 @@ export default function TransactionDetailPage() {
             })}
             {selectedCostGroups.size > 0 && (
               <button
-                onClick={() => setSelectedCostGroups(new Set())}
-                className="text-[11px] text-gray-400 hover:text-gray-600 underline"
+                type="button"
+                onClick={() => { setSelectedCostGroups(new Set()); setTablePage(0) }}
+                className="text-[11px] text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 underline"
               >
-                clear
+                ล้าง
               </button>
             )}
           </div>
         )}
 
         {/* KPI summary row */}
-        {hasLoaded && !loading && (
+        {showData && (
           <div className="mt-3 flex flex-wrap gap-4 border-t border-gray-100 dark:border-white/8 pt-3">
             <div className="text-xs text-gray-500">
-              <span className="font-semibold text-gray-900 dark:text-white">{totalPlates.toLocaleString()}</span> plates
+              <span className="font-semibold text-gray-900 dark:text-white">{totalPlates.toLocaleString()}</span> คัน
             </div>
             <div className="text-xs text-gray-500">
-              <span className="font-semibold text-gray-900 dark:text-white">{totalRecords.toLocaleString()}</span> records
+              <span className="font-semibold text-gray-900 dark:text-white">{totalRecords.toLocaleString()}</span> รายการ
             </div>
             <div className="text-xs text-gray-500">
-              Total cost: <span className="font-semibold text-gray-900 dark:text-white">{formatNumber(totalCost)}</span> ฿
+              ค่าซ่อมรวม <span className="font-semibold text-gray-900 dark:text-white">{formatNumber(totalCost)}</span> ฿
             </div>
           </div>
         )}
       </div>
 
       {/* Error */}
-      {error && (
-        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-600">{error}</div>
+      {error && !loading && (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 dark:border-red-900/40 bg-red-50 dark:bg-red-950/30 px-4 py-3 text-xs text-red-600 dark:text-red-300">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={loadDetail}
+            disabled={!!rangeError}
+            className="rounded-lg border border-red-300 dark:border-red-800 px-3 py-1 font-semibold hover:bg-red-100 dark:hover:bg-red-900/30 disabled:opacity-40 transition"
+          >
+            ลองอีกครั้ง
+          </button>
+        </div>
       )}
 
       {/* 4 summary cards */}
-      {hasLoaded && !loading && (
+      {showData && cgFilteredData.length > 0 && (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           {/* อู่ใน total cost */}
           <div className="rounded-2xl border border-sky-100 dark:border-sky-900/40 bg-sky-50 dark:bg-sky-950/20 p-5">
             <div className="flex items-center gap-2 mb-3">
-              <span className="rounded px-1.5 py-0.5 text-[10px] font-bold bg-sky-100 text-sky-600">อู่ใน</span>
+              <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${NAI_BADGE}`}>อู่ใน</span>
               <span className="text-[11px] text-gray-400">{avgStats.naiCount} คัน</span>
             </div>
             <p className="text-[10px] text-gray-400 mb-1">ค่าซ่อมรวม</p>
@@ -824,7 +952,7 @@ export default function TransactionDetailPage() {
           {/* อู่นอก total cost */}
           <div className="rounded-2xl border border-orange-100 dark:border-orange-900/40 bg-orange-50 dark:bg-orange-950/20 p-5">
             <div className="flex items-center gap-2 mb-3">
-              <span className="rounded px-1.5 py-0.5 text-[10px] font-bold bg-orange-100 text-orange-600">อู่นอก</span>
+              <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${NOK_BADGE}`}>อู่นอก</span>
               <span className="text-[11px] text-gray-400">{avgStats.nokCount} คัน</span>
             </div>
             <p className="text-[10px] text-gray-400 mb-1">ค่าซ่อมรวม</p>
@@ -841,8 +969,8 @@ export default function TransactionDetailPage() {
           {/* อู่ใน avg/plate */}
           <div className="rounded-2xl border border-sky-100 dark:border-sky-900/40 bg-white dark:bg-[#1a1d27] p-5">
             <div className="flex items-center gap-2 mb-3">
-              <span className="rounded px-1.5 py-0.5 text-[10px] font-bold bg-sky-100 text-sky-600">อู่ใน</span>
-              <span className="text-[11px] text-gray-400">avg / คัน</span>
+              <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${NAI_BADGE}`}>อู่ใน</span>
+              <span className="text-[11px] text-gray-400">เฉลี่ย / คัน</span>
             </div>
             <p className="text-[10px] text-gray-400 mb-1">ค่าซ่อมเฉลี่ย / คัน</p>
             <p className="text-xl font-bold text-sky-700 dark:text-sky-400">
@@ -856,8 +984,8 @@ export default function TransactionDetailPage() {
           {/* อู่นอก avg/plate */}
           <div className="rounded-2xl border border-orange-100 dark:border-orange-900/40 bg-white dark:bg-[#1a1d27] p-5">
             <div className="flex items-center gap-2 mb-3">
-              <span className="rounded px-1.5 py-0.5 text-[10px] font-bold bg-orange-100 text-orange-600">อู่นอก</span>
-              <span className="text-[11px] text-gray-400">avg / คัน</span>
+              <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${NOK_BADGE}`}>อู่นอก</span>
+              <span className="text-[11px] text-gray-400">เฉลี่ย / คัน</span>
             </div>
             <p className="text-[10px] text-gray-400 mb-1">ค่าซ่อมเฉลี่ย / คัน</p>
             <p className="text-xl font-bold text-orange-700 dark:text-orange-400">
@@ -871,7 +999,7 @@ export default function TransactionDetailPage() {
       )}
 
       {/* Bar chart: อู่ใน vs อู่นอก by month */}
-      {chartData.length > 0 && (
+      {showData && chartData.length > 0 && (
         <div className="rounded-2xl border border-gray-200 dark:border-white/10 bg-white dark:bg-[#1a1d27] p-5">
           <p className="mb-4 text-xs font-semibold text-gray-700 dark:text-gray-300">
             ค่าซ่อม อู่ใน vs อู่นอก รายเดือน
@@ -879,9 +1007,11 @@ export default function TransactionDetailPage() {
           <ResponsiveContainer width="100%" height={320}>
             <ComposedChart data={chartData} barCategoryGap="30%" barGap={4}
               margin={{ top: 20, right: 48, left: 8, bottom: 4 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" vertical={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.25)" vertical={false} />
               <XAxis
                 dataKey="month"
+                interval={0}
+                tickFormatter={(m) => fmtMonthTh(String(m))}
                 tick={{ fontSize: 11, fill: "#9ca3af" }}
                 axisLine={false}
                 tickLine={false}
@@ -893,7 +1023,7 @@ export default function TransactionDetailPage() {
                 tickFormatter={(v) => {
                   if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`
                   if (v >= 1_000)     return `${(v / 1_000).toFixed(0)}K`
-                  return String(v)
+                  return String(Math.round(v))
                 }}
                 tick={{ fontSize: 11, fill: "#9ca3af" }}
                 axisLine={false}
@@ -911,20 +1041,22 @@ export default function TransactionDetailPage() {
                 width={36}
               />
               <Tooltip
-                formatter={(value: any, name: any) => {
-                  if (name === "naiPlates") return [value + " คัน", "อู่ใน (plates)"]
-                  if (name === "nokPlates") return [value + " คัน", "อู่นอก (plates)"]
+                formatter={(value, name) => {
+                  if (name === "naiPlates") return [value + " คัน", "อู่ใน จำนวนคัน"]
+                  if (name === "nokPlates") return [value + " คัน", "อู่นอก จำนวนคัน"]
                   const fmt = (v: number) => Number(v).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 }) + " ฿"
-                  return [fmt(value), name === "auNai" ? "อู่ใน (cost)" : "อู่นอก (cost)"]
+                  return [fmt(Number(value)), name === "auNai" ? "อู่ใน ค่าซ่อม" : "อู่นอก ค่าซ่อม"]
                 }}
-                labelStyle={{ fontWeight: 600, fontSize: 12 }}
-                contentStyle={{ borderRadius: 12, fontSize: 12, border: "1px solid #e5e7eb" }}
+                labelFormatter={(m) => fmtMonthTh(String(m))}
+                // Dark tooltip reads fine on both light and dark cards
+                labelStyle={{ fontWeight: 600, fontSize: 12, color: "#f9fafb" }}
+                contentStyle={{ borderRadius: 12, fontSize: 12, border: "1px solid rgba(255,255,255,0.1)", backgroundColor: "#1f2937", color: "#f9fafb" }}
               />
               <Legend
                 formatter={(value) => {
                   const map: Record<string, string> = {
-                    auNai: "อู่ใน (cost)", auNok: "อู่นอก (cost)",
-                    naiPlates: "อู่ใน (plates)", nokPlates: "อู่นอก (plates)",
+                    auNai: "อู่ใน ค่าซ่อม", auNok: "อู่นอก ค่าซ่อม",
+                    naiPlates: "อู่ใน จำนวนคัน", nokPlates: "อู่นอก จำนวนคัน",
                   }
                   return <span style={{ fontSize: 11, color: "#6b7280" }}>{map[value] ?? value}</span>
                 }}
@@ -934,12 +1066,7 @@ export default function TransactionDetailPage() {
                   dataKey="auNai"
                   position="top"
                   style={{ fontSize: 10, fill: "#0284c7", fontWeight: 600 }}
-                  formatter={(v: any) => {
-                    const n = Number(v)
-                    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
-                    if (n >= 1_000)     return `${(n / 1_000).toFixed(0)}K`
-                    return n > 0 ? String(n) : ""
-                  }}
+                  formatter={fmtChartValue}
                 />
               </Bar>
               <Bar yAxisId="cost" dataKey="auNok" name="auNok" fill="#f97316" radius={[4, 4, 0, 0]}>
@@ -947,12 +1074,7 @@ export default function TransactionDetailPage() {
                   dataKey="auNok"
                   position="top"
                   style={{ fontSize: 10, fill: "#ea580c", fontWeight: 600 }}
-                  formatter={(v: any) => {
-                    const n = Number(v)
-                    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
-                    if (n >= 1_000)     return `${(n / 1_000).toFixed(0)}K`
-                    return n > 0 ? String(n) : ""
-                  }}
+                  formatter={fmtChartValue}
                 />
               </Bar>
               <Line
@@ -965,7 +1087,9 @@ export default function TransactionDetailPage() {
                 strokeDasharray="4 3"
                 dot={{ r: 3, fill: "#0ea5e9", strokeWidth: 0 }}
                 activeDot={{ r: 5 }}
-              />
+              >
+                <LabelList dataKey="naiPlates" position="top" offset={8} style={{ fontSize: 9, fill: "#0284c7", fontWeight: 600 }} formatter={(v) => (Number(v) > 0 ? `${v} คัน` : "")} />
+              </Line>
               <Line
                 yAxisId="plates"
                 dataKey="nokPlates"
@@ -976,14 +1100,16 @@ export default function TransactionDetailPage() {
                 strokeDasharray="4 3"
                 dot={{ r: 3, fill: "#f97316", strokeWidth: 0 }}
                 activeDot={{ r: 5 }}
-              />
+              >
+                <LabelList dataKey="nokPlates" position="bottom" offset={8} style={{ fontSize: 9, fill: "#ea580c", fontWeight: 600 }} formatter={(v) => (Number(v) > 0 ? `${v} คัน` : "")} />
+              </Line>
             </ComposedChart>
           </ResponsiveContainer>
         </div>
       )}
 
       {/* Pivot table: Cost Group → กลุ่มสินค้า × month — split อู่ใน | อู่นอก */}
-      {pivotTree.length > 0 && (() => {
+      {showData && pivotTree.length > 0 && (() => {
         const fmtCost = (v: number) => {
           if (v <= 0) return null
           if (v >= 1_000_000) return (v / 1_000_000).toFixed(2) + "M"
@@ -997,13 +1123,13 @@ export default function TransactionDetailPage() {
           return a.toLocaleString(undefined, { maximumFractionDigits: 0 })
         }
 
-        const CostCell = ({ e, color }: { e: PivotEntry; color: "sky" | "orange" }) => {
+        const CostCell = ({ e, color }: { e: PivotEntry; color: "sky" | "orange" | "gray" }) => {
           const cost = fmtCost(e.cost)
           const avg  = fmtAvg(e.cost, e.records)
           if (!cost) return <span className="text-gray-300 dark:text-gray-600">—</span>
           return (
             <span className="flex flex-col items-end gap-0.5">
-              <span className={`font-semibold tabular-nums ${color === "sky" ? "text-sky-700 dark:text-sky-400" : "text-orange-700 dark:text-orange-400"}`}>
+              <span className={`font-semibold tabular-nums ${color === "sky" ? "text-sky-700 dark:text-sky-400" : color === "orange" ? "text-orange-700 dark:text-orange-400" : "text-gray-800 dark:text-gray-100"}`}>
                 {cost}
               </span>
               <span className="text-[9px] tabular-nums text-gray-400 dark:text-gray-500">
@@ -1012,6 +1138,22 @@ export default function TransactionDetailPage() {
             </span>
           )
         }
+
+        // Which sides to show per month column
+        const isSplit = pivotMode === "split"
+        const pivotSides: ("nai" | "nok" | "sum")[] =
+          pivotMode === "split" ? ["nai", "nok"] : pivotMode === "nai" ? ["nai"] : pivotMode === "nok" ? ["nok"] : ["sum"]
+        const sideEntry = (c: PivotCell, side: "nai" | "nok" | "sum"): PivotEntry =>
+          side === "sum" ? { cost: c.nai.cost + c.nok.cost, records: c.nai.records + c.nok.records } : c[side]
+        const PivotCells = ({ c, py, total }: { c: PivotCell; py: string; total?: boolean }) => (
+          <>
+            {pivotSides.map((side, i) => (
+              <td key={side} className={`${py} px-3 whitespace-nowrap ${i === 0 ? `border-l ${total ? "border-gray-200 dark:border-white/10" : "border-gray-100 dark:border-white/5"}` : ""}`}>
+                <CostCell e={sideEntry(c, side)} color={side === "nai" ? "sky" : side === "nok" ? "orange" : "gray"} />
+              </td>
+            ))}
+          </>
+        )
 
         const grandNai = pivotTree.reduce((s, n) => ({ cost: s.cost + n.subtotal.nai.cost, records: s.records + n.subtotal.nai.records }), { cost: 0, records: 0 })
         const grandNok = pivotTree.reduce((s, n) => ({ cost: s.cost + n.subtotal.nok.cost, records: s.records + n.subtotal.nok.records }), { cost: 0, records: 0 })
@@ -1024,7 +1166,10 @@ export default function TransactionDetailPage() {
                   ค่าซ่อมรวม จำแนกตาม กลุ่มสินค้า × เดือน
                 </p>
                 <button
+                  type="button"
                   onClick={() => setShowPivotInfo(v => !v)}
+                  aria-label="วิธีอ่านตาราง"
+                  aria-expanded={showPivotInfo}
                   className={`flex h-4 w-4 items-center justify-center rounded-full text-[9px] font-bold border transition ${
                     showPivotInfo
                       ? "bg-gray-900 border-gray-900 text-white dark:bg-white dark:border-white dark:text-gray-900"
@@ -1039,12 +1184,12 @@ export default function TransactionDetailPage() {
                   <p className="font-semibold text-gray-700 dark:text-gray-300 text-xs">วิธีอ่านตารางนี้</p>
                   <p>• แถวหลัก = <span className="font-semibold">Cost Group</span> (คลิกเพื่อดู/ซ่อน กลุ่มสินค้า ย่อย)</p>
                   <p>• แถวย่อย = <span className="font-semibold">กลุ่มสินค้า</span> ภายใน Cost Group นั้น</p>
-                  <p>• แต่ละคอลัมน์ = เดือน แบ่งเป็น 2 ฝั่ง: <span className="font-semibold text-sky-600">อู่ใน</span> และ <span className="font-semibold text-orange-500">อู่นอก</span></p>
+                  <p>• แต่ละคอลัมน์ = เดือน ปุ่มด้านบนตารางเลือกดู รวม / แยก <span className="font-semibold text-sky-600">อู่ใน</span> และ <span className="font-semibold text-orange-500">อู่นอก</span> / ฝั่งเดียว</p>
                   <p>• ในแต่ละเซลล์มี 2 บรรทัด:</p>
                   <p className="pl-3">— บรรทัดบน: <span className="font-semibold">ค่าซ่อมรวม</span> (฿)</p>
                   <p className="pl-3">— บรรทัดล่าง: <span className="font-semibold">จำนวนรายการ (qty)</span> · <span className="font-semibold">ค่าเฉลี่ยต่อรายการ (avg)</span></p>
-                  <p>• <span className="font-semibold">อู่ใน</span> = ใบเบิกที่ไม่มีรายการ "ค่าแรง" → ซ่อมภายในองค์กร</p>
-                  <p>• <span className="font-semibold">อู่นอก</span> = ใบเบิกที่มีรายการ "ค่าแรง" → ซ่อมโดยอู่ภายนอก</p>
+                  <p>• <span className="font-semibold">อู่ใน</span> = ใบเบิกที่ไม่มีรายการ &quot;ค่าแรง&quot; → ซ่อมภายในองค์กร</p>
+                  <p>• <span className="font-semibold">อู่นอก</span> = ใบเบิกที่มีรายการ &quot;ค่าแรง&quot; → ซ่อมโดยอู่ภายนอก</p>
                   <p>• คอลัมน์ <span className="font-semibold">รวม</span> = ผลรวมทุกเดือนในช่วงที่เลือก</p>
                   <p>• แถว <span className="font-semibold">รวม</span> (footer) = ผลรวมทุก Cost Group ในแต่ละเดือน</p>
                 </div>
@@ -1057,6 +1202,8 @@ export default function TransactionDetailPage() {
               {/* Per-cost-group breakdown — collapsible */}
               {pivotTree.length > 0 && (
                 <button
+                  type="button"
+                  aria-expanded={showPivotBreakdown}
                   onClick={() => setShowPivotBreakdown(v => !v)}
                   className="mt-2 flex items-center gap-1.5 text-[11px] text-indigo-500 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 transition-colors"
                 >
@@ -1119,13 +1266,21 @@ export default function TransactionDetailPage() {
                       let cgPeak = "", cgPeakCost = 0
                       cgMonthMap.forEach((v, m) => { if (v > cgPeakCost) { cgPeakCost = v; cgPeak = m } })
 
-                      // MoM trend: last vs second-last month
-                      const sortedMonths = Array.from(cgMonthMap.entries()).sort((a, b) => a[0].localeCompare(b[0]))
+                      // MoM trend: last full month vs the month right before it.
+                      // The current month is still running, so leave it out;
+                      // skip the trend when the two months are not next to each other.
+                      const sortedMonths = Array.from(cgMonthMap.entries())
+                        .filter(([m]) => m < todayYM)
+                        .sort((a, b) => a[0].localeCompare(b[0]))
                       let trendPct: number | null = null
+                      let trendMonth = "", trendPrevMonth = ""
                       if (sortedMonths.length >= 2) {
-                        const last = sortedMonths[sortedMonths.length - 1][1]
-                        const prev = sortedMonths[sortedMonths.length - 2][1]
-                        trendPct = prev > 0 ? (last - prev) / prev * 100 : null
+                        const [lastM, last] = sortedMonths[sortedMonths.length - 1]
+                        const [prevM, prev] = sortedMonths[sortedMonths.length - 2]
+                        if (monthIndex(lastM) - monthIndex(prevM) === 1 && prev > 0) {
+                          trendPct = (last - prev) / prev * 100
+                          trendMonth = lastM; trendPrevMonth = prevM
+                        }
                       }
 
                       // Top กลุ่มสินค้า (already sorted desc by cost)
@@ -1146,7 +1301,7 @@ export default function TransactionDetailPage() {
                               </div>
                               <div className="flex items-baseline gap-1.5">
                                 <span className={`text-[15px] font-bold tabular-nums ${c.text}`}>{fmtM(total)}</span>
-                                <span className="text-[10px] text-gray-400">{pctOfGrand.toFixed(0)}% of total</span>
+                                <span className="text-[10px] text-gray-400">{pctOfGrand.toFixed(0)}% ของทั้งหมด</span>
                               </div>
                             </div>
 
@@ -1170,19 +1325,19 @@ export default function TransactionDetailPage() {
                             <div className="shrink-0 text-right space-y-0.5">
                               {cgPeak && (
                                 <div className="flex items-center gap-1.5 justify-end">
-                                  <span className="text-[10px] text-gray-400">Peak</span>
-                                  <span className="font-semibold text-gray-700 dark:text-gray-300">{cgPeak}</span>
+                                  <span className="text-[10px] text-gray-400">เดือนสูงสุด</span>
+                                  <span className="font-semibold text-gray-700 dark:text-gray-300">{fmtMonthTh(cgPeak)}</span>
                                   <span className="text-[10px] text-gray-400 tabular-nums">{fmtM(cgPeakCost)}</span>
                                 </div>
                               )}
                               {trendPct !== null && (
                                 <div className={`text-[10px] font-semibold ${trendPct > 0 ? "text-red-500" : "text-green-500"}`}>
-                                  {trendPct > 0 ? "↑" : "↓"} {Math.abs(trendPct).toFixed(1)}% vs prev month
+                                  {trendPct > 0 ? "↑" : "↓"} {Math.abs(trendPct).toFixed(1)}% {fmtMonthTh(trendMonth)} เทียบ {fmtMonthTh(trendPrevMonth)}
                                 </div>
                               )}
                               {topSub && (
                                 <div className="text-[10px] text-gray-400">
-                                  top: <span className="text-gray-600 dark:text-gray-300">{topSub.g}</span>
+                                  มากสุด: <span className="text-gray-600 dark:text-gray-300">{topSub.g}</span>
                                 </div>
                               )}
                             </div>
@@ -1194,64 +1349,87 @@ export default function TransactionDetailPage() {
                 )
               })()}
             </div>
+            {/* Column mode: รวม fits 12 months on a laptop; แยก shows both sides */}
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              <span id="td-pivot-mode" className="text-[10px] text-gray-400">แสดง</span>
+              <div role="group" aria-labelledby="td-pivot-mode" className="flex rounded-xl border border-gray-200 dark:border-white/10 overflow-hidden text-[10px] font-semibold">
+                {([["all", "รวม"], ["split", "แยก อู่ใน / อู่นอก"], ["nai", "อู่ใน"], ["nok", "อู่นอก"]] as const).map(([v, label]) => (
+                  <button
+                    key={v}
+                    type="button"
+                    aria-pressed={pivotMode === v}
+                    onClick={() => setPivotMode(v)}
+                    className={`px-2.5 py-1.5 border-r last:border-r-0 border-gray-200 dark:border-white/10 transition ${
+                      pivotMode === v
+                        ? v === "nok" ? "bg-orange-500 text-white"
+                        : v === "nai" ? "bg-sky-500 text-white"
+                        : "bg-gray-900 text-white dark:bg-white dark:text-gray-900"
+                        : "bg-white dark:bg-transparent text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-white/5"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <div className="overflow-x-auto">
               <table className="text-right text-[11px] border-separate border-spacing-0">
                 <thead>
                   <tr>
-                    <th rowSpan={2} className="py-2 pr-5 text-left font-semibold text-gray-500 dark:text-gray-400 whitespace-nowrap align-bottom border-b border-gray-200 dark:border-white/10">
+                    <th rowSpan={isSplit ? 2 : 1} className={`${STICKY_COL} py-2 pr-5 text-left font-semibold text-gray-500 dark:text-gray-400 whitespace-nowrap align-bottom border-b border-gray-200 dark:border-white/10`}>
                       กลุ่มสินค้า
                     </th>
                     {pivotMonths.map((m) => (
-                      <th key={m} colSpan={2} className="py-1.5 px-1 text-center font-semibold text-gray-500 dark:text-gray-400 whitespace-nowrap border-b border-gray-100 dark:border-white/8 border-l border-gray-100 dark:border-white/8">
-                        {m}
+                      <th key={m} colSpan={pivotSides.length} className={`py-1.5 ${isSplit ? "px-1 text-center" : "px-3 text-right"} font-semibold text-gray-500 dark:text-gray-400 whitespace-nowrap border-b ${isSplit ? "border-gray-100 dark:border-white/8" : "border-gray-200 dark:border-white/10"} border-l border-gray-100 dark:border-white/8`}>
+                        {fmtMonthTh(m)}
                       </th>
                     ))}
-                    <th colSpan={2} className="py-1.5 px-1 text-center font-semibold text-gray-700 dark:text-gray-200 whitespace-nowrap border-b border-gray-200 dark:border-white/10 border-l border-gray-200 dark:border-white/10">
+                    <th colSpan={pivotSides.length} className={`py-1.5 ${isSplit ? "px-1 text-center" : "px-3 text-right"} font-semibold text-gray-700 dark:text-gray-200 whitespace-nowrap border-b border-gray-200 dark:border-white/10 border-l border-gray-200 dark:border-white/10`}>
                       รวม
                     </th>
                   </tr>
-                  <tr>
-                    {pivotMonths.map((m) => (
-                      <React.Fragment key={m}>
-                        <th className="py-1.5 px-3 text-center font-semibold text-sky-500 whitespace-nowrap border-b border-gray-200 dark:border-white/10 border-l border-gray-100 dark:border-white/8">
-                          อู่ใน
-                        </th>
-                        <th className="py-1.5 px-3 text-center font-semibold text-orange-500 whitespace-nowrap border-b border-gray-200 dark:border-white/10">
-                          อู่นอก
-                        </th>
-                      </React.Fragment>
-                    ))}
-                    <th className="py-1.5 px-3 text-center font-semibold text-sky-500 whitespace-nowrap border-b border-gray-200 dark:border-white/10 border-l border-gray-200 dark:border-white/10">
-                      อู่ใน
-                    </th>
-                    <th className="py-1.5 px-3 text-center font-semibold text-orange-500 whitespace-nowrap border-b border-gray-200 dark:border-white/10">
-                      อู่นอก
-                    </th>
-                  </tr>
+                  {isSplit && (
+                    <tr>
+                      {[...pivotMonths, "__total"].map((m) => (
+                        <React.Fragment key={m}>
+                          <th className={`py-1.5 px-3 text-center font-semibold text-sky-500 whitespace-nowrap border-b border-gray-200 dark:border-white/10 border-l ${m === "__total" ? "border-gray-200 dark:border-white/10" : "border-gray-100 dark:border-white/8"}`}>
+                            อู่ใน
+                          </th>
+                          <th className="py-1.5 px-3 text-center font-semibold text-orange-500 whitespace-nowrap border-b border-gray-200 dark:border-white/10">
+                            อู่นอก
+                          </th>
+                        </React.Fragment>
+                      ))}
+                    </tr>
+                  )}
                 </thead>
                 <tbody>
                   {pivotTree.map((cgNode) => {
                     const isOpen = expandedPivotGroups.has(cgNode.cg)
-                    const totalCols = pivotMonths.length * 2 + 2
+                    const totalCols = (pivotMonths.length + 1) * pivotSides.length
+                    const toggle = () => setExpandedPivotGroups(prev => {
+                      const next = new Set(prev)
+                      if (isOpen) next.delete(cgNode.cg); else next.add(cgNode.cg)
+                      return next
+                    })
                     return (
                       <React.Fragment key={cgNode.cg}>
                         {/* Cost Group header row */}
                         <tr
                           className="cursor-pointer bg-gray-100/80 dark:bg-white/[0.06] hover:bg-gray-100 dark:hover:bg-white/[0.09] transition-colors"
-                          onClick={() => setExpandedPivotGroups(prev => {
-                            const next = new Set(prev)
-                            isOpen ? next.delete(cgNode.cg) : next.add(cgNode.cg)
-                            return next
-                          })}
+                          onClick={toggle}
                         >
                           <td className="py-2 pr-5 text-left font-bold text-gray-800 dark:text-gray-100 whitespace-nowrap" colSpan={totalCols + 1}>
-                            <span className="mr-2 text-[10px] text-gray-400">{isOpen ? "▾" : "▸"}</span>
-                            {cgNode.cg}
+                            {/* Click bubbles to the row; the button gives keyboard + screen-reader access */}
+                            <button type="button" aria-expanded={isOpen} className="sticky left-2 inline-flex items-center text-left font-bold">
+                              <span className="mr-2 text-[10px] text-gray-400" aria-hidden>{isOpen ? "▾" : "▸"}</span>
+                              {cgNode.cg}
+                            </button>
                           </td>
                         </tr>
                         {/* Cost Group subtotal row (always visible) */}
                         <tr className="bg-gray-50/60 dark:bg-white/[0.03] border-b border-gray-100 dark:border-white/8">
-                          <td className="py-1.5 pr-5 pl-6 text-left text-[10px] text-gray-400 whitespace-nowrap italic">รวม</td>
+                          <td className={`${STICKY_COL} py-1.5 pr-5 pl-6 text-left text-[10px] text-gray-400 whitespace-nowrap italic`}>รวม</td>
                           {pivotMonths.map((m) => {
                             const c = cgNode.groups.reduce((acc, gn) => {
                               const mc = gn.months.get(m) ?? zeroPivot()
@@ -1259,49 +1437,20 @@ export default function TransactionDetailPage() {
                               addEntry(acc, "nok", mc.nok.cost, mc.nok.records)
                               return acc
                             }, zeroPivot())
-                            return (
-                              <React.Fragment key={m}>
-                                <td className="py-1.5 px-3 whitespace-nowrap border-l border-gray-100 dark:border-white/5">
-                                  <CostCell e={c.nai} color="sky" />
-                                </td>
-                                <td className="py-1.5 px-3 whitespace-nowrap">
-                                  <CostCell e={c.nok} color="orange" />
-                                </td>
-                              </React.Fragment>
-                            )
+                            return <PivotCells key={m} c={c} py="py-1.5" />
                           })}
-                          <td className="py-1.5 px-3 whitespace-nowrap border-l border-gray-200 dark:border-white/10">
-                            <CostCell e={cgNode.subtotal.nai} color="sky" />
-                          </td>
-                          <td className="py-1.5 px-3 whitespace-nowrap">
-                            <CostCell e={cgNode.subtotal.nok} color="orange" />
-                          </td>
+                          <PivotCells c={cgNode.subtotal} py="py-1.5" total />
                         </tr>
                         {/* กลุ่มสินค้า detail rows (collapsible) */}
                         {isOpen && cgNode.groups.map((gNode, gi) => (
                           <tr key={gNode.g} className={`border-b border-gray-50 dark:border-white/5 ${gi % 2 === 0 ? "" : "bg-gray-50/30 dark:bg-white/[0.01]"}`}>
-                            <td className="py-2.5 pr-5 pl-8 text-left text-gray-600 dark:text-gray-300 whitespace-nowrap text-[11px]">
+                            <td className={`${STICKY_COL} py-2.5 pr-5 pl-8 text-left text-gray-600 dark:text-gray-300 whitespace-nowrap text-[11px]`}>
                               {gNode.g}
                             </td>
-                            {pivotMonths.map((m) => {
-                              const c = gNode.months.get(m) ?? zeroPivot()
-                              return (
-                                <React.Fragment key={m}>
-                                  <td className="py-2.5 px-3 whitespace-nowrap border-l border-gray-100 dark:border-white/5">
-                                    <CostCell e={c.nai} color="sky" />
-                                  </td>
-                                  <td className="py-2.5 px-3 whitespace-nowrap">
-                                    <CostCell e={c.nok} color="orange" />
-                                  </td>
-                                </React.Fragment>
-                              )
-                            })}
-                            <td className="py-2.5 px-3 whitespace-nowrap border-l border-gray-200 dark:border-white/10">
-                              <CostCell e={gNode.rowTotal.nai} color="sky" />
-                            </td>
-                            <td className="py-2.5 px-3 whitespace-nowrap">
-                              <CostCell e={gNode.rowTotal.nok} color="orange" />
-                            </td>
+                            {pivotMonths.map((m) => (
+                              <PivotCells key={m} c={gNode.months.get(m) ?? zeroPivot()} py="py-2.5" />
+                            ))}
+                            <PivotCells c={gNode.rowTotal} py="py-2.5" total />
                           </tr>
                         ))}
                       </React.Fragment>
@@ -1310,26 +1459,11 @@ export default function TransactionDetailPage() {
                 </tbody>
                 <tfoot>
                   <tr className="border-t-2 border-gray-200 dark:border-white/12">
-                    <td className="py-2.5 pr-5 text-left font-bold text-gray-700 dark:text-gray-200">รวม</td>
-                    {pivotMonths.map((m) => {
-                      const c = pivotColTotal.get(m) ?? zeroPivot()
-                      return (
-                        <React.Fragment key={m}>
-                          <td className="py-2.5 px-3 whitespace-nowrap border-l border-gray-100 dark:border-white/8">
-                            <CostCell e={c.nai} color="sky" />
-                          </td>
-                          <td className="py-2.5 px-3 whitespace-nowrap">
-                            <CostCell e={c.nok} color="orange" />
-                          </td>
-                        </React.Fragment>
-                      )
-                    })}
-                    <td className="py-2.5 px-3 whitespace-nowrap border-l border-gray-200 dark:border-white/10">
-                      <CostCell e={grandNai} color="sky" />
-                    </td>
-                    <td className="py-2.5 px-3 whitespace-nowrap">
-                      <CostCell e={grandNok} color="orange" />
-                    </td>
+                    <td className={`${STICKY_COL} py-2.5 pr-5 text-left font-bold text-gray-700 dark:text-gray-200`}>รวม</td>
+                    {pivotMonths.map((m) => (
+                      <PivotCells key={m} c={pivotColTotal.get(m) ?? zeroPivot()} py="py-2.5" />
+                    ))}
+                    <PivotCells c={{ nai: grandNai, nok: grandNok }} py="py-2.5" total />
                   </tr>
                 </tfoot>
               </table>
@@ -1339,7 +1473,7 @@ export default function TransactionDetailPage() {
       })()}
 
       {/* Compare table อู่ใน vs อู่นอก — grouped by กลุ่มสินค้า */}
-      {compareData.length > 0 && (() => {
+      {showData && compareData.length > 0 && (() => {
         // apply compareFilter
         const visibleRows = compareData.filter((row) => {
           if (compareFilter === "nai-expensive") return row.diff < 0
@@ -1371,13 +1505,13 @@ export default function TransactionDetailPage() {
                 <span className="text-[10px] text-gray-400">แพงกว่า</span>
                 <div className="flex rounded-xl border border-gray-200 dark:border-white/10 overflow-hidden text-[10px] font-semibold">
                   {([["all","ทั้งหมด"],["nok-expensive","อู่นอก"],["nai-expensive","อู่ใน"]] as const).map(([v, label]) => (
-                    <button key={v} onClick={() => setCompareFilter(v)}
+                    <button key={v} type="button" aria-pressed={compareFilter === v} onClick={() => setCompareFilter(v)}
                       className={`px-2.5 py-1.5 border-r last:border-r-0 border-gray-200 dark:border-white/10 transition ${
                         compareFilter === v
                           ? v === "nok-expensive" ? "bg-orange-500 text-white"
                           : v === "nai-expensive" ? "bg-sky-500 text-white"
-                          : "bg-gray-900 text-white"
-                          : "bg-white dark:bg-transparent text-gray-500 hover:bg-gray-50 dark:hover:bg-white/5"
+                          : "bg-gray-900 text-white dark:bg-white dark:text-gray-900"
+                          : "bg-white dark:bg-transparent text-gray-500 dark:text-gray-400 hover:bg-gray-50 dark:hover:bg-white/5"
                       }`}>{label}
                     </button>
                   ))}
@@ -1388,18 +1522,20 @@ export default function TransactionDetailPage() {
             {/* Explanation (collapsible) */}
             <div className="mb-4">
               <button
+                type="button"
+                aria-expanded={showExplanation}
                 onClick={() => setShowExplanation((v) => !v)}
                 className="flex items-center gap-1.5 text-[10px] text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition"
               >
-                <span className="flex h-4 w-4 items-center justify-center rounded-full border border-gray-300 dark:border-white/20 text-[9px] font-bold">i</span>
+                <span aria-hidden className="flex h-4 w-4 items-center justify-center rounded-full border border-gray-300 dark:border-white/20 text-[9px] font-bold">i</span>
                 {showExplanation ? "ซ่อนคำอธิบาย" : "วิธีอ่านตารางนี้"}
               </button>
               {showExplanation && (
                 <div className="mt-2 rounded-xl bg-gray-50 dark:bg-white/4 border border-gray-100 dark:border-white/8 p-4 text-[11px] text-gray-500 dark:text-gray-400 space-y-2">
                   <p className="font-semibold text-gray-700 dark:text-gray-200 text-xs">วิธีการทำงานของตาราง</p>
                   <div className="space-y-1.5">
-                    <p><span className="font-medium text-sky-600">🔵 อู่ใน</span> = transaction ที่ <strong>ไม่มี</strong> รายการ "ค่าแรง" ในใบเบิก — หมายถึงซ่อมภายในโดยช่างของบริษัท</p>
-                    <p><span className="font-medium text-orange-600">🟠 อู่นอก</span> = transaction ที่ <strong>มี</strong> รายการ "ค่าแรง" อยู่ — หมายถึงส่งออกไปซ่อมอู่ภายนอก</p>
+                    <p><span className="font-medium text-sky-600">🔵 อู่ใน</span> = transaction ที่ <strong>ไม่มี</strong> รายการ &quot;ค่าแรง&quot; ในใบเบิก — หมายถึงซ่อมภายในโดยช่างของบริษัท</p>
+                    <p><span className="font-medium text-orange-600">🟠 อู่นอก</span> = transaction ที่ <strong>มี</strong> รายการ &quot;ค่าแรง&quot; อยู่ — หมายถึงส่งออกไปซ่อมอู่ภายนอก</p>
                     <p><span className="font-medium text-gray-700 dark:text-gray-300">avg / record</span> = ค่าใช้จ่ายรวมของรายการนั้น ÷ จำนวนครั้งที่เบิก (records) — ใช้เปรียบเทียบราคาต่อหน่วยการทำงาน</p>
                     <p><span className="font-medium text-gray-700 dark:text-gray-300">ค่าแรง ถูกตัดออก</span> จากการคำนวณทั้งสองฝั่ง เพื่อเปรียบเทียบเฉพาะค่าอะไหล่/วัสดุ</p>
                     <p><span className="font-medium text-gray-700 dark:text-gray-300">แสดงเฉพาะ</span> รายการที่ปรากฏใน <strong>ทั้งสองฝั่ง</strong> เพื่อให้เปรียบเทียบได้ตรงกัน</p>
@@ -1415,6 +1551,8 @@ export default function TransactionDetailPage() {
               {/* Per-กลุ่มสินค้า compare breakdown — collapsible */}
               {compareData.length > 0 && (
                 <button
+                  type="button"
+                  aria-expanded={showCompareBreakdown}
                   onClick={() => setShowCompareBreakdown(v => !v)}
                   className="mt-2 flex items-center gap-1.5 text-[11px] text-indigo-500 dark:text-indigo-400 hover:text-indigo-700 dark:hover:text-indigo-300 transition-colors"
                 >
@@ -1571,16 +1709,16 @@ export default function TransactionDetailPage() {
                     <th className="py-1.5 text-left w-24 font-mono">รหัสสินค้า</th>
                     <th className="py-1.5 text-right w-28">
                       <span className="inline-flex items-center justify-end gap-1">
-                        <span className="h-1.5 w-1.5 rounded-full bg-sky-400 inline-block" />อู่ใน avg
+                        <span className="h-1.5 w-1.5 rounded-full bg-sky-400 inline-block" />อู่ใน เฉลี่ย
                       </span>
                     </th>
-                    <th className="py-1.5 text-right w-10 text-gray-300">rec</th>
+                    <th className="py-1.5 text-right w-10 text-gray-300 dark:text-gray-500">ครั้ง</th>
                     <th className="py-1.5 text-right w-28">
                       <span className="inline-flex items-center justify-end gap-1">
-                        <span className="h-1.5 w-1.5 rounded-full bg-orange-400 inline-block" />อู่นอก avg
+                        <span className="h-1.5 w-1.5 rounded-full bg-orange-400 inline-block" />อู่นอก เฉลี่ย
                       </span>
                     </th>
-                    <th className="py-1.5 text-right w-10 text-gray-300">rec</th>
+                    <th className="py-1.5 text-right w-10 text-gray-300 dark:text-gray-500">ครั้ง</th>
                     <th className="py-1.5 text-right w-28">ส่วนต่าง</th>
                     <th className="py-1.5 text-right w-16">%</th>
                     <th className="py-1.5 text-center w-20">แพงกว่า</th>
@@ -1607,8 +1745,11 @@ export default function TransactionDetailPage() {
                           className="cursor-pointer select-none bg-gray-100 dark:bg-white/6 hover:bg-gray-200 dark:hover:bg-white/10 transition"
                         >
                           <td colSpan={2} className="py-2 pl-2">
-                            <span className="mr-2 text-[10px] text-gray-400">{open ? "▼" : "▶"}</span>
-                            <span className="font-semibold text-gray-800 dark:text-gray-200">{group}</span>
+                            {/* Click bubbles to the row; the button gives keyboard + screen-reader access */}
+                            <button type="button" aria-expanded={open} className="inline-flex items-center text-left">
+                              <span className="mr-2 text-[10px] text-gray-400" aria-hidden>{open ? "▼" : "▶"}</span>
+                              <span className="font-semibold text-gray-800 dark:text-gray-200">{group}</span>
+                            </button>
                             <span className="ml-2 text-[10px] text-gray-400">{rows.length} รายการ</span>
                           </td>
                           <td className="py-2 text-right font-medium text-sky-600 dark:text-sky-400">
@@ -1626,7 +1767,7 @@ export default function TransactionDetailPage() {
                             <span className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold ${
                               gPricier ? "bg-red-50 dark:bg-red-950/30 text-red-500" :
                               gCheaper ? "bg-emerald-50 dark:bg-emerald-950/30 text-emerald-600" :
-                              "bg-gray-50 text-gray-400"
+                              "bg-gray-50 dark:bg-white/5 text-gray-400"
                             }`}>
                               {groupDiff > 0 ? "+" : ""}{groupPct.toFixed(1)}%
                             </span>
@@ -1634,7 +1775,7 @@ export default function TransactionDetailPage() {
                           <td className="py-2 text-center">
                             {groupDiff !== 0 && (
                               <span className={`inline-block rounded px-1.5 py-0.5 text-[9px] font-bold ${
-                                gPricier ? "bg-orange-100 text-orange-600" : "bg-sky-100 text-sky-600"
+                                gPricier ? NOK_BADGE : NAI_BADGE
                               }`}>
                                 {gPricier ? "อู่นอก" : "อู่ใน"}
                               </span>
@@ -1653,11 +1794,11 @@ export default function TransactionDetailPage() {
                               <td className="py-1.5 text-right text-sky-700 dark:text-sky-400">
                                 {row.naiAvg.toLocaleString(undefined, { maximumFractionDigits: 0 })}
                               </td>
-                              <td className="py-1.5 text-right text-gray-300">{row.naiRecords}</td>
+                              <td className="py-1.5 text-right text-gray-400 dark:text-gray-500">{row.naiRecords}</td>
                               <td className="py-1.5 text-right text-orange-700 dark:text-orange-400">
                                 {row.nokAvg.toLocaleString(undefined, { maximumFractionDigits: 0 })}
                               </td>
-                              <td className="py-1.5 text-right text-gray-300">{row.nokRecords}</td>
+                              <td className="py-1.5 text-right text-gray-400 dark:text-gray-500">{row.nokRecords}</td>
                               <td className={`py-1.5 text-right font-semibold ${pricier ? "text-red-500" : cheaper ? "text-emerald-500" : "text-gray-400"}`}>
                                 {row.diff > 0 ? "+" : ""}{row.diff.toLocaleString(undefined, { maximumFractionDigits: 0 })}
                               </td>
@@ -1665,7 +1806,7 @@ export default function TransactionDetailPage() {
                                 <span className={`inline-block rounded px-1.5 py-0.5 text-[10px] ${
                                   pricier  ? "bg-red-50 dark:bg-red-950/30 text-red-500" :
                                   cheaper  ? "bg-emerald-50 dark:bg-emerald-950/30 text-emerald-600" :
-                                  "bg-gray-50 text-gray-400"
+                                  "bg-gray-50 dark:bg-white/5 text-gray-400"
                                 }`}>
                                   {row.diff > 0 ? "+" : ""}{row.diffPct.toFixed(1)}%
                                 </span>
@@ -1673,7 +1814,7 @@ export default function TransactionDetailPage() {
                               <td className="py-1.5 text-center">
                                 {row.diff !== 0 && (
                                   <span className={`inline-block rounded px-1.5 py-0.5 text-[9px] font-bold ${
-                                    pricier ? "bg-orange-100 text-orange-600" : "bg-sky-100 text-sky-600"
+                                    pricier ? NOK_BADGE : NAI_BADGE
                                   }`}>
                                     {pricier ? "อู่นอก" : "อู่ใน"}
                                   </span>
@@ -1689,53 +1830,62 @@ export default function TransactionDetailPage() {
               </table>
             </div>
             <p className="mt-3 text-[10px] text-gray-400">
-              ส่วนต่าง = อู่นอก avg − อู่ใน avg · <span className="text-red-400">สีแดง</span> = อู่นอกแพงกว่า · <span className="text-emerald-500">สีเขียว</span> = อู่นอกถูกกว่า
+              ส่วนต่าง = อู่นอก เฉลี่ย − อู่ใน เฉลี่ย · <span className="text-red-400">สีแดง</span> = อู่นอกแพงกว่า · <span className="text-emerald-500">สีเขียว</span> = อู่นอกถูกกว่า
             </p>
           </div>
         )
       })()}
 
       {/* Table */}
+      {!error && (
       <div className="rounded-2xl border border-gray-200 dark:border-white/10 bg-white dark:bg-[#1a1d27] p-5">
         {!hasLoaded && !loading ? (
           <p className="py-12 text-center text-xs text-gray-400">
-            กด "Load Data" เพื่อโหลดข้อมูล Transaction Detail
+            เลือกช่วงเดือนแล้วกด &quot;โหลดข้อมูล&quot;
           </p>
         ) : loading ? (
-          <p className="py-12 text-center text-xs text-gray-400">Loading…</p>
+          <p className="py-12 text-center text-xs text-gray-400">กำลังโหลด…</p>
         ) : flat.length === 0 ? (
-          <p className="py-12 text-center text-xs text-gray-400">No data found</p>
+          <p className="py-12 text-center text-xs text-gray-400">
+            {detailData.length === 0
+              ? "ไม่มีรายการเบิกในช่วงนี้ ลองเปลี่ยนช่วงเดือนหรือคลัง"
+              : "ไม่มีรายการที่ตรงกับตัวกรอง ลองล้างคำค้น อู่ หรือ Cost Group"}
+          </p>
         ) : (
+          <>
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
                 <tr className="border-b border-gray-100 dark:border-white/8 text-gray-400 font-medium">
-                  <th className="py-1.5 text-left w-24">WD</th>
-                  <th className="py-1.5 text-left w-28">Plate</th>
+                  <th className="py-1.5 text-left w-24">เลขรถ</th>
+                  <th className="py-1.5 text-left w-28">ทะเบียน</th>
                   <th className="py-1.5 text-left">กลุ่มสินค้า</th>
                   <th className="py-1.5 text-left w-24">รหัสสินค้า</th>
                   <th className="py-1.5 text-left">ชื่อสินค้า</th>
                   <th className="py-1.5 text-right w-24">ราคาทุน</th>
                   <th className="py-1.5 text-left">ซัพพลายเออร์</th>
-                  <th className="py-1.5 text-right w-24">Cost</th>
-                  <th className="py-1.5 text-right w-10">Rows</th>
+                  <th className="py-1.5 text-right w-24">ค่าซ่อม</th>
+                  <th className="py-1.5 text-right w-10">รายการ</th>
                 </tr>
               </thead>
               <tbody>
-                {flat.map((row) => {
+                {pagedFlat.map((row) => {
 
                   // Level 1: Month
                   if (row.kind === "month") {
-                    const open = expandedMonths.has(row.month_year)
+                    const open = isMonthOpen(row.month_year)
                     return (
                       <tr key={`m-${row.month_year}`}
                           onClick={() => toggleMonth(row.month_year)}
                           className="cursor-pointer select-none bg-gray-900 hover:bg-gray-800 transition">
                         <td colSpan={8} className="py-2.5 pl-3">
-                          <span className="mr-2 text-[10px] text-gray-500">{open ? "▼" : "▶"}</span>
-                          <span className="text-sm font-bold text-white">{row.month_year}</span>
+                          {/* Click bubbles to the row; the button gives keyboard + screen-reader access */}
+                          <button type="button" aria-expanded={open} className="inline-flex items-center text-left">
+                            <span className="mr-2 text-[10px] text-gray-500" aria-hidden>{open ? "▼" : "▶"}</span>
+                            <span className="text-sm font-bold text-white">{fmtMonthTh(row.month_year)}</span>
+                          </button>
                           <span className="ml-3 text-[11px] text-gray-400">
-                            {row.plateCount} plates · {row.totalRecords.toLocaleString()} records
+                            {row.plateCount} คัน · {row.totalRecords.toLocaleString()} รายการ
                           </span>
                         </td>
                         <td className="py-2.5 pr-3 text-right text-sm font-bold text-white">
@@ -1747,15 +1897,17 @@ export default function TransactionDetailPage() {
 
                   // Level 2: Cost Group
                   if (row.kind === "costgroup") {
-                    const open = expandedCostGroups.has(row.cgKey)
+                    const open = isCostGroupOpen(row.cgKey)
                     return (
                       <tr key={row.cgKey}
                           onClick={() => toggleCostGroup(row.cgKey)}
                           className="cursor-pointer select-none bg-gray-700 hover:bg-gray-600 transition">
                         <td colSpan={8} className="py-2 pl-6">
-                          <span className="mr-2 text-[10px] text-gray-400">{open ? "▼" : "▶"}</span>
-                          <span className="font-semibold text-white">{row.costGroup}</span>
-                          <span className="ml-3 text-[11px] text-gray-400">{row.plateCount} plates</span>
+                          <button type="button" aria-expanded={open} className="inline-flex items-center text-left">
+                            <span className="mr-2 text-[10px] text-gray-400" aria-hidden>{open ? "▼" : "▶"}</span>
+                            <span className="font-semibold text-white">{row.costGroup}</span>
+                          </button>
+                          <span className="ml-3 text-[11px] text-gray-400">{row.plateCount} คัน</span>
                         </td>
                         <td className="py-2 pr-3 text-right font-semibold text-white">
                           {formatShort(row.totalCost)}
@@ -1775,14 +1927,16 @@ export default function TransactionDetailPage() {
                         <td className="py-2 pl-8 font-medium text-gray-600 dark:text-gray-400">{row.wd || "—"}</td>
                         <td className="py-2 font-semibold text-gray-800 dark:text-gray-200">
                           <span className={`inline-block mr-1.5 rounded px-1 py-0.5 text-[9px] font-bold leading-none ${
-                            row.isOutside ? "bg-orange-100 text-orange-600" : "bg-sky-100 text-sky-600"
+                            row.isOutside ? NOK_BADGE : NAI_BADGE
                           }`}>
                             {row.isOutside ? "อู่นอก" : "อู่ใน"}
                           </span>
-                          {row.plate || "—"}
-                          <span className="ml-1.5 text-[10px] font-normal text-gray-400">
-                            {open ? "▲" : "▼"} {row.lines.length}
-                          </span>
+                          <button type="button" aria-expanded={open} className="inline-flex items-center text-left font-semibold">
+                            {row.plate || "—"}
+                            <span className="ml-1.5 text-[10px] font-normal text-gray-400">
+                              <span aria-hidden>{open ? "▲" : "▼"}</span> {row.lines.length}
+                            </span>
+                          </button>
                         </td>
                         <td colSpan={5} className="py-2 pl-1 text-[10px] text-gray-400">
                           {!open && row.lines.slice(0, 3).map((l) => l.กลุ่มสินค้า).filter(Boolean).join(" · ")}
@@ -1818,8 +1972,31 @@ export default function TransactionDetailPage() {
               </tbody>
             </table>
           </div>
+          {tablePageCount > 1 && (
+            <div className="mt-3 flex items-center justify-end gap-2 text-[11px] text-gray-500 dark:text-gray-400">
+              <span>หน้า {safeTablePage + 1} / {tablePageCount}</span>
+              <button
+                type="button"
+                onClick={() => setTablePage(Math.max(0, safeTablePage - 1))}
+                disabled={safeTablePage === 0}
+                className="rounded-lg border border-gray-200 dark:border-white/10 px-3 py-1 font-semibold hover:bg-gray-50 dark:hover:bg-white/5 disabled:opacity-40 transition"
+              >
+                ก่อนหน้า
+              </button>
+              <button
+                type="button"
+                onClick={() => setTablePage(Math.min(tablePageCount - 1, safeTablePage + 1))}
+                disabled={safeTablePage >= tablePageCount - 1}
+                className="rounded-lg border border-gray-200 dark:border-white/10 px-3 py-1 font-semibold hover:bg-gray-50 dark:hover:bg-white/5 disabled:opacity-40 transition"
+              >
+                ถัดไป
+              </button>
+            </div>
+          )}
+          </>
         )}
       </div>
+      )}
     </div>
   )
 }
