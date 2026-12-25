@@ -32,6 +32,12 @@ export function addMonths(iso: string, n: number) {
   return toISO(target)
 }
 
+/** Today's calendar date in Bangkok. `toISO(new Date())` is the UTC date, which
+ *  is still yesterday between 00:00 and 06:59 local time. */
+export function todayISO() {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(new Date())
+}
+
 export function daysInRange(r: DateRange) {
   return Math.round((parseISO(r.end).getTime() - parseISO(r.start).getTime()) / DAY_MS) + 1
 }
@@ -46,11 +52,12 @@ const TH_MONTHS_SHORT = [
 ]
 const TH_WEEKDAYS = ["อา", "จ", "อ", "พ", "พฤ", "ศ", "ส"]
 
-/** 2026-08-31 → "31 ส.ค. 2026" */
+/** 2026-08-31 → "31 ส.ค. 2569" — Buddhist year for display, like the other
+ *  pages. Values passed to onChange / the API stay ISO (Gregorian). */
 export function dateLabel(iso: string) {
   if (!iso) return ""
   const d = parseISO(iso)
-  return `${d.getUTCDate()} ${TH_MONTHS_SHORT[d.getUTCMonth()]} ${d.getUTCFullYear()}`
+  return `${d.getUTCDate()} ${TH_MONTHS_SHORT[d.getUTCMonth()]} ${d.getUTCFullYear() + 543}`
 }
 
 export function rangeLabel(r: DateRange) {
@@ -77,10 +84,25 @@ export function presetRange(key: string, anchor: string): DateRange | null {
   return p ? { start: p.from(anchor), end: anchor } : null
 }
 
+/** A shortcut may reach back further than the data goes; clamp rather than
+ *  query days that cannot exist. */
+function clampedPreset(key: string, anchor: string, min?: string): DateRange | null {
+  const r = presetRange(key, anchor)
+  if (!r) return null
+  return min && r.start < min ? { start: min, end: r.end } : r
+}
+
 /** Which preset (if any) the current range matches — keeps the shortcut list in
- *  sync when the range was set by hand. */
-function matchPreset(range: DateRange, anchor: string) {
-  return PRESETS.find((p) => range.end === anchor && range.start === p.from(anchor))?.key ?? ""
+ *  sync when the range was set by hand. Compares against the clamped range so a
+ *  shortened shortcut still shows as picked; `prefer` breaks ties when several
+ *  shortcuts clamp to the same days. */
+function matchPreset(range: DateRange, anchor: string, min?: string, prefer?: string) {
+  const hits = PRESETS.filter((p) => {
+    const r = clampedPreset(p.key, anchor, min)
+    return r && r.start === range.start && r.end === range.end
+  }).map((p) => p.key)
+  if (prefer && hits.includes(prefer)) return prefer
+  return hits[0] ?? ""
 }
 
 // ── Calendar grid ─────────────────────────────────────────────────────────────
@@ -124,7 +146,7 @@ function MonthView({
   return (
     <div className="w-[15.5rem]">
       <div className="mb-2 text-center text-xs font-semibold text-gray-700 dark:text-gray-200">
-        {TH_MONTHS[month]} {year}
+        {TH_MONTHS[month]} {year + 543}
       </div>
       <div className="grid grid-cols-7 gap-y-1">
         {TH_WEEKDAYS.map((w) => (
@@ -147,10 +169,13 @@ function MonthView({
               <button
                 type="button"
                 disabled={disabled}
+                aria-label={dateLabel(iso)}
+                aria-pressed={isEdge}
                 onClick={() => onPick(iso)}
                 onMouseEnter={() => onHover(iso)}
+                onFocus={() => onHover(iso)}
                 className={cn(
-                  "h-7 w-7 rounded-lg text-[11px] tabular-nums transition",
+                  "h-8 w-8 rounded-lg text-[11px] tabular-nums transition lg:h-7 lg:w-7",
                   disabled && "cursor-not-allowed text-gray-300 dark:text-gray-700",
                   !disabled && !inRange && "text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-white/10",
                   !disabled && inRange && !isEdge && "text-cyan-700 dark:text-cyan-300",
@@ -193,11 +218,20 @@ export function DateRangePicker({
   const [open, setOpen] = useState(false)
   const [pending, setPending] = useState("")
   const [hover, setHover] = useState("")
-  const [cursor, setCursor] = useState(() => value.start || max || toISO(new Date()))
+  const [cursor, setCursor] = useState(() => value.start || max || todayISO())
+  const [lastPreset, setLastPreset] = useState("")
   const boxRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
 
-  const anchor = max || toISO(new Date())
-  const activePreset = value.start && value.end ? matchPreset(value, anchor) : ""
+  const anchor = max || todayISO()
+  const activePreset = value.start && value.end ? matchPreset(value, anchor, min, lastPreset) : ""
+
+  // Closing by pick / shortcut / Escape unmounts the focused button; hand focus
+  // back to the trigger so keyboard users keep their place.
+  function close() {
+    setOpen(false)
+    triggerRef.current?.focus()
+  }
 
   // Reopening should land on the range in force, not wherever it was left.
   useEffect(() => {
@@ -213,7 +247,10 @@ export function DateRangePicker({
       if (!boxRef.current?.contains(e.target as Node)) setOpen(false)
     }
     function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") setOpen(false)
+      if (e.key === "Escape") {
+        setOpen(false)
+        triggerRef.current?.focus()
+      }
     }
     document.addEventListener("mousedown", onDocDown)
     document.addEventListener("keydown", onKey)
@@ -227,6 +264,9 @@ export function DateRangePicker({
   const y = cur.getUTCFullYear()
   const m = cur.getUTCMonth()
   const next = new Date(Date.UTC(y, m + 1, 1))
+  // Stop paging into months where every day is greyed out.
+  const atMinMonth = Boolean(min && cursor.slice(0, 7) <= min.slice(0, 7))
+  const atMaxMonth = Boolean(max && cursor.slice(0, 7) >= max.slice(0, 7))
 
   function pick(iso: string) {
     if (!pending) {
@@ -237,25 +277,27 @@ export function DateRangePicker({
     const [start, end] = [pending, iso].sort()
     setPending("")
     onChange({ start, end })
-    setOpen(false)
+    close()
   }
 
   function applyPreset(key: string) {
-    const r = presetRange(key, anchor)
+    const r = clampedPreset(key, anchor, min)
     if (!r) return
-    // A shortcut may reach back further than the data goes; clamp rather than
-    // query days that cannot exist.
-    onChange({ start: min && r.start < min ? min : r.start, end: r.end })
-    setOpen(false)
+    setLastPreset(key)
+    onChange(r)
+    close()
   }
 
   return (
     <div ref={boxRef} className={cn("relative", className)}>
       <button
+        ref={triggerRef}
         type="button"
         disabled={disabled}
+        aria-haspopup="dialog"
+        aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="flex items-center gap-2 rounded-xl border border-gray-200 px-3 py-1.5 text-xs text-gray-700 outline-none transition hover:border-cyan-500 disabled:opacity-40 dark:border-white/10 dark:text-white"
+        className="flex items-center gap-2 rounded-xl border border-gray-200 px-3 py-1.5 text-xs text-gray-700 outline-none transition hover:border-cyan-500 focus-visible:border-cyan-500 focus-visible:ring-2 focus-visible:ring-cyan-500/30 disabled:opacity-40 dark:border-white/10 dark:text-white"
       >
         <CalendarDays className="h-3.5 w-3.5 text-gray-400" />
         <span className="tabular-nums">{rangeLabel(value)}</span>
@@ -265,24 +307,37 @@ export function DateRangePicker({
       </button>
 
       {open && (
-        <div className="absolute left-0 top-full z-50 mt-2 flex flex-col gap-3 rounded-2xl border border-gray-200 bg-white p-3 shadow-xl sm:flex-row dark:border-white/10 dark:bg-[#1a1d27]">
+        // Two months only from xl: the trigger sits right of the 264px sidebar,
+        // so the ~690px two-month panel runs off screen on smaller laptops.
+        <div
+          role="dialog"
+          aria-label="เลือกช่วงวันที่"
+          className="absolute left-0 top-full z-50 mt-2 flex max-w-[calc(100vw-2rem)] flex-col gap-3 rounded-2xl border border-gray-200 bg-white p-3 shadow-xl lg:flex-row dark:border-white/10 dark:bg-[#1a1d27]"
+        >
           {/* Shortcuts */}
-          <div className="flex flex-row gap-1 sm:w-32 sm:flex-col sm:border-r sm:border-gray-100 sm:pr-3 dark:sm:border-white/10">
-            {PRESETS.map((p) => (
-              <button
-                key={p.key}
-                type="button"
-                onClick={() => applyPreset(p.key)}
-                className={cn(
-                  "rounded-lg px-2.5 py-1.5 text-left text-[11px] whitespace-nowrap transition",
-                  activePreset === p.key
-                    ? "bg-cyan-600 font-semibold text-white"
-                    : "text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-white/10",
-                )}
-              >
-                {p.label}
-              </button>
-            ))}
+          <div className="flex flex-row flex-wrap gap-1 lg:w-32 lg:flex-col lg:flex-nowrap lg:border-r lg:border-gray-100 lg:pr-3 dark:lg:border-white/10">
+            {PRESETS.map((p) => {
+              // Data doesn't reach back that far: say how many days it really gives.
+              const clamped = Boolean(min && p.from(anchor) < min)
+              const r = clamped ? clampedPreset(p.key, anchor, min) : null
+              return (
+                <button
+                  key={p.key}
+                  type="button"
+                  onClick={() => applyPreset(p.key)}
+                  title={r ? `ข้อมูลย้อนหลังไม่ถึง ได้แค่ ${daysInRange(r)} วัน` : undefined}
+                  className={cn(
+                    "rounded-lg px-2.5 py-1.5 text-left text-[11px] whitespace-nowrap transition",
+                    activePreset === p.key
+                      ? "bg-cyan-600 font-semibold text-white"
+                      : "text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-white/10",
+                  )}
+                >
+                  {p.label}
+                  {r && <span className="block text-[10px] font-normal opacity-70">(ได้ {daysInRange(r)} วัน)</span>}
+                </button>
+              )
+            })}
           </div>
 
           {/* Calendars */}
@@ -290,8 +345,10 @@ export function DateRangePicker({
             <div className="mb-1 flex items-center justify-between">
               <button
                 type="button"
+                aria-label="เดือนก่อน"
+                disabled={atMinMonth}
                 onClick={() => setCursor(addMonths(cursor, -1))}
-                className="rounded-lg p-1 text-gray-400 hover:bg-gray-100 dark:hover:bg-white/10"
+                className="rounded-lg p-1 text-gray-400 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent dark:hover:bg-white/10"
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
@@ -300,8 +357,10 @@ export function DateRangePicker({
               </span>
               <button
                 type="button"
+                aria-label="เดือนถัดไป"
+                disabled={atMaxMonth}
                 onClick={() => setCursor(addMonths(cursor, 1))}
-                className="rounded-lg p-1 text-gray-400 hover:bg-gray-100 dark:hover:bg-white/10"
+                className="rounded-lg p-1 text-gray-400 hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent dark:hover:bg-white/10"
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
@@ -313,7 +372,7 @@ export function DateRangePicker({
                 min={min} max={max}
                 onPick={pick} onHover={setHover}
               />
-              <div className="hidden sm:block">
+              <div className="hidden xl:block">
                 <MonthView
                   year={next.getUTCFullYear()} month={next.getUTCMonth()}
                   range={value} pending={pending} hover={hover}
