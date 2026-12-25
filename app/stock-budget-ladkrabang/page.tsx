@@ -8,12 +8,15 @@ import {
   CartesianGrid,
   Cell,
   ComposedChart,
+  LabelList,
   Line,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts"
+import { Loader2, RefreshCw } from "lucide-react"
 
 // ================================
 // CONFIG
@@ -21,6 +24,7 @@ import {
 const YEAR = 2026
 const WAREHOUSE = "ลาดกระบัง"
 const PAGE_SIZE = 10
+const NO_PRODUCT_GROUP = "ไม่ระบุกลุ่มสินค้า"
 
 // ✅ เป้าประหยัด 9%
 // Target Cost = Budget * 91%
@@ -74,6 +78,10 @@ type BudgetRow = {
 }
 
 type ControlStatus = "excellent" | "within_budget" | "over_budget"
+
+// สถานะที่แสดงบนจอ: เพิ่ม "ยังไม่มีข้อมูล" (เดือนที่ยังไม่มียอดเบิกจริง) และ
+// "ยังไม่จบเดือน" (เดือนปัจจุบัน ยอดยังเพิ่มได้) เพื่อไม่ให้ยอด 0 ขึ้นเป็น "ดีมาก"
+type DisplayStatus = ControlStatus | "no_data" | "in_progress"
 
 type ProductGroupBreakdown = {
   กลุ่มสินค้า: string
@@ -129,6 +137,8 @@ type CompareRow = {
   gapToSavingTarget: number
   savingAchievedPercent: number
   status: ControlStatus
+  displayStatus: DisplayStatus
+  hasData: boolean
   breakdownByProductGroup: ProductGroupBreakdown[]
 }
 
@@ -147,23 +157,44 @@ type CategoryBudgetChartRow = {
   actualCost: number
   savingFromBudget: number
   overBudgetAmount: number
-  status: ControlStatus
+  status: DisplayStatus
 }
 
 const MONTHS = [
-  { key: "2026-01", label: "Jan", fullLabel: "January 2026" },
-  { key: "2026-02", label: "Feb", fullLabel: "February 2026" },
-  { key: "2026-03", label: "Mar", fullLabel: "March 2026" },
-  { key: "2026-04", label: "Apr", fullLabel: "April 2026" },
-  { key: "2026-05", label: "May", fullLabel: "May 2026" },
-  { key: "2026-06", label: "Jun", fullLabel: "June 2026" },
-  { key: "2026-07", label: "Jul", fullLabel: "July 2026" },
-  { key: "2026-08", label: "Aug", fullLabel: "August 2026" },
-  { key: "2026-09", label: "Sep", fullLabel: "September 2026" },
-  { key: "2026-10", label: "Oct", fullLabel: "October 2026" },
-  { key: "2026-11", label: "Nov", fullLabel: "November 2026" },
-  { key: "2026-12", label: "Dec", fullLabel: "December 2026" },
+  { key: "2026-01", label: "ม.ค.", fullLabel: "มกราคม 2569" },
+  { key: "2026-02", label: "ก.พ.", fullLabel: "กุมภาพันธ์ 2569" },
+  { key: "2026-03", label: "มี.ค.", fullLabel: "มีนาคม 2569" },
+  { key: "2026-04", label: "เม.ย.", fullLabel: "เมษายน 2569" },
+  { key: "2026-05", label: "พ.ค.", fullLabel: "พฤษภาคม 2569" },
+  { key: "2026-06", label: "มิ.ย.", fullLabel: "มิถุนายน 2569" },
+  { key: "2026-07", label: "ก.ค.", fullLabel: "กรกฎาคม 2569" },
+  { key: "2026-08", label: "ส.ค.", fullLabel: "สิงหาคม 2569" },
+  { key: "2026-09", label: "ก.ย.", fullLabel: "กันยายน 2569" },
+  { key: "2026-10", label: "ต.ค.", fullLabel: "ตุลาคม 2569" },
+  { key: "2026-11", label: "พ.ย.", fullLabel: "พฤศจิกายน 2569" },
+  { key: "2026-12", label: "ธ.ค.", fullLabel: "ธันวาคม 2569" },
 ]
+
+// เดือนปัจจุบันตามเวลาไทย เช่น "2026-12"
+function getBangkokMonthKey() {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Bangkok",
+    year: "numeric",
+    month: "2-digit",
+  }).format(new Date())
+}
+
+// เปิดหน้ามาที่เดือนปัจจุบัน (ถ้าเลยปี YEAR ไปแล้วให้เป็นเดือนสุดท้ายของปี)
+function getDefaultMonthKey() {
+  const current = getBangkokMonthKey()
+  if (current < MONTHS[0].key) return MONTHS[0].key
+  if (current > MONTHS[MONTHS.length - 1].key) return MONTHS[MONTHS.length - 1].key
+  return current
+}
+
+function getMonthLabel(monthKey: string) {
+  return MONTHS.find((month) => month.key === monthKey)?.fullLabel || monthKey
+}
 
 const BUDGET_DATA: BudgetRow[] = [
   {
@@ -219,7 +250,7 @@ const BUDGET_DATA: BudgetRow[] = [
   {
     id: "pm-ml",
     คลังสินค้า: "ลาดกระบัง",
-    จุดประสงค์การเบิก: "PM น้ำมันเครื่อง or PM ช่วงล่าง or PM ความเเย็น",
+    จุดประสงค์การเบิก: "PM น้ำมันเครื่อง or PM ช่วงล่าง or PM ความเย็น",
     AccName: "ค่า PM - บริการ ML",
     ประเภทรถร่วม: "รถมีนา",
     ประเภทยานพาหนะ: "Mixer 10 ล้อ",
@@ -231,7 +262,7 @@ const BUDGET_DATA: BudgetRow[] = [
   {
     id: "pm-ms",
     คลังสินค้า: "ลาดกระบัง",
-    จุดประสงค์การเบิก: "PM น้ำมันเครื่อง or PM ช่วงล่าง or PM ความเเย็น",
+    จุดประสงค์การเบิก: "PM น้ำมันเครื่อง or PM ช่วงล่าง or PM ความเย็น",
     AccName: "ค่า PM - บริการ MS",
     ประเภทรถร่วม: "รถมีนา",
     ประเภทยานพาหนะ: "Mixer 6 ล้อ",
@@ -247,6 +278,83 @@ function formatNumber(value: number) {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })
+}
+
+// ตัวเลขย่อสำหรับป้ายบนกราฟ เช่น 2.53M / 745K
+function formatCompact(value: number) {
+  const n = Number(value || 0)
+  const abs = Math.abs(n)
+  if (abs >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`
+  if (abs >= 1_000) return `${(n / 1_000).toFixed(0)}K`
+  return n.toFixed(0)
+}
+
+function compactLabel(value: unknown) {
+  if (value === null || value === undefined || value === "") return ""
+  const n = Number(value)
+  if (!Number.isFinite(n) || n === 0) return ""
+  return formatCompact(n)
+}
+
+function toCost(value: unknown) {
+  const n = Number(value)
+  return Number.isFinite(n) ? n : 0
+}
+
+async function readJson(response: Response) {
+  try {
+    return await response.json()
+  } catch {
+    return null
+  }
+}
+
+function isAbortError(err: unknown) {
+  return err instanceof DOMException && err.name === "AbortError"
+}
+
+// รวมแถวดิบจาก /api/stock-result ให้เป็นรูปแบบเดียวกับ stock-result-summary เดิม
+// (group by คลัง + จุดประสงค์ + กลุ่มสินค้า + เดือน + ประเภทยานพาหนะ + ประเภทรถร่วม)
+function groupStockRows(rows: StockRawRow[]): ActualRow[] {
+  const map = new Map<string, ActualRow>()
+
+  rows.forEach((row) => {
+    const monthYear =
+      row.month_year ||
+      (row.year && row.month
+        ? `${row.year}-${String(row.month).padStart(2, "0")}`
+        : undefined)
+
+    const key = [
+      row.คลังสินค้า,
+      row.จุดประสงค์ในการเบิก,
+      row.กลุ่มสินค้า,
+      monthYear,
+      row.ประเภทยานพาหนะ,
+      row.ประเภทรถร่วม,
+    ]
+      .map((value) => value ?? "")
+      .join("||")
+
+    const existing = map.get(key)
+    const cost = toCost(row.total_cost)
+
+    if (existing) {
+      existing.total_cost = Number(existing.total_cost || 0) + cost
+    } else {
+      map.set(key, {
+        คลังสินค้า: row.คลังสินค้า,
+        จุดประสงค์ในการเบิก: row.จุดประสงค์ในการเบิก,
+        กลุ่มสินค้า: row.กลุ่มสินค้า,
+        month_year: monthYear,
+        ประเภทยานพาหนะ: row.ประเภทยานพาหนะ,
+        ประเภทรถร่วม: row.ประเภทรถร่วม,
+        total_cost: cost,
+      })
+    }
+  })
+
+  return Array.from(map.values())
 }
 
 function formatDateOnly(value?: string) {
@@ -278,28 +386,61 @@ function getControlStatus(
   return "over_budget"
 }
 
-function getStatusLabel(status: ControlStatus) {
+// แปลงสถานะคำนวณเป็นสถานะที่แสดง:
+// - ไม่มียอดเบิกจริงของเดือนนั้นเลย → ยังไม่มีข้อมูล (ไม่ใช่ "ดีมาก")
+// - เดือนปัจจุบัน: ถ้าเกินงบแล้วให้ขึ้นเกินงบ ไม่งั้นขึ้น "ยังไม่จบเดือน"
+function resolveDisplayStatus(
+  status: ControlStatus,
+  hasData: boolean,
+  isCurrentMonth: boolean
+): DisplayStatus {
+  if (!hasData) return "no_data"
+  if (status === "over_budget") return status
+  if (isCurrentMonth) return "in_progress"
+  return status
+}
+
+function getStatusLabel(status: DisplayStatus) {
   if (status === "excellent") return `ดีมาก ลดได้ตามเป้า ${TARGET_PERCENT_LABEL}`
   if (status === "within_budget") return `อยู่ในงบ แต่ยังลดไม่ถึง ${TARGET_PERCENT_LABEL}`
+  if (status === "no_data") return "ยังไม่มียอดเบิกจริงของเดือนนี้"
+  if (status === "in_progress") return "เดือนนี้ยังไม่จบ ยอดเบิกยังเพิ่มได้"
   return "เกินงบ ต้องคุมค่าใช้จ่าย"
 }
 
-function getStatusShortLabel(status: ControlStatus) {
+function getStatusShortLabel(status: DisplayStatus) {
   if (status === "excellent") return "ดีมาก"
   if (status === "within_budget") return "อยู่ในงบ"
+  if (status === "no_data") return "ยังไม่มีข้อมูล"
+  if (status === "in_progress") return "ยังไม่จบเดือน"
   return "เกินงบ"
 }
 
-function getStatusClass(status: ControlStatus) {
-  if (status === "excellent") return "border-green-200 bg-green-50 text-green-700"
-  if (status === "within_budget") return "border-yellow-200 bg-yellow-50 text-yellow-700"
-  return "border-red-200 bg-red-50 text-red-700"
+function getStatusClass(status: DisplayStatus) {
+  if (status === "excellent")
+    return "border-green-200 bg-green-50 text-green-700 dark:bg-green-950/40 dark:text-green-300"
+  if (status === "within_budget")
+    return "border-yellow-200 bg-yellow-50 text-yellow-700 dark:bg-yellow-950/40 dark:text-yellow-300"
+  if (status === "no_data" || status === "in_progress")
+    return "border-slate-200 bg-slate-50 text-slate-700 dark:bg-slate-800/60 dark:text-slate-200"
+  return "border-red-200 bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300"
 }
 
-function getBadgeClass(status: ControlStatus) {
-  if (status === "excellent") return "bg-green-100 text-green-700"
-  if (status === "within_budget") return "bg-yellow-100 text-yellow-700"
-  return "bg-red-100 text-red-700"
+function getBadgeClass(status: DisplayStatus) {
+  if (status === "excellent")
+    return "bg-green-100 text-green-700 dark:bg-green-900/50 dark:text-green-300"
+  if (status === "within_budget")
+    return "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/50 dark:text-yellow-300"
+  if (status === "no_data" || status === "in_progress")
+    return "bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200"
+  return "bg-red-100 text-red-700 dark:bg-red-900/50 dark:text-red-300"
+}
+
+function getCardBorderClass(status: DisplayStatus) {
+  if (status === "excellent") return "border-green-200"
+  if (status === "within_budget") return "border-yellow-200"
+  if (status === "over_budget") return "border-red-200"
+  return ""
 }
 
 function getActualCategory(row: ActualRow | StockRawRow) {
@@ -370,7 +511,7 @@ function buildProductGroupBreakdown(
   const map = new Map<string, number>()
 
   actualRows.forEach((row) => {
-    const productGroup = row.กลุ่มสินค้า || "ไม่ระบุกลุ่มสินค้า"
+    const productGroup = row.กลุ่มสินค้า || NO_PRODUCT_GROUP
     const cost = Number(row.total_cost || 0)
     map.set(productGroup, (map.get(productGroup) || 0) + cost)
   })
@@ -588,22 +729,34 @@ function buildPareto(rows: CompareRow[], key: keyof CompareRow): ParetoItem[] {
 function ColHeader({ label, tip }: { label: string; tip: string }) {
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null)
 
+  function showTip(el: HTMLElement) {
+    const rect = el.getBoundingClientRect()
+    setPos({ x: rect.left + rect.width / 2, y: rect.top })
+  }
+
   return (
     <span className="inline-flex items-center justify-end gap-1">
       {label}
       <span
         className="relative inline-flex"
-        onMouseEnter={(e) => {
-          const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
-          setPos({ x: rect.left + rect.width / 2, y: rect.top })
-        }}
+        onMouseEnter={(e) => showTip(e.currentTarget)}
         onMouseLeave={() => setPos(null)}
       >
-        <span className="flex h-4 w-4 cursor-default items-center justify-center rounded-full bg-gray-300 text-[10px] font-bold text-gray-700 hover:bg-gray-400">
+        <button
+          type="button"
+          aria-label={`${label}: ${tip}`}
+          onFocus={(e) => showTip(e.currentTarget)}
+          onBlur={() => setPos(null)}
+          onClick={(e) =>
+            pos ? setPos(null) : showTip(e.currentTarget)
+          }
+          className="flex h-4 w-4 cursor-help items-center justify-center rounded-full bg-gray-300 text-[10px] font-bold text-gray-700 hover:bg-gray-400 dark:bg-gray-600 dark:hover:bg-gray-500"
+        >
           i
-        </span>
+        </button>
         {pos && (
           <span
+            role="tooltip"
             className="pointer-events-none fixed z-[9999] w-60 -translate-x-1/2 -translate-y-full rounded-xl bg-gray-900 px-4 py-3 text-xs font-normal normal-case leading-relaxed text-white shadow-xl"
             style={{ left: pos.x, top: pos.y - 8 }}
           >
@@ -628,7 +781,7 @@ function PaginationControl({
   return (
     <div className="flex flex-col gap-3 border-t bg-gray-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
       <p className="text-center text-xs text-muted-foreground sm:text-left">
-        Page {page} of {totalPages}
+        หน้า {page} จาก {totalPages}
       </p>
 
       <div className="grid grid-cols-2 gap-2 sm:flex">
@@ -637,7 +790,7 @@ function PaginationControl({
           disabled={page <= 1}
           className="rounded-md border bg-white px-3 py-2 text-xs disabled:cursor-not-allowed disabled:opacity-50"
         >
-          Previous
+          ก่อนหน้า
         </button>
 
         <button
@@ -645,7 +798,7 @@ function PaginationControl({
           disabled={page >= totalPages}
           className="rounded-md border bg-white px-3 py-2 text-xs disabled:cursor-not-allowed disabled:opacity-50"
         >
-          Next
+          ถัดไป
         </button>
       </div>
     </div>
@@ -680,7 +833,7 @@ function ParetoChart({ data, title }: { data: ParetoItem[]; title: string }) {
 
       {data.length === 0 ? (
         <div className="py-16 text-center text-sm text-muted-foreground">
-          No data
+          ไม่มีข้อมูล
         </div>
       ) : (
         <ChartScrollContainer minWidth={760} height={360}>
@@ -715,16 +868,16 @@ function ParetoChart({ data, title }: { data: ParetoItem[]; title: string }) {
               />
 
               <Tooltip
-                formatter={(value: any, name: any) => {
+                formatter={(value: unknown, name: unknown) => {
                   if (name === "total_cost") {
                     return [formatNumber(Number(value)), "Actual Cost"]
                   }
 
                   if (name === "cumulative") {
-                    return [`${Number(value).toFixed(1)}%`, "Cumulative %"]
+                    return [`${Number(value).toFixed(1)}%`, "% สะสม"]
                   }
 
-                  return [value, name]
+                  return [String(value ?? ""), String(name ?? "")]
                 }}
               />
 
@@ -732,9 +885,16 @@ function ParetoChart({ data, title }: { data: ParetoItem[]; title: string }) {
                 {data.map((entry, index) => (
                   <Cell
                     key={`cell-${index}`}
-                    fill={entry.isTop80 ? "#111827" : "#D1D5DB"}
+                    fill={entry.isTop80 ? "#64748B" : "#D1D5DB"}
                   />
                 ))}
+                <LabelList
+                  dataKey="total_cost"
+                  position="top"
+                  fontSize={10}
+                  fill="#64748B"
+                  formatter={compactLabel}
+                />
               </Bar>
 
               <Line
@@ -744,15 +904,22 @@ function ParetoChart({ data, title }: { data: ParetoItem[]; title: string }) {
                 stroke="#DC2626"
                 strokeWidth={3}
                 dot={{ r: 4 }}
-              />
+              >
+                <LabelList
+                  dataKey="cumulative"
+                  position="top"
+                  fontSize={10}
+                  fill="#DC2626"
+                  formatter={(v) => `${Number(v).toFixed(0)}%`}
+                />
+              </Line>
 
-              <Line
+              <ReferenceLine
                 yAxisId="right"
-                type="monotone"
-                dataKey={() => 80}
+                y={80}
                 stroke="#F59E0B"
                 strokeDasharray="5 5"
-                dot={false}
+                label={{ value: "80%", position: "insideTopRight", fill: "#F59E0B", fontSize: 11 }}
               />
             </ComposedChart>
           </ResponsiveContainer>
@@ -765,18 +932,27 @@ function ParetoChart({ data, title }: { data: ParetoItem[]; title: string }) {
 export default function LadkrabangBudgetDashboardPage() {
   const detailSectionRef = useRef<HTMLDivElement | null>(null)
 
+  const actualAbortRef = useRef<AbortController | null>(null)
+  const detailAbortRef = useRef<AbortController | null>(null)
+  const detailRequestIdRef = useRef(0)
+
   const [actualData, setActualData] = useState<ActualRow[]>([])
-  const [loading, setLoading] = useState(false)
+  // เริ่มที่ loading=true และ loaded=false เพื่อไม่ให้ยอด 0 ก่อนโหลดเสร็จขึ้นเป็น "ดีมาก"
+  const [loading, setLoading] = useState(true)
+  const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState("")
   const [showGuide, setShowGuide] = useState(false)
 
-  const [selectedMonth, setSelectedMonth] = useState("2026-05")
+  const [currentMonthKey] = useState(getBangkokMonthKey)
+  const [selectedMonth, setSelectedMonth] = useState(getDefaultMonthKey)
   const [selectedVehicle, setSelectedVehicle] = useState("")
   const [selectedCategory, setSelectedCategory] = useState("")
 
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState("")
   const [selectedDetailTitle, setSelectedDetailTitle] = useState("")
+  const [selectedDetailMonth, setSelectedDetailMonth] = useState("")
+  const [selectedDetailGroup, setSelectedDetailGroup] = useState("")
   const [selectedDetailRows, setSelectedDetailRows] = useState<
     ProductTransactionBreakdown[]
   >([])
@@ -814,7 +990,42 @@ export default function LadkrabangBudgetDashboardPage() {
     }, 150)
   }
 
+  // /api/stock-result-summary ถูกลบไปแล้ว (d0ec8c9) และยังไม่มีใน backend
+  // ถ้าได้ 404 ให้ดึงแถวดิบจาก /api/stock-result ทีละเดือน แล้วรวมเองที่หน้าเว็บ
+  async function fetchActualRowsFromStockResult(signal: AbortSignal) {
+    const months = MONTHS.filter((month) => month.key <= currentMonthKey)
+
+    const results = await Promise.all(
+      months.map(async (month) => {
+        const params = new URLSearchParams()
+        params.append("year", String(YEAR))
+        params.append("month", String(Number(month.key.split("-")[1])))
+        params.append("warehouse", WAREHOUSE)
+
+        const response = await fetch(`/api/stock-result?${params.toString()}`, {
+          cache: "no-store",
+          signal,
+        })
+        const result = await readJson(response)
+
+        if (!response.ok || !result || result.success === false) {
+          throw new Error(
+            `โหลดยอดเบิกจริงเดือน ${month.fullLabel} ไม่ได้ (รหัส ${response.status})`
+          )
+        }
+
+        return groupStockRows((result.data || []) as StockRawRow[])
+      })
+    )
+
+    return results.flat()
+  }
+
   async function fetchActualData() {
+    actualAbortRef.current?.abort()
+    const controller = new AbortController()
+    actualAbortRef.current = controller
+
     try {
       setLoading(true)
       setError("")
@@ -825,27 +1036,61 @@ export default function LadkrabangBudgetDashboardPage() {
 
       const response = await fetch(
         `/api/stock-result-summary?${params.toString()}`,
-        { cache: "no-store" }
+        { cache: "no-store", signal: controller.signal }
       )
 
-      const result = await response.json()
+      let rows: ActualRow[]
 
-      if (!response.ok || result.success === false) {
-        throw new Error(result.error || "Failed to fetch stock result summary")
+      if (response.status === 404) {
+        rows = await fetchActualRowsFromStockResult(controller.signal)
+      } else {
+        const result = await readJson(response)
+
+        if (!response.ok || !result || result.success === false) {
+          throw new Error(`โหลดยอดเบิกจริงไม่ได้ (รหัส ${response.status})`)
+        }
+
+        rows = result.data || []
       }
 
-      setActualData(result.data || [])
-    } catch (err: any) {
-      setError(err.message || "Something went wrong")
+      if (controller.signal.aborted) return
+      setActualData(rows)
+      setLoaded(true)
+    } catch (err: unknown) {
+      if (isAbortError(err) || controller.signal.aborted) return
+      const reason =
+        err instanceof Error && err.message.startsWith("โหลดยอดเบิกจริง")
+          ? err.message
+          : "โหลดยอดเบิกจริงไม่ได้ เน็ตหรือเซิร์ฟเวอร์อาจมีปัญหา"
+      setError(`${reason} กด รีเฟรช อีกครั้ง ถ้ายังไม่ได้ให้แจ้งทีม IT`)
       setActualData([])
+      setLoaded(false)
     } finally {
-      setLoading(false)
+      if (actualAbortRef.current === controller) {
+        actualAbortRef.current = null
+        setLoading(false)
+      }
     }
   }
 
   useEffect(() => {
     fetchActualData()
+
+    return () => {
+      actualAbortRef.current?.abort()
+      detailAbortRef.current?.abort()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // เดือนที่มียอดเบิกจริงอย่างน้อย 1 แถว
+  const monthsWithData = useMemo(() => {
+    return new Set(
+      actualData
+        .map((row) => row.month_year)
+        .filter((value): value is string => Boolean(value))
+    )
+  }, [actualData])
 
   const compareRows = useMemo<CompareRow[]>(() => {
     const rows: CompareRow[] = []
@@ -875,6 +1120,7 @@ export default function LadkrabangBudgetDashboardPage() {
           targetSaving > 0 ? (savingFromBudget / targetSaving) * 100 : 0
 
         const status = getControlStatus(actualCost, budgetValue, targetCost)
+        const hasData = monthsWithData.has(month.key)
 
         rows.push({
           id: `${budget.id}-${month.key}`,
@@ -894,13 +1140,19 @@ export default function LadkrabangBudgetDashboardPage() {
           gapToSavingTarget,
           savingAchievedPercent,
           status,
+          displayStatus: resolveDisplayStatus(
+            status,
+            hasData,
+            month.key === currentMonthKey
+          ),
+          hasData,
           breakdownByProductGroup,
         })
       })
     })
 
     return rows
-  }, [actualData])
+  }, [actualData, monthsWithData, currentMonthKey])
 
   const filteredRows = useMemo(() => {
     return compareRows
@@ -935,9 +1187,10 @@ export default function LadkrabangBudgetDashboardPage() {
         gapToSavingTarget,
         savingAchievedPercent,
         status: getControlStatus(actualCost, budget, targetCost),
+        hasData: monthsWithData.has(month.key),
       }
     })
-  }, [compareRows])
+  }, [compareRows, monthsWithData])
 
   const selectedMonthSummary = useMemo(() => {
     const budget = filteredRows.reduce((sum, row) => sum + row.budget, 0)
@@ -951,6 +1204,8 @@ export default function LadkrabangBudgetDashboardPage() {
     const savingAchievedPercent =
       targetSaving > 0 ? (savingFromBudget / targetSaving) * 100 : 0
 
+    const status = getControlStatus(actualCost, budget, targetCost)
+
     return {
       budget,
       targetCost,
@@ -960,9 +1215,14 @@ export default function LadkrabangBudgetDashboardPage() {
       overBudgetAmount,
       gapToSavingTarget,
       savingAchievedPercent,
-      status: getControlStatus(actualCost, budget, targetCost),
+      status,
+      displayStatus: resolveDisplayStatus(
+        status,
+        monthsWithData.has(selectedMonth),
+        selectedMonth === currentMonthKey
+      ),
     }
-  }, [filteredRows])
+  }, [filteredRows, monthsWithData, selectedMonth, currentMonthKey])
 
   const yearToMonthSummary = useMemo(() => {
     const selectedIndex = getMonthIndex(selectedMonth)
@@ -979,6 +1239,8 @@ export default function LadkrabangBudgetDashboardPage() {
     const savingAchievedPercent =
       targetSaving > 0 ? (savingFromBudget / targetSaving) * 100 : 0
 
+    const status = getControlStatus(actualCost, budget, targetCost)
+
     return {
       budget,
       targetCost,
@@ -988,18 +1250,26 @@ export default function LadkrabangBudgetDashboardPage() {
       overBudgetAmount,
       gapToSavingTarget,
       savingAchievedPercent,
-      status: getControlStatus(actualCost, budget, targetCost),
-      period: `Jan - ${MONTHS[selectedIndex]?.label || ""} ${YEAR}`,
+      status,
+      // สะสม: มีข้อมูลถ้ามียอดเบิกเดือนใดก็ได้ตั้งแต่ ม.ค. ถึงเดือนที่เลือก
+      displayStatus: resolveDisplayStatus(
+        status,
+        ytmRows.some((row) => row.hasData),
+        selectedMonth === currentMonthKey
+      ),
+      period: `${MONTHS[0].label} - ${MONTHS[selectedIndex]?.fullLabel || ""}`,
     }
-  }, [monthlySummary, selectedMonth])
+  }, [monthlySummary, selectedMonth, currentMonthKey])
 
   const cardAnalysis = useMemo(() => {
-    const excellentRows = filteredRows.filter((row) => row.status === "excellent")
-    const withinBudgetRows = filteredRows.filter((row) => row.status === "within_budget")
-    const overBudgetRows = filteredRows.filter((row) => row.status === "over_budget")
+    // นับเฉพาะเดือนที่มียอดเบิกจริงแล้ว เดือนที่ยังไม่มีข้อมูลไม่นับเป็น "ผ่าน"
+    const rowsWithData = filteredRows.filter((row) => row.hasData)
+    const excellentRows = rowsWithData.filter((row) => row.status === "excellent")
+    const withinBudgetRows = rowsWithData.filter((row) => row.status === "within_budget")
+    const overBudgetRows = rowsWithData.filter((row) => row.status === "over_budget")
 
-    const passRows = filteredRows.filter((row) => row.status !== "over_budget")
-    const totalCards = filteredRows.length
+    const passRows = rowsWithData.filter((row) => row.status !== "over_budget")
+    const totalCards = rowsWithData.length
     const passRate = totalCards > 0 ? (passRows.length / totalCards) * 100 : 0
 
     const overBudgetAmount = overBudgetRows.reduce(
@@ -1025,16 +1295,29 @@ export default function LadkrabangBudgetDashboardPage() {
     }
   }, [filteredRows])
 
+  // กราฟรายเดือน ม.ค.–ธ.ค. ตามตัวกรองประเภทรถ/จุดประสงค์ (เหมือนการ์ดด้านบน)
   const overallBudgetChartData = useMemo(() => {
-    return [
-      {
-        name: selectedMonth,
-        Budget: selectedMonthSummary.budget,
-        "Target Cost": selectedMonthSummary.targetCost,
-        "Actual Cost": selectedMonthSummary.actualCost,
-      },
-    ]
-  }, [selectedMonth, selectedMonthSummary])
+    return MONTHS.map((month) => {
+      const rows = compareRows
+        .filter((row) => row.month === month.key)
+        .filter((row) => !selectedVehicle || row.ประเภทยานพาหนะ === selectedVehicle)
+        .filter((row) => !selectedCategory || row.จุดประสงค์การเบิก === selectedCategory)
+
+      const budget = rows.reduce((sum, row) => sum + row.budget, 0)
+      const targetCost = rows.reduce((sum, row) => sum + row.targetCost, 0)
+      const actualCost = rows.reduce((sum, row) => sum + row.actualCost, 0)
+      const hasData = monthsWithData.has(month.key)
+
+      return {
+        monthKey: month.key,
+        name: month.label,
+        Budget: budget,
+        "Target Cost": targetCost,
+        "Actual Cost": hasData ? actualCost : null,
+        isOver: hasData && actualCost > budget,
+      }
+    })
+  }, [compareRows, selectedVehicle, selectedCategory, monthsWithData])
 
   const categoryBudgetChartData = useMemo<CategoryBudgetChartRow[]>(() => {
     return filteredRows
@@ -1045,7 +1328,7 @@ export default function LadkrabangBudgetDashboardPage() {
         actualCost: row.actualCost,
         savingFromBudget: row.savingFromBudget,
         overBudgetAmount: row.overBudgetAmount,
-        status: row.status,
+        status: row.displayStatus,
       }))
       .sort((a, b) => {
         if (b.overBudgetAmount !== a.overBudgetAmount) {
@@ -1125,14 +1408,36 @@ export default function LadkrabangBudgetDashboardPage() {
     return buildPareto(filteredRows, "จุดประสงค์การเบิก")
   }, [filteredRows])
 
+  function clearDetail() {
+    detailAbortRef.current?.abort()
+    detailAbortRef.current = null
+    detailRequestIdRef.current += 1
+    setSelectedDetailTitle("")
+    setSelectedDetailMonth("")
+    setSelectedDetailGroup("")
+    setSelectedDetailRows([])
+    setDetailError("")
+    setDetailLoading(false)
+  }
+
   async function openProductGroupDetail(
     row: CompareRow,
     item: ProductGroupBreakdown
   ) {
+    // ยกเลิกคำขอเก่า และจำ id ไว้ ถ้าคำตอบเก่ามาทีหลังจะไม่ทับของใหม่
+    detailAbortRef.current?.abort()
+    const controller = new AbortController()
+    detailAbortRef.current = controller
+    const requestId = ++detailRequestIdRef.current
+
     try {
       setDetailLoading(true)
       setDetailError("")
-      setSelectedDetailTitle(`${row.AccName} / ${item.กลุ่มสินค้า}`)
+      setSelectedDetailTitle(
+        `${row.AccName} / ${item.กลุ่มสินค้า} (${getMonthLabel(row.month)})`
+      )
+      setSelectedDetailMonth(row.month)
+      setSelectedDetailGroup(item.กลุ่มสินค้า)
       setSelectedDetailRows([])
       setSummaryPage(1)
       setTransactionPage(1)
@@ -1142,45 +1447,61 @@ export default function LadkrabangBudgetDashboardPage() {
 
       const monthNumber = Number(row.month.split("-")[1])
 
+      // ไม่ส่ง vehicle_type และไม่ส่ง product_group ที่เป็นค่าแทน "ไม่ระบุกลุ่มสินค้า"
+      // แล้วกรองที่หน้าเว็บด้วยกฎเดียวกับการ์ด ยอดรวมจะตรงกับปุ่มที่กด
       const params = new URLSearchParams()
       params.append("year", String(YEAR))
       params.append("month", String(monthNumber))
       params.append("warehouse", WAREHOUSE)
-      params.append("product_group", item.กลุ่มสินค้า)
-      params.append("vehicle_type", row.ประเภทยานพาหนะ)
+      if (item.กลุ่มสินค้า !== NO_PRODUCT_GROUP) {
+        params.append("product_group", item.กลุ่มสินค้า)
+      }
 
       const response = await fetch(`/api/stock-result?${params.toString()}`, {
         cache: "no-store",
+        signal: controller.signal,
       })
 
-      const result = await response.json()
+      const result = await readJson(response)
 
-      if (!response.ok || result.success === false) {
-        throw new Error(result.error || "Failed to fetch product detail")
+      if (!response.ok || !result || result.success === false) {
+        throw new Error(`HTTP ${response.status}`)
       }
+
+      if (requestId !== detailRequestIdRef.current) return
 
       const rawRows: StockRawRow[] = result.data || []
 
-      const matchedRows = rawRows.filter((actual) =>
-        matchActualToBudget(actual, {
-          id: row.id,
-          คลังสินค้า: row.คลังสินค้า,
-          จุดประสงค์การเบิก: row.จุดประสงค์การเบิก,
-          AccName: row.AccName,
-          ประเภทรถร่วม: row.ประเภทรถร่วม,
-          ประเภทยานพาหนะ: row.ประเภทยานพาหนะ,
-          monthlyBudget: [],
-        })
+      const budgetRow: BudgetRow = {
+        id: row.id,
+        คลังสินค้า: row.คลังสินค้า,
+        จุดประสงค์การเบิก: row.จุดประสงค์การเบิก,
+        AccName: row.AccName,
+        ประเภทรถร่วม: row.ประเภทรถร่วม,
+        ประเภทยานพาหนะ: row.ประเภทยานพาหนะ,
+        monthlyBudget: [],
+      }
+
+      const matchedRows = rawRows.filter(
+        (actual) =>
+          (actual.กลุ่มสินค้า || NO_PRODUCT_GROUP) === item.กลุ่มสินค้า &&
+          matchActualToBudget(actual, budgetRow)
       )
 
       setSelectedDetailRows(buildProductTransactionBreakdown(matchedRows))
       scrollToDetailSection()
-    } catch (err: any) {
-      setDetailError(err.message || "Something went wrong")
+    } catch (err: unknown) {
+      if (isAbortError(err) || requestId !== detailRequestIdRef.current) return
+      setDetailError(
+        "โหลดรายการเบิกไม่ได้ ลองกดกลุ่มสินค้าอีกครั้ง ถ้ายังไม่ได้ให้แจ้งทีม IT"
+      )
       setSelectedDetailRows([])
       scrollToDetailSection()
     } finally {
-      setDetailLoading(false)
+      if (requestId === detailRequestIdRef.current) {
+        setDetailLoading(false)
+        detailAbortRef.current = null
+      }
     }
   }
 
@@ -1200,7 +1521,7 @@ export default function LadkrabangBudgetDashboardPage() {
       over_budget_amount: row.overBudgetAmount,
       gap_to_saving_target: row.gapToSavingTarget,
       saving_achieved_percent: row.savingAchievedPercent,
-      status: getStatusLabel(row.status),
+      status: getStatusLabel(row.displayStatus),
     }))
 
     const breakdownData = filteredRows.flatMap((row) =>
@@ -1298,7 +1619,11 @@ export default function LadkrabangBudgetDashboardPage() {
       type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     })
 
-    saveAs(blob, `product_detail_${selectedMonth}.xlsx`)
+    const groupSlug = selectedDetailGroup.replace(/[\\/:*?"<>|\s]+/g, "_")
+    saveAs(
+      blob,
+      `product_detail_${selectedDetailMonth || selectedMonth}${groupSlug ? `_${groupSlug}` : ""}.xlsx`
+    )
   }
 
   return (
@@ -1306,7 +1631,7 @@ export default function LadkrabangBudgetDashboardPage() {
       <div className="flex flex-col justify-between gap-3 md:flex-row md:items-end">
         <div>
           <h1 className="text-xl font-bold md:text-2xl">
-            Ladkrabang Procurement Cost Control 2026
+            คุมงบเบิกคลัง ลาดกระบัง ปี 2569
           </h1>
           <p className="text-sm text-muted-foreground">
             คลังสินค้า: {WAREHOUSE} | ยิ่งใช้ต่ำกว่า Budget ยิ่งดี และเป้าหมายสูงสุดคือประหยัดให้ได้ {TARGET_PERCENT_LABEL}
@@ -1314,17 +1639,25 @@ export default function LadkrabangBudgetDashboardPage() {
         </div>
 
         <button
+          type="button"
           onClick={fetchActualData}
           disabled={loading}
-          className="w-full rounded-md bg-black px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50 md:w-auto"
+          className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-black px-4 py-2.5 text-sm font-medium text-white disabled:opacity-50 dark:bg-slate-200 dark:text-slate-900 md:w-auto"
         >
-          {loading ? "Loading..." : "Refresh"}
+          {loading ? (
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+          ) : (
+            <RefreshCw className="h-4 w-4" aria-hidden />
+          )}
+          {loading ? "กำลังโหลด…" : "รีเฟรช"}
         </button>
       </div>
 
       <div className="rounded-xl border bg-white p-3 md:p-4">
         <button
+          type="button"
           onClick={() => setShowGuide((v) => !v)}
+          aria-expanded={showGuide}
           className="flex w-full items-center justify-between text-left"
         >
           <span className="font-semibold">วิธีอ่าน Dashboard</span>
@@ -1333,34 +1666,40 @@ export default function LadkrabangBudgetDashboardPage() {
 
         {showGuide && (
           <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-3">
-            <div className="rounded-lg border border-green-200 bg-green-50 p-3">
-              <p className="font-bold text-green-700">ดีมาก</p>
+            <div className="rounded-lg border border-green-200 bg-green-50 p-3 dark:bg-green-950/40">
+              <p className="font-bold text-green-700 dark:text-green-300">ดีมาก</p>
               <p className="text-sm text-muted-foreground">
                 Actual ต่ำกว่า Target Cost หลังลด {TARGET_PERCENT_LABEL} แปลว่าคุมงบและลด Cost ได้ตามเป้า
               </p>
             </div>
 
-            <div className="rounded-lg border border-yellow-200 bg-yellow-50 p-3">
-              <p className="font-bold text-yellow-700">อยู่ในงบ</p>
+            <div className="rounded-lg border border-yellow-200 bg-yellow-50 p-3 dark:bg-yellow-950/40">
+              <p className="font-bold text-yellow-700 dark:text-yellow-300">อยู่ในงบ</p>
               <p className="text-sm text-muted-foreground">
                 Actual ยังไม่เกิน Budget แต่ยังลด Cost ไม่ถึงเป้า {TARGET_PERCENT_LABEL}
               </p>
             </div>
 
-            <div className="rounded-lg border border-red-200 bg-red-50 p-3">
-              <p className="font-bold text-red-700">เกินงบ</p>
+            <div className="rounded-lg border border-red-200 bg-red-50 p-3 dark:bg-red-950/40">
+              <p className="font-bold text-red-700 dark:text-red-300">เกินงบ</p>
               <p className="text-sm text-muted-foreground">
                 Actual มากกว่า Budget ต้องรีบคุมค่าใช้จ่าย เพราะยิ่งเกินงบยิ่งแย่
               </p>
             </div>
+
+            <p className="text-xs text-muted-foreground md:col-span-3">
+              เดือนที่ยังไม่มียอดเบิกจริงจะขึ้น “ยังไม่มีข้อมูล” ส่วนเดือนปัจจุบันขึ้น “ยังไม่จบเดือน”
+              จนกว่าจะเกินงบหรือจบเดือน
+            </p>
           </div>
         )}
       </div>
 
       <div className="grid grid-cols-1 gap-3 rounded-xl border bg-white p-3 md:grid-cols-4 md:gap-4 md:p-4">
         <div className="space-y-1">
-          <label className="text-sm font-medium">Month</label>
+          <label htmlFor="sbl-month" className="text-sm font-medium">เดือน</label>
           <select
+            id="sbl-month"
             value={selectedMonth}
             onChange={(e) => setSelectedMonth(e.target.value)}
             className="w-full rounded-md border px-3 py-2.5 text-sm"
@@ -1374,8 +1713,9 @@ export default function LadkrabangBudgetDashboardPage() {
         </div>
 
         <div className="space-y-1">
-          <label className="text-sm font-medium">ประเภทยานพาหนะ</label>
+          <label htmlFor="sbl-vehicle" className="text-sm font-medium">ประเภทยานพาหนะ</label>
           <select
+            id="sbl-vehicle"
             value={selectedVehicle}
             onChange={(e) => setSelectedVehicle(e.target.value)}
             className="w-full rounded-md border px-3 py-2.5 text-sm"
@@ -1390,8 +1730,9 @@ export default function LadkrabangBudgetDashboardPage() {
         </div>
 
         <div className="space-y-1">
-          <label className="text-sm font-medium">จุดประสงค์การเบิก</label>
+          <label htmlFor="sbl-category" className="text-sm font-medium">จุดประสงค์การเบิก</label>
           <select
+            id="sbl-category"
             value={selectedCategory}
             onChange={(e) => setSelectedCategory(e.target.value)}
             className="w-full rounded-md border px-3 py-2.5 text-sm"
@@ -1407,17 +1748,61 @@ export default function LadkrabangBudgetDashboardPage() {
 
         <div className="flex items-end">
           <button
+            type="button"
             onClick={downloadExcel}
-            className="w-full rounded-md bg-green-600 px-4 py-2.5 text-sm font-medium text-white"
+            disabled={!loaded || loading}
+            title={!loaded ? "รอโหลดยอดเบิกจริงให้เสร็จก่อน" : undefined}
+            className="w-full rounded-md bg-green-600 px-4 py-2.5 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-50"
           >
-            Download Excel
+            ดาวน์โหลด Excel
           </button>
         </div>
       </div>
 
       {error && (
-        <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-          {error}
+        <div
+          role="alert"
+          className="flex flex-col gap-3 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950/40 dark:text-red-300 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={fetchActualData}
+            disabled={loading}
+            className="w-full shrink-0 rounded-md border border-red-300 bg-white px-3 py-1.5 text-xs font-medium text-red-700 dark:text-red-400 disabled:opacity-50 sm:w-auto"
+          >
+            ลองอีกครั้ง
+          </button>
+        </div>
+      )}
+
+      {!loaded && (
+        <div
+          className="flex flex-col items-center justify-center gap-2 rounded-xl border bg-white p-10 text-center text-sm text-muted-foreground"
+          aria-live="polite"
+        >
+          {loading ? (
+            <>
+              <Loader2 className="h-6 w-6 animate-spin" aria-hidden />
+              <p>กำลังโหลดยอดเบิกจริงทั้งปี อาจใช้เวลาสักครู่…</p>
+            </>
+          ) : (
+            <p>โหลดยอดเบิกจริงไม่สำเร็จ เลยยังไม่แสดงสถานะงบ</p>
+          )}
+        </div>
+      )}
+
+      {loaded && (
+      <>
+      {selectedMonth === currentMonthKey && monthsWithData.has(selectedMonth) && (
+        <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700 dark:bg-slate-800/60 dark:text-slate-200">
+          {getMonthLabel(selectedMonth)} ยังไม่จบเดือน ยอดเบิกจริงยังเพิ่มได้ เทียบกับ Budget เต็มเดือน
+        </div>
+      )}
+
+      {!monthsWithData.has(selectedMonth) && (
+        <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700 dark:bg-slate-800/60 dark:text-slate-200">
+          {getMonthLabel(selectedMonth)} ยังไม่มียอดเบิกจริง ตัวเลข Actual เลยเป็น 0 และยังไม่ให้สถานะ
         </div>
       )}
 
@@ -1452,15 +1837,15 @@ export default function LadkrabangBudgetDashboardPage() {
           <p
             className={`text-xl font-bold md:text-2xl ${
               selectedMonthSummary.savingFromBudget >= 0
-                ? "text-green-700"
-                : "text-red-700"
+                ? "text-green-700 dark:text-green-400"
+                : "text-red-700 dark:text-red-400"
             }`}
           >
             {formatNumber(Math.abs(selectedMonthSummary.savingFromBudget))}
           </p>
 
           {selectedMonthSummary.overBudgetAmount > 0 ? (
-            <p className="text-xs text-red-700">
+            <p className="text-xs text-red-700 dark:text-red-400">
               เกินงบ {formatNumber(selectedMonthSummary.overBudgetAmount)}
             </p>
           ) : (
@@ -1472,38 +1857,46 @@ export default function LadkrabangBudgetDashboardPage() {
 
         <div
           className={`col-span-2 rounded-xl border p-3 md:col-span-1 md:p-4 ${getStatusClass(
-            selectedMonthSummary.status
+            selectedMonthSummary.displayStatus
           )}`}
         >
           <p className="text-xs text-muted-foreground md:text-sm">
-            Budget Control Status
+            สถานะคุมงบ
           </p>
           <p className="text-xl font-bold md:text-2xl">
-            {getStatusShortLabel(selectedMonthSummary.status)}
+            {getStatusShortLabel(selectedMonthSummary.displayStatus)}
           </p>
-          <p className="text-xs">{getStatusLabel(selectedMonthSummary.status)}</p>
+          <p className="text-xs">{getStatusLabel(selectedMonthSummary.displayStatus)}</p>
+          {selectedMonthSummary.displayStatus === "in_progress" &&
+            selectedMonthSummary.budget > 0 && (
+              <p className="mt-1 text-xs">
+                ใช้ไปแล้ว{" "}
+                {((selectedMonthSummary.actualCost / selectedMonthSummary.budget) * 100).toFixed(1)}%
+                ของ Budget
+              </p>
+            )}
         </div>
       </div>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-5 md:gap-4">
         <div className="col-span-2 rounded-xl border bg-white p-3 md:col-span-2 md:p-4">
           <p className="text-xs text-muted-foreground md:text-sm">
-            Year to Month Budget
+            Budget สะสมถึงเดือนที่เลือก
           </p>
           <p className="text-xl font-bold md:text-2xl">
             {formatNumber(yearToMonthSummary.budget)}
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            Period: {yearToMonthSummary.period}
+            ช่วง: {yearToMonthSummary.period}
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            YTM saving target {TARGET_PERCENT_LABEL}: {formatNumber(yearToMonthSummary.targetSaving)}
+            เป้าประหยัดสะสม {TARGET_PERCENT_LABEL}: {formatNumber(yearToMonthSummary.targetSaving)}
           </p>
         </div>
 
         <div className="col-span-2 rounded-xl border bg-white p-3 md:col-span-2 md:p-4">
           <p className="text-xs text-muted-foreground md:text-sm">
-            Year to Month Actual Cost
+            Actual สะสมถึงเดือนที่เลือก
           </p>
           <p className="text-xl font-bold md:text-2xl">
             {formatNumber(yearToMonthSummary.actualCost)}
@@ -1511,85 +1904,119 @@ export default function LadkrabangBudgetDashboardPage() {
           <p
             className={`mt-1 text-xs ${
               yearToMonthSummary.savingFromBudget >= 0
-                ? "text-green-700"
-                : "text-red-700"
+                ? "text-green-700 dark:text-green-400"
+                : "text-red-700 dark:text-red-400"
             }`}
           >
-            YTM saving from budget: {formatNumber(yearToMonthSummary.savingFromBudget)}
+            ประหยัดจาก Budget สะสม: {formatNumber(yearToMonthSummary.savingFromBudget)}
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            Target cost after {TARGET_PERCENT_LABEL} reduction: {formatNumber(yearToMonthSummary.targetCost)}
+            Target Cost สะสมหลังลด {TARGET_PERCENT_LABEL}: {formatNumber(yearToMonthSummary.targetCost)}
           </p>
         </div>
 
         <div
           className={`col-span-2 rounded-xl border p-3 md:col-span-1 md:p-4 ${getStatusClass(
-            yearToMonthSummary.status
+            yearToMonthSummary.displayStatus
           )}`}
         >
           <p className="text-xs text-muted-foreground md:text-sm">
-            YTM Budget Control
+            สถานะคุมงบสะสม
           </p>
           <p className="text-xl font-bold md:text-2xl">
-            {getStatusShortLabel(yearToMonthSummary.status)}
+            {getStatusShortLabel(yearToMonthSummary.displayStatus)}
           </p>
-          <p className="mt-1 text-xs">{getStatusLabel(yearToMonthSummary.status)}</p>
+          <p className="mt-1 text-xs">{getStatusLabel(yearToMonthSummary.displayStatus)}</p>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        <div className="rounded-xl border bg-white p-3 md:p-4">
-          <div className="mb-4">
-            <h2 className="text-base font-semibold md:text-lg">
-              Overall Budget vs Actual
-            </h2>
-            <p className="text-sm text-muted-foreground">
-              ดูภาพรวมเดือนที่เลือก ว่า Actual เกิน Budget หรือยังอยู่ในงบ
-            </p>
-          </div>
-
-          <ChartScrollContainer minWidth={520} height={320}>
-            <ResponsiveContainer width="100%" height="100%">
-              <ComposedChart
-                data={overallBudgetChartData}
-                margin={{ top: 20, right: 30, left: 20, bottom: 20 }}
-              >
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="name" />
-                <YAxis tickFormatter={(value) => Number(value).toLocaleString()} />
-                <Tooltip
-                  formatter={(value: any, name: any) => [
-                    formatNumber(Number(value)),
-                    name,
-                  ]}
-                />
-
-                <Bar dataKey="Budget" fill="#D1D5DB" radius={[6, 6, 0, 0]} />
-                <Bar dataKey="Target Cost" fill="#111827" radius={[6, 6, 0, 0]} />
-                <Line
-                  type="monotone"
-                  dataKey="Actual Cost"
-                  stroke="#DC2626"
-                  strokeWidth={3}
-                  dot={{ r: 5 }}
-                />
-              </ComposedChart>
-            </ResponsiveContainer>
-          </ChartScrollContainer>
+      <div className="rounded-xl border bg-white p-3 md:p-4">
+        <div className="mb-4">
+          <h2 className="text-base font-semibold md:text-lg">
+            Budget เทียบ Actual รายเดือน ปี 2569
+          </h2>
+          <p className="text-sm text-muted-foreground">
+            แท่งเทา = Budget · เส้นประ = Target Cost (Budget × {Math.round(TARGET_COST_RATE * 100)}%) ·
+            แท่งสี = Actual (เขียว = ไม่เกินงบ, แดง = เกินงบ) · เดือนที่เลือกสีเข้ม
+          </p>
         </div>
 
+        <ChartScrollContainer minWidth={640} height={340}>
+          <ResponsiveContainer width="100%" height="100%">
+            <ComposedChart
+              data={overallBudgetChartData}
+              margin={{ top: 24, right: 20, left: 10, bottom: 10 }}
+            >
+              <CartesianGrid strokeDasharray="3 3" />
+              <XAxis dataKey="name" interval={0} tick={{ fontSize: 12 }} />
+              <YAxis
+                tickFormatter={(value) => formatCompact(Number(value))}
+                tick={{ fontSize: 11 }}
+              />
+              <Tooltip
+                formatter={(value: unknown, name: unknown) => [
+                  value === null || value === undefined
+                    ? "ยังไม่มีข้อมูล"
+                    : formatNumber(Number(value)),
+                  String(name ?? ""),
+                ]}
+              />
+
+              <Bar dataKey="Budget" fill="#D1D5DB" radius={[6, 6, 0, 0]}>
+                <LabelList
+                  dataKey="Budget"
+                  position="top"
+                  fontSize={10}
+                  fill="#6B7280"
+                  formatter={compactLabel}
+                />
+              </Bar>
+              <Bar dataKey="Actual Cost" radius={[6, 6, 0, 0]}>
+                {overallBudgetChartData.map((entry) => (
+                  <Cell
+                    key={`overall-${entry.monthKey}`}
+                    fill={entry.isOver ? "#DC2626" : "#16A34A"}
+                    fillOpacity={entry.monthKey === selectedMonth ? 1 : 0.55}
+                  />
+                ))}
+                <LabelList
+                  dataKey="Actual Cost"
+                  position="top"
+                  fontSize={10}
+                  fill="#64748B"
+                  formatter={compactLabel}
+                />
+              </Bar>
+              <Line
+                type="monotone"
+                dataKey="Target Cost"
+                stroke="#64748B"
+                strokeWidth={2}
+                strokeDasharray="6 4"
+                dot={{ r: 3 }}
+              />
+            </ComposedChart>
+          </ResponsiveContainer>
+        </ChartScrollContainer>
+      </div>
+
+      <div>
         <div className="rounded-xl border bg-white p-3 md:p-4">
           <div className="mb-4">
             <h2 className="text-base font-semibold md:text-lg">
-              Which Category Makes Over Budget?
+              หมวดที่เกินงบ เดือน {getMonthLabel(selectedMonth)}
             </h2>
             <p className="text-sm text-muted-foreground">
               เรียงจากหมวดที่เกินงบมากที่สุด เพื่อเห็นสาเหตุที่ทำให้บริษัท Over Budget
             </p>
           </div>
 
-          {overBudgetRanking.length === 0 ? (
-            <div className="flex h-[320px] items-center justify-center rounded-lg border bg-green-50 text-sm text-green-700 md:h-[360px]">
+          {!monthsWithData.has(selectedMonth) ? (
+            <div className="flex h-[120px] items-center justify-center rounded-lg border bg-gray-50 text-sm text-muted-foreground">
+              ยังไม่มียอดเบิกจริงของเดือนนี้
+            </div>
+          ) : overBudgetRanking.length === 0 ? (
+            <div className="flex h-[120px] items-center justify-center rounded-lg border bg-green-50 text-sm text-green-700 dark:bg-green-950/40 dark:text-green-300">
               ไม่มีหมวดที่เกิน Budget ในเดือนนี้
             </div>
           ) : (
@@ -1597,11 +2024,11 @@ export default function LadkrabangBudgetDashboardPage() {
               {overBudgetRanking.map((row, index) => (
                 <div
                   key={`${row.name}-${index}`}
-                  className="rounded-lg border border-red-200 bg-red-50 p-3"
+                  className="rounded-lg border border-red-200 bg-red-50 p-3 dark:bg-red-950/40"
                 >
                   <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                     <div>
-                      <p className="text-sm font-semibold text-red-700">
+                      <p className="text-sm font-semibold text-red-700 dark:text-red-400">
                         #{index + 1} {row.name}
                       </p>
                       <p className="text-xs text-muted-foreground">
@@ -1609,7 +2036,7 @@ export default function LadkrabangBudgetDashboardPage() {
                       </p>
                     </div>
 
-                    <p className="shrink-0 text-sm font-bold text-red-700">
+                    <p className="shrink-0 text-sm font-bold text-red-700 dark:text-red-400">
                       {formatNumber(row.overBudgetAmount)}
                     </p>
                   </div>
@@ -1626,8 +2053,8 @@ export default function LadkrabangBudgetDashboardPage() {
                     </div>
 
                     <div className="rounded-md bg-white p-2">
-                      <p className="text-muted-foreground">Over</p>
-                      <p className="font-bold text-red-700">
+                      <p className="text-muted-foreground">เกิน</p>
+                      <p className="font-bold text-red-700 dark:text-red-400">
                         {formatNumber(row.overBudgetAmount)}
                       </p>
                     </div>
@@ -1642,7 +2069,7 @@ export default function LadkrabangBudgetDashboardPage() {
       <div className="rounded-xl border bg-white p-3 md:p-4">
         <div className="mb-4">
           <h2 className="text-base font-semibold md:text-lg">
-            Budget vs Actual by รายหมวด
+            Budget เทียบ Actual รายหมวด
           </h2>
           <p className="text-sm text-muted-foreground">
             เปรียบเทียบ Budget, Target Cost และ Actual Cost ของแต่ละหมวด
@@ -1669,19 +2096,35 @@ export default function LadkrabangBudgetDashboardPage() {
               <YAxis tickFormatter={(value) => Number(value).toLocaleString()} />
 
               <Tooltip
-                formatter={(value: any, name: any) => [
+                formatter={(value: unknown, name: unknown) => [
                   formatNumber(Number(value)),
-                  name,
+                  String(name ?? ""),
                 ]}
               />
 
-              <Bar dataKey="budget" name="Budget" fill="#D1D5DB" radius={[6, 6, 0, 0]} />
+              <Bar dataKey="budget" name="Budget" fill="#D1D5DB" radius={[6, 6, 0, 0]}>
+                <LabelList
+                  dataKey="budget"
+                  position="top"
+                  fontSize={10}
+                  fill="#6B7280"
+                  formatter={compactLabel}
+                />
+              </Bar>
               <Bar
                 dataKey="targetCost"
                 name={`Target Cost หลังลด ${TARGET_PERCENT_LABEL}`}
-                fill="#111827"
+                fill="#64748B"
                 radius={[6, 6, 0, 0]}
-              />
+              >
+                <LabelList
+                  dataKey="targetCost"
+                  position="top"
+                  fontSize={10}
+                  fill="#64748B"
+                  formatter={compactLabel}
+                />
+              </Bar>
               <Line
                 type="monotone"
                 dataKey="actualCost"
@@ -1689,7 +2132,17 @@ export default function LadkrabangBudgetDashboardPage() {
                 stroke="#DC2626"
                 strokeWidth={3}
                 dot={{ r: 4 }}
-              />
+              >
+                <LabelList
+                  dataKey="actualCost"
+                  position="right"
+                  offset={8}
+                  fontSize={11}
+                  fontWeight={700}
+                  fill="#DC2626"
+                  formatter={compactLabel}
+                />
+              </Line>
             </ComposedChart>
           </ResponsiveContainer>
         </ChartScrollContainer>
@@ -1698,7 +2151,7 @@ export default function LadkrabangBudgetDashboardPage() {
       <div className="rounded-xl border bg-white p-3 md:p-4">
         <div className="mb-4">
           <h2 className="text-base font-semibold md:text-lg">
-            Over Budget Amount by รายหมวด
+            ยอดเกินงบ รายหมวด
           </h2>
           <p className="text-sm text-muted-foreground">
             ยิ่งแท่งสูง แปลว่าหมวดนั้นเป็นตัวทำให้บริษัทเกินงบมากที่สุด
@@ -1725,15 +2178,15 @@ export default function LadkrabangBudgetDashboardPage() {
               <YAxis tickFormatter={(value) => Number(value).toLocaleString()} />
 
               <Tooltip
-                formatter={(value: any, name: any) => [
+                formatter={(value: unknown, name: unknown) => [
                   formatNumber(Number(value)),
-                  name,
+                  String(name ?? ""),
                 ]}
               />
 
               <Bar
                 dataKey="overBudgetAmount"
-                name="Over Budget Amount"
+                name="ยอดเกินงบ"
                 radius={[6, 6, 0, 0]}
               >
                 {categoryBudgetChartData.map((entry, index) => (
@@ -1742,56 +2195,64 @@ export default function LadkrabangBudgetDashboardPage() {
                     fill={entry.overBudgetAmount > 0 ? "#DC2626" : "#D1D5DB"}
                   />
                 ))}
+                <LabelList
+                  dataKey="overBudgetAmount"
+                  position="top"
+                  fontSize={11}
+                  fill="#DC2626"
+                  formatter={(v) => (Number(v) > 0 ? formatCompact(Number(v)) : "0")}
+                />
               </Bar>
             </ComposedChart>
           </ResponsiveContainer>
         </ChartScrollContainer>
       </div>
 
-      <ParetoChart data={paretoByCategory} title="Pareto by จุดประสงค์การเบิก" />
+      <ParetoChart data={paretoByCategory} title="Pareto ตามจุดประสงค์การเบิก" />
 
       <div className="rounded-xl border bg-white p-3 md:p-4">
         <div className="mb-4">
           <h2 className="text-base font-semibold md:text-lg">
-            Card Pass / Not Pass Analysis
+            สรุปผ่าน / ไม่ผ่าน รายหมวด
           </h2>
           <p className="text-sm text-muted-foreground">
-            วิเคราะห์จาก Card รายหมวดว่าอันไหนคุมงบได้ และอันไหนต้องรีบแก้ไข
+            ดูจากการ์ดรายหมวดว่าอันไหนคุมงบได้ และอันไหนต้องรีบแก้
+            {selectedMonth === currentMonthKey && " (เดือนนี้ยังไม่จบ ตัวเลขยังเปลี่ยนได้)"}
           </p>
         </div>
 
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-4">
           <div className="rounded-lg border bg-gray-50 p-3 md:p-4">
-            <p className="text-sm text-muted-foreground">Total Cards</p>
+            <p className="text-sm text-muted-foreground">หมวดที่มียอดเบิก</p>
             <p className="text-xl font-bold md:text-2xl">
               {cardAnalysis.totalCards}
             </p>
           </div>
 
-          <div className="rounded-lg border border-green-200 bg-green-50 p-3 md:p-4">
-            <p className="text-sm text-green-700">ดีมาก</p>
-            <p className="text-xl font-bold text-green-700 md:text-2xl">
+          <div className="rounded-lg border border-green-200 bg-green-50 p-3 dark:bg-green-950/40 md:p-4">
+            <p className="text-sm text-green-700 dark:text-green-400">ดีมาก</p>
+            <p className="text-xl font-bold text-green-700 dark:text-green-400 md:text-2xl">
               {cardAnalysis.excellentRows.length}
             </p>
-            <p className="text-xs text-green-700">ลดได้ตามเป้า {TARGET_PERCENT_LABEL}</p>
+            <p className="text-xs text-green-700 dark:text-green-400">ลดได้ตามเป้า {TARGET_PERCENT_LABEL}</p>
           </div>
 
-          <div className="rounded-lg border border-yellow-200 bg-yellow-50 p-3 md:p-4">
-            <p className="text-sm text-yellow-700">อยู่ในงบ</p>
-            <p className="text-xl font-bold text-yellow-700 md:text-2xl">
+          <div className="rounded-lg border border-yellow-200 bg-yellow-50 p-3 dark:bg-yellow-950/40 md:p-4">
+            <p className="text-sm text-yellow-700 dark:text-yellow-400">อยู่ในงบ</p>
+            <p className="text-xl font-bold text-yellow-700 dark:text-yellow-400 md:text-2xl">
               {cardAnalysis.withinBudgetRows.length}
             </p>
-            <p className="text-xs text-yellow-700">
+            <p className="text-xs text-yellow-700 dark:text-yellow-400">
               ยังต้องลดเพิ่ม {formatNumber(cardAnalysis.needMoreSaving)}
             </p>
           </div>
 
-          <div className="rounded-lg border border-red-200 bg-red-50 p-3 md:p-4">
-            <p className="text-sm text-red-700">เกินงบ</p>
-            <p className="text-xl font-bold text-red-700 md:text-2xl">
+          <div className="rounded-lg border border-red-200 bg-red-50 p-3 dark:bg-red-950/40 md:p-4">
+            <p className="text-sm text-red-700 dark:text-red-400">เกินงบ</p>
+            <p className="text-xl font-bold text-red-700 dark:text-red-400 md:text-2xl">
               {cardAnalysis.overBudgetRows.length}
             </p>
-            <p className="text-xs text-red-700">
+            <p className="text-xs text-red-700 dark:text-red-400">
               เกินงบรวม {formatNumber(cardAnalysis.overBudgetAmount)}
             </p>
           </div>
@@ -1799,9 +2260,11 @@ export default function LadkrabangBudgetDashboardPage() {
 
         <div className="mt-4 rounded-lg border bg-white p-3 md:p-4">
           <div className="mb-2 flex items-center justify-between">
-            <p className="text-sm font-medium">Pass Rate</p>
+            <p className="text-sm font-medium">อัตราผ่าน</p>
             <p className="text-sm font-bold">
-              {cardAnalysis.passRate.toFixed(1)}%
+              {cardAnalysis.totalCards > 0
+                ? `${cardAnalysis.passRate.toFixed(1)}%`
+                : "—"}
             </p>
           </div>
 
@@ -1815,7 +2278,7 @@ export default function LadkrabangBudgetDashboardPage() {
           </div>
 
           <p className="mt-2 text-xs text-muted-foreground">
-            Pass = Card ที่ไม่เกิน Budget รวมทั้ง “ดีมาก” และ “อยู่ในงบ”
+            ผ่าน = หมวดที่ไม่เกิน Budget รวมทั้ง “ดีมาก” และ “อยู่ในงบ” (ไม่นับเดือนที่ยังไม่มียอดเบิก)
           </p>
         </div>
       </div>
@@ -1824,13 +2287,9 @@ export default function LadkrabangBudgetDashboardPage() {
         {filteredRows.map((row) => (
           <div
             key={row.id}
-            className={`rounded-xl border bg-white p-3 md:p-4 ${
-              row.status === "excellent"
-                ? "border-green-200"
-                : row.status === "within_budget"
-                  ? "border-yellow-200"
-                  : "border-red-200"
-            }`}
+            className={`rounded-xl border bg-white p-3 md:p-4 ${getCardBorderClass(
+              row.displayStatus
+            )}`}
           >
             <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
               <div>
@@ -1845,10 +2304,10 @@ export default function LadkrabangBudgetDashboardPage() {
 
               <span
                 className={`w-fit rounded-full px-3 py-1 text-xs font-medium ${getBadgeClass(
-                  row.status
+                  row.displayStatus
                 )}`}
               >
-                {getStatusShortLabel(row.status)}
+                {getStatusShortLabel(row.displayStatus)}
               </span>
             </div>
 
@@ -1875,10 +2334,10 @@ export default function LadkrabangBudgetDashboardPage() {
               </div>
 
               <div className="rounded-lg bg-gray-50 p-3">
-                <p className="text-xs text-muted-foreground">Saving / Over</p>
+                <p className="text-xs text-muted-foreground">ประหยัด / เกิน</p>
                 <p
                   className={`text-sm font-bold md:text-base ${
-                    row.savingFromBudget >= 0 ? "text-green-700" : "text-red-700"
+                    row.savingFromBudget >= 0 ? "text-green-700 dark:text-green-400" : "text-red-700 dark:text-red-400"
                   }`}
                 >
                   {formatNumber(row.savingFromBudget)}
@@ -1887,22 +2346,36 @@ export default function LadkrabangBudgetDashboardPage() {
             </div>
 
             <div className="mt-4 rounded-lg border bg-gray-50 p-3">
-              <p className="text-sm font-semibold">Card Analysis</p>
+              <p className="text-sm font-semibold">สรุปหมวดนี้</p>
 
-              {row.status === "excellent" && (
-                <p className="mt-1 text-sm text-green-700">
+              {row.displayStatus === "no_data" && (
+                <p className="mt-1 text-sm text-muted-foreground">
+                  ยังไม่มียอดเบิกจริงของเดือนนี้
+                </p>
+              )}
+
+              {row.displayStatus === "in_progress" && (
+                <p className="mt-1 text-sm text-slate-700 dark:text-slate-200">
+                  เดือนนี้ยังไม่จบ ตอนนี้ใช้ไป {formatNumber(row.actualCost)} จาก Budget{" "}
+                  {formatNumber(row.budget)} ยังเหลือ {formatNumber(Math.max(row.targetCost - row.actualCost, 0))}{" "}
+                  ก่อนถึง Target Cost
+                </p>
+              )}
+
+              {row.displayStatus === "excellent" && (
+                <p className="mt-1 text-sm text-green-700 dark:text-green-400">
                   ผ่านดีมาก: Actual ต่ำกว่า Target Cost แล้ว ประหยัดได้ตามเป้า {TARGET_PERCENT_LABEL}
                 </p>
               )}
 
-              {row.status === "within_budget" && (
-                <p className="mt-1 text-sm text-yellow-700">
+              {row.displayStatus === "within_budget" && (
+                <p className="mt-1 text-sm text-yellow-700 dark:text-yellow-400">
                   ผ่านงบ แต่ยังไม่ถึงเป้าลด {TARGET_PERCENT_LABEL}: ต้องลดเพิ่มอีก {formatNumber(row.gapToSavingTarget)}
                 </p>
               )}
 
-              {row.status === "over_budget" && (
-                <p className="mt-1 text-sm text-red-700">
+              {row.displayStatus === "over_budget" && (
+                <p className="mt-1 text-sm text-red-700 dark:text-red-400">
                   ไม่ผ่าน: Actual เกิน Budget อยู่ {formatNumber(row.overBudgetAmount)} ต้องรีบคุมค่าใช้จ่าย
                 </p>
               )}
@@ -1911,17 +2384,19 @@ export default function LadkrabangBudgetDashboardPage() {
             <div className="mt-5 rounded-lg border bg-gray-50 p-3">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
-                  <p className="text-sm font-semibold">Breakdown by กลุ่มสินค้า</p>
+                  <p className="text-sm font-semibold">แยกตามกลุ่มสินค้า</p>
                   <p className="text-xs text-muted-foreground">
-                    กดเพื่อดู Cost แยกตามกลุ่มสินค้า และ drill down ถึง Transaction
+                    กดดูยอดแยกกลุ่มสินค้า แล้วกดกลุ่มเพื่อดูรายการเบิกตามวันที่ + ทะเบียน
                   </p>
                 </div>
 
                 <button
+                  type="button"
                   onClick={() => toggleBreakdown(row.id)}
-                  className="w-full rounded-md border bg-white px-3 py-2 text-xs font-medium hover:bg-gray-100 sm:w-auto"
+                  aria-expanded={!!openBreakdownCards[row.id]}
+                  className="w-full rounded-md border bg-white px-3 py-2 text-xs font-medium hover:bg-gray-100 dark:hover:bg-gray-800 sm:w-auto"
                 >
-                  {openBreakdownCards[row.id] ? "Hide" : "View Breakdown"}
+                  {openBreakdownCards[row.id] ? "ซ่อน" : "ดูแยกกลุ่มสินค้า"}
                 </button>
               </div>
 
@@ -1929,15 +2404,16 @@ export default function LadkrabangBudgetDashboardPage() {
                 <div className="mt-3">
                   {row.breakdownByProductGroup.length === 0 ? (
                     <div className="rounded-md border bg-white p-3 text-center text-sm text-muted-foreground">
-                      No actual cost breakdown
+                      ยังไม่มียอดเบิกในหมวดนี้
                     </div>
                   ) : (
                     <div className="space-y-3">
                       {row.breakdownByProductGroup.map((item) => (
                         <button
+                          type="button"
                           key={item.กลุ่มสินค้า}
                           onClick={() => openProductGroupDetail(row, item)}
-                          className="w-full rounded-md border bg-white p-3 text-left transition hover:border-black hover:shadow-sm"
+                          className="w-full rounded-md border bg-white p-3 text-left transition hover:border-black hover:shadow-sm dark:hover:border-gray-400"
                         >
                           <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                             <div className="min-w-0">
@@ -1945,10 +2421,10 @@ export default function LadkrabangBudgetDashboardPage() {
                                 {item.กลุ่มสินค้า}
                               </p>
                               <p className="text-xs text-muted-foreground">
-                                {item.percentage.toFixed(1)}% of card actual cost
+                                {item.percentage.toFixed(1)}% ของยอดเบิกหมวดนี้
                               </p>
                               <p className="mt-1 text-xs text-muted-foreground">
-                                Click to drill down
+                                กดดูรายการ
                               </p>
                             </div>
 
@@ -1959,7 +2435,7 @@ export default function LadkrabangBudgetDashboardPage() {
 
                           <div className="mt-2 h-2 overflow-hidden rounded-full bg-gray-100">
                             <div
-                              className="h-full rounded-full bg-black"
+                              className="h-full rounded-full bg-black dark:bg-slate-300"
                               style={{
                                 width: `${Math.min(item.percentage, 100)}%`,
                               }}
@@ -1984,52 +2460,56 @@ export default function LadkrabangBudgetDashboardPage() {
           <div className="mb-4 flex flex-col justify-between gap-3 md:flex-row md:items-start">
             <div>
               <h2 className="text-base font-semibold md:text-lg">
-                Product Detail Breakdown
+                รายการเบิกของกลุ่มสินค้า
               </h2>
               <p className="text-sm text-muted-foreground">
-                {selectedDetailTitle || "Select product group"}
+                {selectedDetailTitle || "เลือกกลุ่มสินค้าจากการ์ดด้านบน"}
               </p>
               <p className="text-xs text-muted-foreground">
-                Group by transaction: วันที่ + ทะเบียน
+                รวมตาม วันที่ + ทะเบียน
               </p>
             </div>
 
             <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
               {selectedDetailRows.length > 0 && (
                 <button
+                  type="button"
                   onClick={downloadProductDetailExcel}
                   className="w-full rounded-md bg-green-600 px-3 py-2 text-sm text-white sm:w-auto"
                 >
-                  Download Detail
+                  ดาวน์โหลดรายการ
                 </button>
               )}
 
               <button
-                onClick={() => {
-                  setSelectedDetailTitle("")
-                  setSelectedDetailRows([])
-                  setDetailError("")
-                }}
+                type="button"
+                onClick={clearDetail}
                 className="w-full rounded-md border px-3 py-2 text-sm sm:w-auto"
               >
-                Clear Detail
+                ปิดรายการ
               </button>
             </div>
           </div>
 
           {detailLoading && (
-            <p className="text-sm text-muted-foreground">Loading detail...</p>
+            <p className="flex items-center gap-2 text-sm text-muted-foreground" aria-live="polite">
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+              กำลังโหลดรายการเบิก…
+            </p>
           )}
 
           {detailError && (
-            <div className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+            <div
+              role="alert"
+              className="rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950/40 dark:text-red-300"
+            >
               {detailError}
             </div>
           )}
 
           {!detailLoading && !detailError && selectedDetailRows.length === 0 && (
             <div className="rounded-md border bg-gray-50 p-6 text-center text-sm text-muted-foreground">
-              No product detail
+              ไม่พบรายการเบิกของกลุ่มนี้
             </div>
           )}
 
@@ -2037,7 +2517,7 @@ export default function LadkrabangBudgetDashboardPage() {
             <div className="space-y-6">
               <div className="grid grid-cols-2 gap-3 md:grid-cols-4 md:gap-4">
                 <div className="rounded-lg border bg-gray-50 p-3 md:p-4">
-                  <p className="text-sm text-muted-foreground">Unique ทะเบียน</p>
+                  <p className="text-sm text-muted-foreground">จำนวนทะเบียน</p>
                   <p className="text-xl font-bold md:text-2xl">
                     {detailStats.uniquePlateCount.toLocaleString()}
                   </p>
@@ -2045,7 +2525,7 @@ export default function LadkrabangBudgetDashboardPage() {
 
                 <div className="rounded-lg border bg-gray-50 p-3 md:p-4">
                   <p className="text-sm text-muted-foreground">
-                    Unique รหัสสินค้า
+                    จำนวนรหัสสินค้า
                   </p>
                   <p className="text-xl font-bold md:text-2xl">
                     {detailStats.uniqueProductCodeCount.toLocaleString()}
@@ -2054,7 +2534,7 @@ export default function LadkrabangBudgetDashboardPage() {
 
                 <div className="rounded-lg border bg-gray-50 p-3 md:p-4">
                   <p className="text-sm text-muted-foreground">
-                    Count รหัสสินค้า
+                    จำนวนบรรทัดเบิก
                   </p>
                   <p className="text-xl font-bold md:text-2xl">
                     {detailStats.productCodeCount.toLocaleString()}
@@ -2062,7 +2542,7 @@ export default function LadkrabangBudgetDashboardPage() {
                 </div>
 
                 <div className="rounded-lg border bg-gray-50 p-3 md:p-4">
-                  <p className="text-sm text-muted-foreground">Total Cost</p>
+                  <p className="text-sm text-muted-foreground">ยอดรวม</p>
                   <p className="text-xl font-bold md:text-2xl">
                     {formatNumber(detailStats.totalCost)}
                   </p>
@@ -2071,7 +2551,7 @@ export default function LadkrabangBudgetDashboardPage() {
 
               <div className="overflow-hidden rounded-lg border bg-white">
                 <div className="border-b bg-gray-50 p-4">
-                  <h3 className="font-semibold">Product Code Summary</h3>
+                  <h3 className="font-semibold">สรุปตามรหัสสินค้า</h3>
                   <p className="text-sm text-muted-foreground">
                     แสดงหน้า ละ 10 รายการ เรียงจาก Cost สูงสุด
                   </p>
@@ -2084,19 +2564,19 @@ export default function LadkrabangBudgetDashboardPage() {
                         <th className="px-4 py-3 text-left">รหัสสินค้า</th>
                         <th className="px-4 py-3 text-left">ชื่อสินค้า</th>
                         <th className="px-4 py-3 text-right">
-                          <ColHeader label="Count" tip="จำนวนครั้งที่เบิกสินค้านี้ (นับตาม row ใน stock)" />
+                          <ColHeader label="จำนวนบรรทัด" tip="จำนวนครั้งที่เบิกสินค้านี้ (นับตาม row ใน stock)" />
                         </th>
                         <th className="px-4 py-3 text-right">
-                          <ColHeader label="Transactions" tip="จำนวน transaction ที่มีสินค้านี้ (นับตาม วันที่ + ทะเบียน)" />
+                          <ColHeader label="จำนวนครั้ง" tip="จำนวน transaction ที่มีสินค้านี้ (นับตาม วันที่ + ทะเบียน)" />
                         </th>
                         <th className="px-4 py-3 text-right">
-                          <ColHeader label="Actual Issue" tip="จำนวนที่จ่ายออกจริง (หน่วยตามสินค้า เช่น เส้น / ชิ้น)" />
+                          <ColHeader label="จำนวนจ่าย" tip="จำนวนที่จ่ายออกจริง (หน่วยตามสินค้า เช่น เส้น / ชิ้น)" />
                         </th>
                         <th className="px-4 py-3 text-right">
                           <ColHeader label="ราคาทุน (เฉลี่ย)" tip="ราคาทุนต่อหน่วย เฉลี่ยจากทุก row ของสินค้านี้" />
                         </th>
                         <th className="px-4 py-3 text-right">
-                          <ColHeader label="Total Cost" tip="ยอดรวมค่าใช้จ่ายจริงของสินค้านี้ทั้งหมด" />
+                          <ColHeader label="ยอดรวม" tip="ยอดรวมค่าใช้จ่ายจริงของสินค้านี้ทั้งหมด" />
                         </th>
                         <th className="px-4 py-3 text-right">
                           <ColHeader label="%" tip="สัดส่วน Total Cost ของสินค้านี้ เทียบกับยอดรวมทั้งกลุ่ม" />
@@ -2144,9 +2624,9 @@ export default function LadkrabangBudgetDashboardPage() {
               <div className="overflow-hidden rounded-lg border bg-white">
                 <div className="flex items-center justify-between border-b bg-gray-50 p-4">
                   <div>
-                    <h3 className="font-semibold">Transaction Detail</h3>
+                    <h3 className="font-semibold">รายการตามวันที่ + ทะเบียน</h3>
                     <p className="text-sm text-muted-foreground">
-                      Group by วันที่ + ทะเบียน แสดงหน้า ละ 10 transaction
+                      แสดงหน้าละ 10 รายการ เรียงจากยอดสูงสุด กดเพื่อดูสินค้า
                     </p>
                   </div>
                 </div>
@@ -2163,32 +2643,34 @@ export default function LadkrabangBudgetDashboardPage() {
                         className="overflow-hidden rounded-lg border bg-white"
                       >
                         <button
+                          type="button"
                           onClick={() => toggleTransaction(transactionKey)}
+                          aria-expanded={isOpen}
                           className="w-full border-b bg-gray-50 p-4 text-left transition hover:bg-gray-100"
                         >
                           <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                             <div>
                               <p className="text-sm text-muted-foreground">
-                                Transaction
+                                วันที่ | ทะเบียน
                               </p>
                               <p className="font-semibold">
                                 {transaction.วันที่} | {transaction.ทะเบียน}
                               </p>
                               <p className="text-xs text-muted-foreground">
-                                {items.length.toLocaleString()} items
+                                {items.length.toLocaleString()} รายการ
                               </p>
                             </div>
 
                             <div className="grid grid-cols-3 gap-2 text-xs lg:min-w-[420px]">
                               <div className="rounded-md bg-white p-2">
-                                <p className="text-muted-foreground">Actual Issue</p>
+                                <p className="text-muted-foreground">จำนวนจ่าย</p>
                                 <p className="font-bold">
                                   {formatNumber(transaction.actual_issue)}
                                 </p>
                               </div>
 
                               <div className="rounded-md bg-white p-2">
-                                <p className="text-muted-foreground">Total Cost</p>
+                                <p className="text-muted-foreground">ยอดรวม</p>
                                 <p className="font-bold">
                                   {formatNumber(transaction.total_cost)}
                                 </p>
@@ -2211,9 +2693,9 @@ export default function LadkrabangBudgetDashboardPage() {
                                 <tr>
                                   <th className="px-4 py-3 text-left">รหัสสินค้า</th>
                                   <th className="px-4 py-3 text-left">ชื่อสินค้า</th>
-                                  <th className="px-4 py-3 text-right">Actual Issue</th>
-                                  <th className="px-4 py-3 text-right">Total Cost</th>
-                                  <th className="px-4 py-3 text-right">Rows</th>
+                                  <th className="px-4 py-3 text-right">จำนวนจ่าย</th>
+                                  <th className="px-4 py-3 text-right">ยอดรวม</th>
+                                  <th className="px-4 py-3 text-right">บรรทัด</th>
                                 </tr>
                               </thead>
                               <tbody className="divide-y">
@@ -2252,6 +2734,8 @@ export default function LadkrabangBudgetDashboardPage() {
             </div>
           )}
         </div>
+      )}
+      </>
       )}
     </div>
   )
