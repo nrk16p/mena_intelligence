@@ -4,10 +4,11 @@ import { useRef, useState } from "react"
 import { Upload, X, FileSpreadsheet } from "lucide-react"
 
 interface Props {
-  onFileSelect: (file: File) => void
+  onFileSelect: (file: File | null) => void
+  disabled?: boolean
 }
 
-export function FuelUpload({ onFileSelect }: Props) {
+export function FuelUpload({ onFileSelect, disabled = false }: Props) {
   const inputRef           = useRef<HTMLInputElement>(null)
   const [fileName, setFileName] = useState<string | null>(null)
 
@@ -21,18 +22,22 @@ export function FuelUpload({ onFileSelect }: Props) {
   function clear() {
     setFileName(null)
     if (inputRef.current) inputRef.current.value = ""
+    onFileSelect(null)
   }
 
   return (
     <div className="flex flex-col gap-1">
-      <label className="text-[11px] font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
+      <span className="text-[11px] font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider">
         ไฟล์ Excel
-      </label>
+      </span>
       <div className="flex items-center gap-2">
         <button
           type="button"
           onClick={() => inputRef.current?.click()}
-          className="flex items-center gap-2 rounded-lg border border-dashed border-gray-300 dark:border-white/15 bg-white dark:bg-[#0f1117] px-3 py-2 text-sm text-gray-500 dark:text-gray-400 hover:border-emerald-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors"
+          disabled={disabled}
+          aria-label={fileName ? `เปลี่ยนไฟล์ ตอนนี้เลือก ${fileName}` : "เลือกไฟล์ Excel"}
+          title={fileName ?? undefined}
+          className="flex items-center gap-2 rounded-lg border border-dashed border-gray-300 dark:border-white/15 bg-white dark:bg-[#0f1117] px-3 py-2 text-sm text-gray-500 dark:text-gray-400 hover:border-emerald-400 hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors disabled:opacity-50 disabled:pointer-events-none"
         >
           <Upload size={14} />
           {fileName ? (
@@ -45,7 +50,14 @@ export function FuelUpload({ onFileSelect }: Props) {
           )}
         </button>
         {fileName && (
-          <button onClick={clear} className="text-gray-400 hover:text-red-500 transition-colors">
+          <button
+            type="button"
+            onClick={clear}
+            disabled={disabled}
+            aria-label="ล้างไฟล์ที่เลือก"
+            title="ล้างไฟล์ที่เลือก"
+            className="text-gray-400 hover:text-red-500 transition-colors disabled:opacity-50 disabled:pointer-events-none"
+          >
             <X size={14} />
           </button>
         )}
@@ -55,6 +67,8 @@ export function FuelUpload({ onFileSelect }: Props) {
         type="file"
         accept=".xlsx,.xls,.csv"
         className="hidden"
+        tabIndex={-1}
+        aria-hidden="true"
         onChange={handleChange}
       />
     </div>
