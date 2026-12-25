@@ -246,6 +246,103 @@ const loadImage = (blob: Blob) =>
     img.src = URL.createObjectURL(blob)
   })
 
+// ── API response guard ────────────────────────────────────────────────────────
+// Every call goes through this so one bad response (a 502/504 HTML page from the
+// backend proxy, a dropped connection) becomes { success: false } for THAT call
+// only, instead of a SyntaxError that takes the whole load down with it.
+type ApiJson<T = unknown> = {
+  success: boolean
+  error?: string
+  data?: T
+  count?: number
+  flags?: Record<string, string>
+}
+
+const getJson = async <T,>(url: string): Promise<ApiJson<T>> => {
+  try {
+    const res = await fetch(url, { cache: "no-store" })
+    let body: ApiJson<T> | null = null
+    try { body = await res.json() } catch { /* not JSON — handled below */ }
+    if (!res.ok || !body || typeof body !== "object") {
+      return { success: false, error: body?.error || `HTTP ${res.status}` }
+    }
+    return body
+  } catch (e) {
+    return { success: false, error: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+// Current month in Bangkok, for the "month not finished yet" note.
+const bkkToday = () => {
+  // en-CA formats as YYYY-MM-DD
+  const s = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(new Date())
+  return { ym: s.slice(0, 7), day: Number(s.slice(8, 10)) }
+}
+
+// ── Staged load progress ──────────────────────────────────────────────────────
+// A bare "Loading…" over a 2–4s load reads as a hang. The four MySQL scans
+// behind it are ~700–930ms each and cannot be indexed away (cardinality 18 on
+// a 390k-row table), so the honest fix is to show what is happening.
+//
+// The requests stay in ONE Promise.all — splitting them into sequential
+// stages to show progress would make the page slower, which defeats the
+// point. Each stage instead hangs a .then() off its own fetches and flips
+// when they really resolve.
+//
+// Because they run in parallel the stages can finish out of order — the fleet
+// bridge often beats the cost scans. So each stage renders its OWN state
+// independently rather than as a strict sequence: a finished later stage
+// shows ✓ while an earlier one still spins, and nothing ever jumps backwards.
+//
+// The elapsed-time ticker lives in this small component on purpose: held in
+// the page it re-rendered every slide and chart ten times a second while a
+// reload ran.
+type LoadStage = "cost" | "fleet" | "compute"
+
+const LOAD_STAGES: { key: LoadStage; label: string }[] = [
+  { key: "cost",    label: "ดึงข้อมูลต้นทุน" },
+  { key: "fleet",   label: "เชื่อมข้อมูลฟลีต" },
+  { key: "compute", label: "คำนวณและจัดกลุ่ม" },
+]
+
+function LoadProgress({ startedAt, stagesDone }: { startedAt: number; stagesDone: Record<LoadStage, boolean> }) {
+  const [elapsed, setElapsed] = useState(0)
+  useEffect(() => {
+    const id = setInterval(() => setElapsed((Date.now() - startedAt) / 1000), 100)
+    return () => clearInterval(id)
+  }, [startedAt])
+  return (
+    <div role="status" aria-live="polite" className="print:hidden mx-auto mb-5 max-w-[420px] rounded-2xl border bg-white p-5 shadow-sm">
+      <div className="flex items-baseline justify-between gap-3">
+        <p className="text-sm font-semibold text-gray-700"><span aria-hidden>⏳ </span>กำลังโหลดข้อมูล…</p>
+        <p className="text-sm tabular-nums text-gray-400">{elapsed.toFixed(1)}ว</p>
+      </div>
+      <ul className="mt-3 space-y-1.5">
+        {LOAD_STAGES.map((s) => {
+          const done = stagesDone[s.key]
+          // "คำนวณ" genuinely cannot start until both fetch stages land, so
+          // it is the one stage with a real not-yet-started state. The two
+          // fetch stages are always in flight together while loading.
+          const active = !done && (s.key !== "compute" || (stagesDone.cost && stagesDone.fleet))
+          return (
+            <li key={s.key} className={`flex items-center gap-2 text-[13px] ${
+              done ? "text-gray-700" : active ? "text-gray-500" : "text-gray-300"
+            }`}>
+              <span aria-hidden className={done ? "text-emerald-500" : active ? "animate-pulse text-gray-400" : "text-gray-300"}>
+                {done ? "✓" : active ? "●" : "○"}
+              </span>
+              {s.label}
+            </li>
+          )
+        })}
+      </ul>
+      <p className="mt-3 border-t pt-2.5 text-[11px] text-gray-400">ช่วงเวลากว้างอาจใช้ 3–5 วินาที</p>
+    </div>
+  )
+}
+
 // ── Page ──────────────────────────────────────────────────────────────────────
 
 export default function CostReportPage() {
@@ -253,8 +350,22 @@ export default function CostReportPage() {
   const cy = today.getFullYear()
   const cm = String(today.getMonth() + 1).padStart(2, "0")
 
+  // startMonth / endMonth are the DRAFT the inputs edit. `applied` is the range
+  // the slides were actually built from — fetchAll copies the draft into it on
+  // success only. Every label, the month axis, the chip refetch and the Excel
+  // export read `applied`, so editing a date without pressing สร้างรายงาน can
+  // never put new year/month labels over the old numbers.
   const [startMonth, setStartMonth] = useState(`${cy}-01`)
   const [endMonth, setEndMonth]     = useState(`${cy}-${cm}`)
+  const [applied, setApplied]       = useState({ start: `${cy}-01`, end: `${cy}-${cm}` })
+
+  // An empty <input type=month> sends end='' and the detail route then returns
+  // everything from start onward while every chart is empty; start > end comes
+  // back blank. Neither is ever sent.
+  const rangeError =
+    !startMonth || !endMonth ? "เลือกเดือนเริ่มและเดือนสิ้นสุดให้ครบ"
+    : startMonth > endMonth ? "เดือนเริ่มต้องไม่เกินเดือนสิ้นสุด"
+    : null
 
   // sumCurr drives the warehouse + partner-flag chip lists only (see below); the
   // headline figures come from the fleet-tagged detail rows. There is no prior-
@@ -283,119 +394,151 @@ export default function CostReportPage() {
   const [loading, setLoading] = useState(false)
   const [error, setError]     = useState<string | null>(null)
   const [hasData, setHasData] = useState(false)
+  // Non-fatal load problems (prior year, breakdown, MR types…). The slides still
+  // render; this says which numbers may be short.
+  const [warnings, setWarnings] = useState<string[]>([])
+  // Chip-change refetch (warehouse / partner flag) in flight, and its failure.
+  const [refreshing, setRefreshing]   = useState(false)
+  const [filterError, setFilterError] = useState<string | null>(null)
 
-  // ── Staged load progress ────────────────────────────────────────────────────
-  // A bare "Loading…" over a 2–4s load reads as a hang. The four MySQL scans
-  // behind it are ~700–930ms each and cannot be indexed away (cardinality 18 on
-  // a 390k-row table), so the honest fix is to show what is happening.
-  //
-  // The seven requests stay in ONE Promise.all — splitting them into sequential
-  // stages to show progress would make the page slower, which defeats the
-  // point. Each stage instead hangs a .then() off its own fetches and flips
-  // when they really resolve.
-  //
-  // Because they run in parallel the stages can finish out of order — the fleet
-  // bridge often beats the cost scans. So each stage renders its OWN state
-  // independently rather than as a strict sequence: a finished later stage
-  // shows ✓ while an earlier one still spins, and nothing ever jumps backwards.
-  type LoadStage = "cost" | "fleet" | "compute"
   const [stagesDone, setStagesDone] = useState<Record<LoadStage, boolean>>({
     cost: false, fleet: false, compute: false,
   })
   const [loadStartedAt, setLoadStartedAt] = useState<number | null>(null)
-  const [elapsed, setElapsed] = useState(0)
   const markStage = (s: LoadStage) => setStagesDone((p) => (p[s] ? p : { ...p, [s]: true }))
-
-  useEffect(() => {
-    if (!loading || loadStartedAt === null) return
-    setElapsed((Date.now() - loadStartedAt) / 1000)
-    const id = setInterval(() => setElapsed((Date.now() - loadStartedAt) / 1000), 100)
-    return () => clearInterval(id)
-  }, [loading, loadStartedAt])
-
-  const LOAD_STAGES: { key: LoadStage; label: string }[] = [
-    { key: "cost",    label: "ดึงข้อมูลต้นทุน" },
-    { key: "fleet",   label: "เชื่อมข้อมูลฟลีต" },
-    { key: "compute", label: "คำนวณและจัดกลุ่ม" },
-  ]
 
   const [selectedWh, setSelectedWh]     = useState<Set<string>>(new Set())
   const [selectedFlag, setSelectedFlag] = useState<Set<string>>(new Set())
   // Cost group is the only LINE-level filter on this page — see cgFilter below.
   const [selectedGroups, setSelectedGroups] = useState<Set<string>>(new Set())
 
-  const year = Number(startMonth.split("-")[0])
-  const prevYear = year - 1
+  // Every request that writes detCurr/detPrev/bdCurr/bdPrev takes a number from
+  // here, and its result is applied only if no newer request has started since.
+  // Without it a slow older response (fast chip clicks, or a chip click during
+  // a load) could land last and win.
+  const reqSeq = useRef(0)
+  // The warehouse / partner-flag chips the loaded detail rows were fetched with.
+  // The chip effect compares against this, and a failed refetch reverts to it.
+  const loadedChips = useRef<{ wh: Set<string>; flag: Set<string> }>({ wh: new Set(), flag: new Set() })
+
+  // ── Year / month labels — always from the APPLIED range ─────────────────────
+  // A range over a year boundary (Nov 2025 – Feb 2026, or more than 12 months)
+  // labels its months with the year as well, or two "Jan" columns collide —
+  // in the Excel sheets they overwrote each other while รวม still had both.
+  const startYear = Number(applied.start.split("-")[0])
+  const endYear   = Number(applied.end.split("-")[0])
+  const multiYear = startYear !== endYear
+  const yy = (y: number) => String(y).slice(2)
+  // Display strings, not numbers: "2026", or "2025–26" across a year boundary.
+  const year     = multiYear ? `${startYear}–${yy(endYear)}` : `${startYear}`
+  const prevYear = multiYear ? `${startYear - 1}–${yy(endYear - 1)}` : `${startYear - 1}`
+  const yearBE     = multiYear ? `${startYear + 543}–${yy(endYear + 543)}` : `${startYear + 543}`
+  const prevYearBE = multiYear ? `${startYear + 542}–${yy(endYear + 542)}` : `${startYear + 542}`
+  // "Jan", or "Jan 26" when the range spans years
+  const monthLabel = (my: string) => {
+    const [y, m] = my.split("-")
+    const base = MONTH_LABEL[m] ?? my
+    return multiYear ? `${base} ${y.slice(2)}` : base
+  }
+  // Excel column key: "ม.ค.", or "ม.ค. 69" (พ.ศ.) when the range spans years
+  const monthThKey = (my: string) =>
+    multiYear ? `${monthTh(my)} ${yy(Number(my.split("-")[0]) + 543)}` : monthTh(my)
 
   // shared by counts + detail — both APIs accept comma-separated warehouse / partner_flag
-  const countsParams = (s: string, e: string) => {
+  const countsParams = (s: string, e: string, wh: Set<string>, flag: Set<string>) => {
     const p = new URLSearchParams({ start: s, end: e })
-    if (selectedWh.size > 0)   p.set("warehouse", [...selectedWh].join(","))
-    if (selectedFlag.size > 0) p.set("partner_flag", [...selectedFlag].join(","))
+    if (wh.size > 0)   p.set("warehouse", [...wh].join(","))
+    if (flag.size > 0) p.set("partner_flag", [...flag].join(","))
     return p.toString()
   }
 
   // breakdown follows the partner-flag chips only (MySQL has no warehouse dimension)
-  const bdParams = (s: string, e: string) => {
+  const bdParams = (s: string, e: string, flag: Set<string>) => {
     const p = new URLSearchParams({ start: s, end: e })
-    if (selectedFlag.size > 0) p.set("partner_flag", [...selectedFlag].join(","))
+    if (flag.size > 0) p.set("partner_flag", [...flag].join(","))
     return p.toString()
   }
 
+  const LOAD_FAILED = "โหลดข้อมูลไม่สำเร็จ ลองกด สร้างรายงาน อีกครั้ง"
+
   const fetchAll = async () => {
+    if (rangeError) return
+    // snapshot what this load is for — state can move while it is in flight
+    const start = startMonth, end = endMonth
+    const wh = selectedWh, flag = selectedFlag
+    const seq = ++reqSeq.current
     setLoading(true)
+    setRefreshing(false)
     setError(null)
+    setFilterError(null)
     setStagesDone({ cost: false, fleet: false, compute: false })
     setLoadStartedAt(Date.now())
-    setElapsed(0)
     try {
       const gp = encodeURIComponent("จุดประสงค์ในการเบิก")
-      const pS = shiftYear(startMonth, -1), pE = shiftYear(endMonth, -1)
+      const pS = shiftYear(start, -1), pE = shiftYear(end, -1)
       // Fleet mapping does not depend on the warehouse / partner_flag chips, so
       // it is fetched here only — never in the chip-change effect below.
-      const pSum  = fetch(`/api/cost/summary?group_by=${gp}&start=${startMonth}&end=${endMonth}`, { cache: "no-store" })
-      const pDet1 = fetch(`/api/cost/detail?${countsParams(startMonth, endMonth)}`, { cache: "no-store" })
-      const pDet2 = fetch(`/api/cost/detail?${countsParams(pS, pE)}`, { cache: "no-store" })
-      const pBd1  = fetch(`/api/truck-utilize/breakdown?${bdParams(toBdKey(startMonth), toBdKey(endMonth))}`, { cache: "no-store" })
-      const pBd2  = fetch(`/api/truck-utilize/breakdown?${bdParams(toBdKey(pS), toBdKey(pE))}`, { cache: "no-store" })
-      const pFl1  = fetch(`/api/fleet/plate-map?start=${toBdKey(startMonth)}&end=${toBdKey(endMonth)}`, { cache: "no-store" })
-      const pFl2  = fetch(`/api/fleet/plate-map?start=${toBdKey(pS)}&end=${toBdKey(pE)}`, { cache: "no-store" })
+      const pSum  = getJson<SummaryRow[]>(`/api/cost/summary?group_by=${gp}&start=${start}&end=${end}`)
+      const pDet1 = getJson<PlateDetailRow[]>(`/api/cost/detail?${countsParams(start, end, wh, flag)}`)
+      const pDet2 = getJson<PlateDetailRow[]>(`/api/cost/detail?${countsParams(pS, pE, wh, flag)}`)
+      const pBd1  = getJson<BDRow[]>(`/api/truck-utilize/breakdown?${bdParams(toBdKey(start), toBdKey(end), flag)}`)
+      const pBd2  = getJson<BDRow[]>(`/api/truck-utilize/breakdown?${bdParams(toBdKey(pS), toBdKey(pE), flag)}`)
+      const pFl1  = getJson<Record<string, string>>(`/api/fleet/plate-map?start=${toBdKey(start)}&end=${toBdKey(end)}`)
+      const pFl2  = getJson<Record<string, string>>(`/api/fleet/plate-map?start=${toBdKey(pS)}&end=${toBdKey(pE)}`)
       // MR repair types are aggregated wholly server-side and depend on neither
       // the warehouse nor the partner_flag chips, so like the fleet bridge this
       // is fetched here only.
-      const pRt   = fetch(`/api/cost/repair-type?start=${startMonth}&end=${endMonth}`, { cache: "no-store" })
+      const pRt   = getJson<RepairTypeRow[]>(`/api/cost/repair-type?start=${start}&end=${end}`)
 
       // Stage ticks hang off the SAME promises the await below consumes — the
-      // requests are not re-issued and not serialised. A rejection is swallowed
-      // here on purpose; the await is what surfaces the error.
-      Promise.all([pSum, pDet1, pDet2]).then(() => markStage("cost")).catch(() => {})
-      Promise.all([pBd1, pBd2, pFl1, pFl2]).then(() => markStage("fleet")).catch(() => {})
+      // requests are not re-issued and not serialised. getJson never rejects.
+      Promise.all([pSum, pDet1, pDet2]).then(() => markStage("cost"))
+      Promise.all([pBd1, pBd2, pFl1, pFl2]).then(() => markStage("fleet"))
 
-      const [s1, d1, d2, b1, b2, f1, f2, r1] = await Promise.all([
+      const [j1, j2, j3, j4, j5, j6, j7, j8] = await Promise.all([
         pSum, pDet1, pDet2, pBd1, pBd2, pFl1, pFl2, pRt,
       ])
-      const [j1, j2, j3, j4, j5, j6, j7, j8] = await Promise.all([s1.json(), d1.json(), d2.json(), b1.json(), b2.json(), f1.json(), f2.json(), r1.json()])
-      if (!j1.success) throw new Error(j1.error || "summary failed")
-      setSumCurr(j1.data)
-      setDetCurr(j2.success ? j2.data : []); setDetPrev(j3.success ? j3.data : [])
-      setBdCurr(j4.success ? j4.data : []); setBdPrev(j5.success ? j5.data : [])
-      setFleetMapCurr(j6.success ? j6.data : {}); setFleetMapPrev(j7.success ? j7.data : {})
+      if (seq !== reqSeq.current) return
+      // Summary feeds the chip lists and current-year detail feeds every
+      // headline figure. Either one missing would show ฿0 as if it were real,
+      // so both are fatal. Everything else degrades to a warning.
+      if (!j1.success) throw new Error(`summary: ${j1.error}`)
+      if (!j2.success) throw new Error(`detail: ${j2.error}`)
+
+      const warn: string[] = []
+      if (!j3.success) warn.push("โหลดค่าใช้จ่ายปีก่อนไม่สำเร็จ ตัวเลขเทียบปีก่อนอาจไม่ครบ")
+      if (!j4.success || !j5.success) warn.push("โหลดจำนวนรถและรถเสียไม่สำเร็จ สไลด์ Break Rate และต้นทุนต่อคันอาจไม่ครบ")
+      if (j6.success && !j7.success) warn.push("โหลดข้อมูลฟลีทของปีก่อนไม่สำเร็จ ตัวเลขปีก่อนรายฟลีทอาจไม่ครบ")
+      if (!j8.success) warn.push("โหลดประเภทการซ่อม (MR) ไม่สำเร็จ ตารางประเภทการซ่อมจะว่าง")
+      const failed = [j3, j4, j5, j6, j7, j8].filter((j) => !j.success).map((j) => j.error)
+      if (failed.length) console.error("cost-report: partial load", failed)
+
+      setSumCurr(j1.data ?? [])
+      setDetCurr(j2.data ?? []); setDetPrev(j3.success ? j3.data ?? [] : [])
+      setBdCurr(j4.success ? j4.data ?? [] : []); setBdPrev(j5.success ? j5.data ?? [] : [])
+      setFleetMapCurr(j6.success ? j6.data ?? {} : {}); setFleetMapPrev(j7.success ? j7.data ?? {} : {})
       // count comes straight from the route; it is the only way to tell a failed
       // bridge apart from a range that genuinely has no MySQL operations rows.
       const bridgeCount = j6.count ?? Object.keys(j6.data ?? {}).length
       setFleetBridgeStatus(
-        !f1.ok || !j6.success ? "failed" : bridgeCount === 0 ? "empty" : "ok",
+        !j6.success ? "failed" : bridgeCount === 0 ? "empty" : "ok",
       )
       // A failed MR join must not take the slide down — the table renders empty
       // and every other panel on it still has its stockmovement numbers.
-      setRtCurr(j8.success ? j8.data : [])
+      setRtCurr(j8.success ? j8.data ?? [] : [])
       setFlagMapCurr(j6.success ? (j6.flags ?? {}) : {})
       setFlagMapPrev(j7.success ? (j7.flags ?? {}) : {})
+      setWarnings(warn)
+      setApplied({ start, end })
+      loadedChips.current = { wh, flag }
       setHasData(true)
       markStage("compute")
-    } catch (e: any) {
-      setFleetBridgeStatus("failed")
-      setError(e.message || "Load failed")
+    } catch (e) {
+      if (seq !== reqSeq.current) return
+      // technical detail to the console; the card says what to do
+      console.error("cost-report: load failed", e)
+      // the old slides (if any) stay up, still labelled with their own range
+      setError(LOAD_FAILED)
     } finally {
       setLoading(false)
     }
@@ -403,27 +546,52 @@ export default function CostReportPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(() => { fetchAll() }, [])
 
-  // detail + breakdown are aggregated server-side → refetch when chip filters change
+  // detail + breakdown are aggregated server-side → refetch when the warehouse
+  // or partner-flag chips change. Always for the APPLIED range, never the draft
+  // dates. Skipped while fetchAll runs: when it lands (or fails) `loading` flips
+  // and this runs again against whatever the chips say by then.
   useEffect(() => {
-    if (!hasData) return
-    const pS = shiftYear(startMonth, -1), pE = shiftYear(endMonth, -1)
+    if (!hasData || loading) return
+    const sameSet = (a: Set<string>, b: Set<string>) => a.size === b.size && [...a].every((v) => b.has(v))
+    if (sameSet(loadedChips.current.wh, selectedWh) && sameSet(loadedChips.current.flag, selectedFlag)) {
+      // Chips clicked back to what is on screen while a refetch was still in
+      // flight: drop that refetch, or it lands later with the in-between chips
+      // and the numbers no longer match the chips shown.
+      ++reqSeq.current
+      setRefreshing(false)
+      return
+    }
+    const wh = selectedWh, flag = selectedFlag
+    const { start, end } = applied
+    const pS = shiftYear(start, -1), pE = shiftYear(end, -1)
+    const seq = ++reqSeq.current
+    setRefreshing(true)
+    setFilterError(null)
     ;(async () => {
-      try {
-        const [d1, d2, b1, b2] = await Promise.all([
-          fetch(`/api/cost/detail?${countsParams(startMonth, endMonth)}`, { cache: "no-store" }),
-          fetch(`/api/cost/detail?${countsParams(pS, pE)}`, { cache: "no-store" }),
-          fetch(`/api/truck-utilize/breakdown?${bdParams(toBdKey(startMonth), toBdKey(endMonth))}`, { cache: "no-store" }),
-          fetch(`/api/truck-utilize/breakdown?${bdParams(toBdKey(pS), toBdKey(pE))}`, { cache: "no-store" }),
-        ])
-        const [j1, j2, j3, j4] = await Promise.all([d1.json(), d2.json(), b1.json(), b2.json()])
-        if (j1.success) setDetCurr(j1.data)
-        if (j2.success) setDetPrev(j2.data)
-        if (j3.success) setBdCurr(j3.data)
-        if (j4.success) setBdPrev(j4.data)
-      } catch { /* keep previous data on transient failure */ }
+      const [j1, j2, j3, j4] = await Promise.all([
+        getJson<PlateDetailRow[]>(`/api/cost/detail?${countsParams(start, end, wh, flag)}`),
+        getJson<PlateDetailRow[]>(`/api/cost/detail?${countsParams(pS, pE, wh, flag)}`),
+        getJson<BDRow[]>(`/api/truck-utilize/breakdown?${bdParams(toBdKey(start), toBdKey(end), flag)}`),
+        getJson<BDRow[]>(`/api/truck-utilize/breakdown?${bdParams(toBdKey(pS), toBdKey(pE), flag)}`),
+      ])
+      if (seq !== reqSeq.current) return
+      setRefreshing(false)
+      // All four or nothing: applying them one by one put filtered numbers
+      // next to unfiltered ones (e.g. a filtered year against an unfiltered
+      // prior year, so the YoY % was wrong).
+      if (!j1.success || !j2.success || !j3.success || !j4.success) {
+        console.error("cost-report: filter refetch failed", [j1, j2, j3, j4].map((j) => j.error))
+        // put the chips back to what the numbers on screen were fetched with
+        setSelectedWh(new Set(loadedChips.current.wh))
+        setSelectedFlag(new Set(loadedChips.current.flag))
+        setFilterError("กรองข้อมูลไม่สำเร็จ ตัวกรองคลังสินค้า/Partner Flag กลับเป็นแบบเดิม ลองกดใหม่")
+        return
+      }
+      setDetCurr(j1.data ?? []); setDetPrev(j2.data ?? [])
+      setBdCurr(j3.data ?? []); setBdPrev(j4.data ?? [])
+      loadedChips.current = { wh, flag }
     })()
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedWh, selectedFlag])
+  }, [selectedWh, selectedFlag, applied, hasData, loading])
 
   // ── Filters ─────────────────────────────────────────────────────────────────
   const warehouses = useMemo(
@@ -625,7 +793,7 @@ export default function CostReportPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const countsPrevLocal = useMemo(() => countsFrom(fdPrev), [fdPrev])
 
-  const months = useMemo(() => getMonthsInRange(startMonth, endMonth), [startMonth, endMonth])
+  const months = useMemo(() => getMonthsInRange(applied.start, applied.end), [applied.start, applied.end])
 
   // ── Overview aggregates ─────────────────────────────────────────────────────
   // Sourced from the fleet-tagged detail rows (not /api/cost/summary) so the
@@ -704,7 +872,7 @@ export default function CostReportPage() {
   }, [groupAggs])
 
   const overviewChart = useMemo(() => months.map((my) => {
-    const row: Record<string, number | string> = { month: MONTH_LABEL[my.split("-")[1]] ?? my }
+    const row: Record<string, number | string> = { month: monthLabel(my) }
     let total = 0, prevTotal = 0
     chartSeries.top.forEach((g) => {
       const v = g.byMonth[my] || 0
@@ -720,7 +888,8 @@ export default function CostReportPage() {
     row.total = total
     row[`รวม ${prevYear}`] = prevTotal
     return row
-  }), [months, groupAggs, chartSeries, prevYear])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [months, groupAggs, chartSeries, prevYear, multiYear])
 
   // ── Detail breakdown per cost group (from /api/cost/detail lines) ───────────
   type ItemAgg = { code: string; name: string; pg: string; curr: number; prev: number; qty: number }
@@ -810,14 +979,15 @@ export default function CostReportPage() {
   const BD_FLEET_COLOR: Record<string, string> = { ML: "#0ea5e9", MS: "#f97316" }
 
   const bdChart = useMemo(() => months.map((my) => {
-    const row: Record<string, number | string | null> = { month: MONTH_LABEL[my.split("-")[1]] ?? my }
+    const row: Record<string, number | string | null> = { month: monthLabel(my) }
     bdFleets.forEach((f) => {
       const r = f.rows.find((x) => x.my === my)
       row[f.key] = r?.pCurr ?? null
       row[`${f.key} ${prevYear}`] = r?.pPrev ?? null
     })
     return row
-  }), [months, bdFleets, prevYear])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [months, bdFleets, prevYear, multiYear])
 
   // ── Workshop split: อู่ใน vs อู่นอก (from /api/cost/detail rows) ────────────
   // อู่นอก = คัน-เดือนที่มีรายการ "ค่าแรง" (จ้างซ่อมภายนอก) — same rule as /transaction-detail
@@ -855,14 +1025,15 @@ export default function CostReportPage() {
   const wsSharePrev = wsTotalPrev > 0 ? (wsAgg.prev.nok / wsTotalPrev) * 100 : null
 
   const wsChart = useMemo(() => months.map((my) => ({
-    month:  MONTH_LABEL[my.split("-")[1]] ?? my,
+    month:  monthLabel(my),
     auNai:  wsAgg.curr.byMonth[my]?.nai ?? 0,
     auNok:  wsAgg.curr.byMonth[my]?.nok ?? 0,
     prevNai: wsAgg.prev.byMonth[my]?.nai ?? 0,
     prevNok: wsAgg.prev.byMonth[my]?.nok ?? 0,
     naiPlates: wsAgg.curr.byMonth[my]?.naiPlates ?? 0,
     nokPlates: wsAgg.curr.byMonth[my]?.nokPlates ?? 0,
-  })), [months, wsAgg])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  })), [months, wsAgg, multiYear])
 
   // ประเภทการซ่อม comes off the MR itself (maint_tasks.repair_type via
   // /api/cost/repair-type), NOT from stockmovement's จุดประสงค์ — see that
@@ -1020,7 +1191,36 @@ export default function CostReportPage() {
 
   const hasPivot = fleetPivot.rows.length > 0
 
-  const periodLabel = `${MONTH_LABEL[startMonth.split("-")[1]]} – ${MONTH_LABEL[endMonth.split("-")[1]]} ${year}`
+  // same rule as the row cells: a net-negative (credit) month shows its value,
+  // or the รวม row would not add up to the รวม column
+  const footCell = (v: number | null) =>
+    v === null || v === 0 ? <span className="text-gray-300">—</span> : fmtShort(v)
+
+  // "Jan – Dec 2026", or "Nov 2025 – Feb 2026" across a year boundary
+  const [aSy, aSm] = applied.start.split("-"), [aEy, aEm] = applied.end.split("-")
+  const periodLabel = multiYear
+    ? `${MONTH_LABEL[aSm]} ${aSy} – ${MONTH_LABEL[aEm]} ${aEy}`
+    : `${MONTH_LABEL[aSm]} – ${MONTH_LABEL[aEm]} ${aSy}`
+
+  // The current Bangkok month is only partly done, but YoY compares it with a
+  // full month last year and break rate divides by the whole month's days. The
+  // formulas stay as they are; the slides just say so.
+  const bkk = bkkToday()
+  const partialNote = applied.start <= bkk.ym && applied.end >= bkk.ym ? (
+    <p className="mt-1 text-[16px] text-amber-600">
+      * {monthLabel(bkk.ym)} ยังไม่จบเดือน (วันนี้วันที่ {bkk.day}) ส่วนปีก่อนนับเต็มเดือน
+    </p>
+  ) : null
+
+  // the date inputs moved but สร้างรายงาน was not pressed yet
+  const draftChanged = hasData && (startMonth !== applied.start || endMonth !== applied.end)
+
+  // Longer X-axis labels ("Jan 26" across a year boundary, more than 12
+  // months) get a smaller tick so every month still fits — interval={0} on the
+  // axes means no month is ever skipped.
+  const xTick = (base: number) =>
+    months.length > 12 ? Math.min(base, 12) : multiYear ? Math.min(base, 14) : base
+
   const toggleSet = (set: Set<string>, setter: (s: Set<string>) => void, v: string) => {
     const next = new Set(set)
     if (next.has(v)) next.delete(v)
@@ -1044,7 +1244,7 @@ export default function CostReportPage() {
   const toggleAllGroups = () =>
     setSelectedGroups((prev) => (prev.size === 0 ? new Set(GROUP_ORDER) : new Set()))
 
-  const fmtLabel = (v: any) => {
+  const fmtLabel = (v: unknown) => {
     const n = Number(v)
     if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
     if (n >= 1_000)     return `${(n / 1_000).toFixed(0)}K`
@@ -1060,14 +1260,17 @@ export default function CostReportPage() {
   //
   // Cell styling is deliberately absent: the community build of xlsx@0.18.5
   // supports only "!cols" — no bold headers, number formats or merges.
-  const exportExcel = async () => {
+  const writeExcel = async () => {
     // xlsx (~276 KB) and file-saver are pulled in on demand, not at page load —
     // same pattern as the html-to-image import in savePng below.
     const XLSX = await import("xlsx")
     const { saveAs } = await import("file-saver")
 
     const num = (n: number) => +(Number(n) || 0).toFixed(2)
-    const yBE = year + 543, pBE = prevYear + 543
+    // พ.ศ. labels of the APPLIED range ("2569", or "2568–69" across a year boundary)
+    // (single-year ranges keep a numeric cell, as before)
+    const yBE: string | number = multiYear ? yearBE : startYear + 543
+    const pBE: string | number = multiYear ? prevYearBE : startYear + 542
     const pctStr = (curr: number, prev: number) => {
       const p = pctOf(curr, prev)
       return p === null ? "" : num(p)
@@ -1082,7 +1285,7 @@ export default function CostReportPage() {
       s.size === 0 ? "ทั้งหมด" : [...s].map(label).join(", ")
 
     const summaryRows: Record<string, string | number>[] = [
-      { [K_ITEM]: "ช่วงเดือน",       [K_CURR]: `${startMonth} ถึง ${endMonth}`, [K_PREV]: "", [K_YOY]: "" },
+      { [K_ITEM]: "ช่วงเดือน",       [K_CURR]: `${applied.start} ถึง ${applied.end}`, [K_PREV]: "", [K_YOY]: "" },
       { [K_ITEM]: "ฟลีตที่เลือก",    [K_CURR]: listOr(selectedFleets, fleetLabel), [K_PREV]: "", [K_YOY]: "" },
       { [K_ITEM]: "คลังสินค้าที่เลือก", [K_CURR]: listOr(selectedWh, (v) => v), [K_PREV]: "", [K_YOY]: "" },
       { [K_ITEM]: "Partner Flag ที่เลือก", [K_CURR]: listOr(selectedFlag, (v) => v), [K_PREV]: "", [K_YOY]: "" },
@@ -1108,11 +1311,11 @@ export default function CostReportPage() {
 
     // ── Sheet 2: ตามฟลีต — fleet × month, one row per fleet per year ──────────
     const K_FLEET = "ฟลีต", K_YEAR = "ปี", K_TOTAL = "รวม"
-    const pivotRow = (label: string, be: number, byMonth: Record<string, number>, total: number) => {
+    const pivotRow = (label: string, be: string | number, byMonth: Record<string, number>, total: number) => {
       const o: Record<string, string | number> = { [K_FLEET]: label, [K_YEAR]: be }
       // prev-year cells are already aligned onto the current-range month keys by
       // fleetPivot, so both year rows line up under the same column.
-      months.forEach((my) => { o[monthTh(my)] = num(byMonth[my] || 0) })
+      months.forEach((my) => { o[monthThKey(my)] = num(byMonth[my] || 0) })
       o[K_TOTAL] = num(total)
       return o
     }
@@ -1127,9 +1330,9 @@ export default function CostReportPage() {
 
     // ── Sheet 3: กลุ่มต้นทุน — cost group × month, both years ─────────────────
     const K_GROUP = "กลุ่มต้นทุน"
-    const groupRow = (label: string, be: number, byMonth: Record<string, number>, total: number) => {
+    const groupRow = (label: string, be: string | number, byMonth: Record<string, number>, total: number) => {
       const o: Record<string, string | number> = { [K_GROUP]: label, [K_YEAR]: be }
-      months.forEach((my) => { o[monthTh(my)] = num(byMonth[my] || 0) })
+      months.forEach((my) => { o[monthThKey(my)] = num(byMonth[my] || 0) })
       o[K_TOTAL] = num(total)
       return o
     }
@@ -1153,7 +1356,7 @@ export default function CostReportPage() {
       const p = wsAgg.prev.byMonth[my] ?? { nai: 0, nok: 0, naiPlates: 0, nokPlates: 0 }
       const tot = c.nai + c.nok, totP = p.nai + p.nok
       return {
-        "เดือน": monthTh(my),
+        "เดือน": monthThKey(my),
         [`อู่ใน ${yBE} (฿)`]:  num(c.nai),
         [`อู่นอก ${yBE} (฿)`]: num(c.nok),
         [`รวม ${yBE} (฿)`]:    num(tot),
@@ -1202,7 +1405,7 @@ export default function CostReportPage() {
       .map(([plate, e]) => {
         const dominant = Object.entries(e.fleetCost).sort((a, b) => b[1] - a[1])[0]?.[0] ?? e.fleet
         const o: Record<string, string | number> = { "ทะเบียน": plate, [K_FLEET]: fleetLabel(dominant) }
-        months.forEach((my) => { o[monthTh(my)] = num(e.byMonth[my] || 0) })
+        months.forEach((my) => { o[monthThKey(my)] = num(e.byMonth[my] || 0) })
         o[K_TOTAL] = num(e.total)
         return o
       })
@@ -1221,7 +1424,25 @@ export default function CostReportPage() {
     const blob = new Blob([buf], {
       type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     })
-    saveAs(blob, `mm-report_${startMonth}_${endMonth}.xlsx`)
+    saveAs(blob, `mm-report_${applied.start}_${applied.end}.xlsx`)
+  }
+
+  // Busy state + visible failure: a failed dynamic import or a double click
+  // used to fail silently or build the workbook twice.
+  const [exporting, setExporting] = useState(false)
+  const [exportError, setExportError] = useState<string | null>(null)
+  const exportExcel = async () => {
+    if (exporting) return
+    setExporting(true)
+    setExportError(null)
+    try {
+      await writeExcel()
+    } catch (e) {
+      console.error("export excel failed", e)
+      setExportError("สร้างไฟล์ Excel ไม่สำเร็จ ลองกดอีกครั้ง")
+    } finally {
+      setExporting(false)
+    }
   }
 
   // ── Save slide as PNG (16:9 frame, 2x resolution) ───────────────────────────
@@ -1233,8 +1454,27 @@ export default function CostReportPage() {
     const el = slideRefs.current[key]
     if (!el) return
     setSavingPng(key)
+    setExportError(null)
+    const restore: (() => void)[] = []
     try {
       const { toBlob } = await import("html-to-image")
+      // A table that scrolls sideways on screen (data-export-wide) is captured
+      // clipped — the fleet × month PNG lost its right-hand months and รวม.
+      // Widen the slide just enough for it and let it overflow for the
+      // capture; everything is put back in finally.
+      const wide = Array.from(el.querySelectorAll<HTMLElement>("[data-export-wide]"))
+      const extra = Math.max(0, ...wide.map((n) => n.scrollWidth - n.clientWidth))
+      if (extra > 0) {
+        const prevW = el.style.width, prevMax = el.style.maxWidth
+        el.style.width = `${el.offsetWidth + extra}px`
+        el.style.maxWidth = "none"
+        restore.push(() => { el.style.width = prevW; el.style.maxWidth = prevMax })
+        wide.forEach((n) => {
+          const prev = n.style.overflow
+          n.style.overflow = "visible"
+          restore.push(() => { n.style.overflow = prev })
+        })
+      }
       const w = el.offsetWidth
       const h = el.offsetHeight
       if (!w || !h) throw new Error("slide has no size to capture")
@@ -1291,25 +1531,33 @@ export default function CostReportPage() {
       setTimeout(() => URL.revokeObjectURL(url), 10_000)
     } catch (e) {
       console.error("save png failed", e)
+      setExportError("บันทึกรูปสไลด์ไม่สำเร็จ ลองกดอีกครั้ง")
     } finally {
+      restore.reverse().forEach((fn) => fn())
       setSavingPng(null)
     }
   }
 
-  const PngButton = ({ slideKey, name }: { slideKey: string; name: string }) => (
+  // Plain render helpers, not components: defined inside the page as
+  // components they were a new type on every render, so React remounted them.
+  // `label` names the slide for screen readers.
+  const pngButton = (slideKey: string, name: string, label: string) => (
     <button
+      type="button"
       data-no-export
       onClick={() => savePng(slideKey, name)}
-      disabled={savingPng !== null}
+      // disabled mid-refresh too: the slides are dimmed then
+      disabled={savingPng !== null || refreshing}
       title="บันทึกสไลด์นี้เป็นรูป PNG"
+      aria-label={`บันทึกสไลด์ ${label} เป็นรูป`}
       className="print:hidden inline-flex items-center gap-1 rounded-full border border-gray-200 bg-white px-2.5 py-1 text-[10px] font-semibold text-gray-500 transition hover:border-gray-400 hover:text-gray-800 disabled:opacity-40"
     >
-      {savingPng === slideKey ? "กำลังบันทึก…" : "⬇ PNG"}
+      {savingPng === slideKey ? "กำลังบันทึก…" : <><span aria-hidden>⬇</span> PNG</>}
     </button>
   )
 
   // /api/fleet/plate-map failing is not fatal — fetchAll only throws on the
-  // summary call — so the page still renders correct-looking totals while every
+  // summary and current-year detail calls — so the page still renders correct-looking totals while every
   // row silently falls back to ไม่ระบุ and the whole fleet feature is dead. Say
   // so instead of failing quietly.
   const fleetBridgeDown = taggedCurr.length > 0 && Object.keys(fleetMapCurr).length === 0
@@ -1319,7 +1567,7 @@ export default function CostReportPage() {
   // one fleet is labelled identically to the full-company deck.
   const hasFilters =
     selectedWh.size > 0 || selectedFlag.size > 0 || selectedFleets.size > 0 || selectedGroups.size > 0
-  const FilterTags = ({ note }: { note?: string }) => {
+  const filterTags = (note?: string) => {
     if (!hasFilters) return null
     return (
       <div className="flex max-w-[260px] flex-wrap justify-end gap-1">
@@ -1345,7 +1593,7 @@ export default function CostReportPage() {
 
   // ── Render ──────────────────────────────────────────────────────────────────
   return (
-    <div className="min-h-screen bg-[#f0f0f0] p-6 print:bg-white print:p-0">
+    <div className="min-h-screen bg-[#f0f0f0] p-3 md:p-6 print:bg-white print:p-0">
 
       {/* Controls (hidden in print) */}
       <div className="print:hidden mx-auto mb-5 max-w-[1400px] rounded-2xl border bg-white p-4">
@@ -1353,46 +1601,56 @@ export default function CostReportPage() {
         <div className="flex flex-wrap items-end gap-3">
           <div className="mr-auto">
             <h1 className="text-base font-semibold text-gray-700">MM Report — by Cost Group</h1>
-            <p className="mt-0.5 text-[11px] text-gray-400">เลือกช่วงเดือนและ filter แล้วกด Generate</p>
+            <p className="mt-0.5 text-[11px] text-gray-400">เลือกช่วงเดือนและตัวกรอง แล้วกด สร้างรายงาน</p>
           </div>
           <div>
-            <p className="mb-1 text-[10px] font-medium text-gray-400">Start</p>
-            <input type="month" value={startMonth} onChange={(e) => setStartMonth(e.target.value)}
+            <label htmlFor="cr-start" className="mb-1 block text-[10px] font-medium text-gray-400">เดือนเริ่ม</label>
+            <input id="cr-start" type="month" value={startMonth} max={endMonth || undefined}
+              onChange={(e) => setStartMonth(e.target.value)}
+              aria-invalid={rangeError !== null}
               className="rounded-xl border bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-300" />
           </div>
           <div>
-            <p className="mb-1 text-[10px] font-medium text-gray-400">End</p>
-            <input type="month" value={endMonth} onChange={(e) => setEndMonth(e.target.value)}
+            <label htmlFor="cr-end" className="mb-1 block text-[10px] font-medium text-gray-400">เดือนสิ้นสุด</label>
+            <input id="cr-end" type="month" value={endMonth} min={startMonth || undefined}
+              onChange={(e) => setEndMonth(e.target.value)}
+              aria-invalid={rangeError !== null}
               className="rounded-xl border bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-gray-300" />
           </div>
-          <button onClick={fetchAll} disabled={loading}
+          <button type="button" onClick={fetchAll} disabled={loading || rangeError !== null}
             className="rounded-xl bg-gray-900 px-5 py-2 text-sm font-semibold text-white transition hover:bg-gray-700 disabled:opacity-40">
-            {loading ? "Loading…" : "Generate"}
+            {loading ? "กำลังโหลด…" : "สร้างรายงาน"}
           </button>
-          <button onClick={() => window.print()}
-            className="rounded-xl border bg-white px-4 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50">
-            🖨 Export PDF
+          <button type="button" onClick={() => window.print()} disabled={!hasData || loading || refreshing}
+            className="rounded-xl border bg-white px-4 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-40">
+            <span aria-hidden>🖨 </span>Export PDF
           </button>
-          <button onClick={exportExcel} disabled={!hasData}
-            className="rounded-xl border bg-white px-4 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50">
-            📊 Export Excel
+          <button type="button" onClick={exportExcel} disabled={!hasData || loading || refreshing || exporting}
+            className="rounded-xl border bg-white px-4 py-2 text-sm font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-40">
+            {exporting ? "กำลังสร้างไฟล์…" : <><span aria-hidden>📊 </span>Export Excel</>}
           </button>
         </div>
+        {(rangeError || draftChanged) && (
+          <p role="status" className={`mt-2 text-right text-[12px] ${rangeError ? "text-red-600" : "text-amber-600"}`}>
+            {rangeError ?? `ยังไม่ได้กด สร้างรายงาน — ตัวเลขด้านล่างยังเป็นช่วง ${periodLabel}`}
+          </p>
+        )}
 
         {/* Row 2: warehouse chips */}
         {warehouses.length > 1 && (
           <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-gray-100 pt-3">
             <span className="w-24 shrink-0 text-[10px] font-semibold uppercase tracking-wider text-gray-400">คลังสินค้า</span>
             {warehouses.map((w) => (
-              <button key={w} onClick={() => toggleSet(selectedWh, setSelectedWh, w)}
+              <button type="button" key={w} onClick={() => toggleSet(selectedWh, setSelectedWh, w)}
+                aria-pressed={selectedWh.has(w)}
                 className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
                   selectedWh.has(w) ? "border-gray-800 bg-gray-900 text-white" : "bg-white text-gray-500 hover:bg-gray-50"
                 }`}>{w}</button>
             ))}
             {selectedWh.size > 0 && (
-              <button onClick={() => setSelectedWh(new Set())}
+              <button type="button" onClick={() => setSelectedWh(new Set())}
                 className="ml-1 text-[11px] text-gray-400 underline hover:text-gray-600">
-                clear
+                ล้าง
               </button>
             )}
           </div>
@@ -1403,15 +1661,16 @@ export default function CostReportPage() {
           <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-gray-100 pt-2.5">
             <span className="w-24 shrink-0 text-[10px] font-semibold uppercase tracking-wider text-gray-400">Partner Flag</span>
             {flags.map((f) => (
-              <button key={f} onClick={() => toggleSet(selectedFlag, setSelectedFlag, f)}
+              <button type="button" key={f} onClick={() => toggleSet(selectedFlag, setSelectedFlag, f)}
+                aria-pressed={selectedFlag.has(f)}
                 className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
                   selectedFlag.has(f) ? "border-gray-800 bg-gray-900 text-white" : "bg-white text-gray-500 hover:bg-gray-50"
                 }`}>{f}</button>
             ))}
             {selectedFlag.size > 0 && (
-              <button onClick={() => setSelectedFlag(new Set())}
+              <button type="button" onClick={() => setSelectedFlag(new Set())}
                 className="ml-1 text-[11px] text-gray-400 underline hover:text-gray-600">
-                clear
+                ล้าง
               </button>
             )}
           </div>
@@ -1419,16 +1678,17 @@ export default function CostReportPage() {
 
         {/* Row 4: fleet pills — client-side filter only, never triggers a refetch */}
         <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-gray-100 pt-2.5">
-          <span className="w-24 shrink-0 text-[10px] font-semibold uppercase tracking-wider text-gray-400">Fleet</span>
-          <button onClick={toggleAllFleets}
+          <span className="w-24 shrink-0 text-[10px] font-semibold uppercase tracking-wider text-gray-400">ฟลีท</span>
+          <button type="button" onClick={toggleAllFleets}
             className="rounded-full border border-gray-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-gray-500 transition hover:bg-gray-50">
-            {selectedFleets.size === 0 ? "All" : "Clear"}
+            {selectedFleets.size === 0 ? "เลือกทั้งหมด" : "ล้าง"}
           </button>
           {FLEET_PILLS.map((g) => {
             const on = selectedFleets.has(g)
             const color = FLEET_COLORS[g]
             return (
-              <button key={g} onClick={() => toggleFleet(g)}
+              <button type="button" key={g} onClick={() => toggleFleet(g)}
+                aria-pressed={on}
                 className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
                   on
                     ? color ? "border-transparent text-white" : "border-gray-700 bg-gray-600 text-white"
@@ -1446,15 +1706,16 @@ export default function CostReportPage() {
         {/* Row 5: cost-group chips — client-side, line-level filter (see cgFilter) */}
         <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-gray-100 pt-2.5">
           <span className="w-24 shrink-0 text-[10px] font-semibold uppercase tracking-wider text-gray-400">กลุ่มต้นทุน</span>
-          <button onClick={toggleAllGroups}
+          <button type="button" onClick={toggleAllGroups}
             className="rounded-full border border-gray-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-gray-500 transition hover:bg-gray-50">
-            {selectedGroups.size === 0 ? "All" : "Clear"}
+            {selectedGroups.size === 0 ? "เลือกทั้งหมด" : "ล้าง"}
           </button>
           {GROUP_ORDER.map((g) => {
             const on = selectedGroups.has(g)
             const color = GROUP_COLOR[g]
             return (
-              <button key={g} onClick={() => toggleSet(selectedGroups, setSelectedGroups, g)}
+              <button type="button" key={g} onClick={() => toggleSet(selectedGroups, setSelectedGroups, g)}
+                aria-pressed={on}
                 className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
                   on ? "border-transparent text-white" : "bg-white text-gray-500 hover:bg-gray-50"
                 }`}
@@ -1464,10 +1725,37 @@ export default function CostReportPage() {
             )
           })}
         </div>
+
+        {(refreshing || filterError) && (
+          <p role="status" className={`mt-2 text-[12px] ${filterError ? "text-red-600" : "text-gray-500"}`}>
+            {filterError ?? "กำลังกรองข้อมูล…"}
+          </p>
+        )}
       </div>
 
       {error && (
-        <div className="print:hidden mx-auto mb-4 max-w-[1400px] rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600">{error}</div>
+        <div role="alert" className="print:hidden mx-auto mb-4 flex max-w-[1400px] flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600">
+          <span>{error}{hasData && " ตัวเลขด้านล่างยังเป็นของช่วงเดิม"}</span>
+          <button type="button" onClick={fetchAll} disabled={loading || rangeError !== null}
+            className="rounded-lg border border-red-300 bg-white px-3 py-1 text-[13px] font-semibold text-red-600 hover:bg-red-100 disabled:opacity-40">
+            ลองอีกครั้ง
+          </button>
+        </div>
+      )}
+
+      {warnings.length > 0 && (
+        <div className="print:hidden mx-auto mb-4 max-w-[1400px] rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700">
+          {warnings.map((w) => <p key={w}>{w}</p>)}
+          <p className="mt-1 text-[12px] text-amber-600">ลองกด สร้างรายงาน อีกครั้ง</p>
+        </div>
+      )}
+
+      {exportError && (
+        <div role="alert" className="print:hidden fixed bottom-4 right-4 z-50 flex items-center gap-3 rounded-xl border border-red-200 bg-white px-4 py-3 text-sm text-red-600 shadow-lg">
+          <span>{exportError}</span>
+          <button type="button" onClick={() => setExportError(null)} aria-label="ปิดข้อความ"
+            className="text-gray-400 hover:text-gray-700">✕</button>
+        </div>
       )}
 
       {fleetBridgeDown && (
@@ -1480,71 +1768,60 @@ export default function CostReportPage() {
           ) : (
             <>
               ไม่สามารถโหลดข้อมูลจับคู่ทะเบียน–ฟลีท (plate-map) ได้ — ยอดรวมยังถูกต้อง
-              แต่ทุกคันจะถูกจัดอยู่ในกลุ่ม “ไม่ระบุฟลีท” และการกรองตามฟลีทจะใช้งานไม่ได้ กรุณากด Generate ใหม่อีกครั้ง
+              แต่ทุกคันจะถูกจัดอยู่ในกลุ่ม “ไม่ระบุฟลีท” และการกรองตามฟลีทจะใช้งานไม่ได้ ลองกด สร้างรายงาน อีกครั้ง
             </>
           )}
         </div>
       )}
 
-      {loading && (
-        <div className="print:hidden mx-auto mb-5 max-w-[420px] rounded-2xl border bg-white p-5 shadow-sm">
-          <div className="flex items-baseline justify-between gap-3">
-            <p className="text-sm font-semibold text-gray-700">⏳ กำลังโหลดข้อมูล…</p>
-            <p className="text-sm tabular-nums text-gray-400">{elapsed.toFixed(1)}ว</p>
-          </div>
-          <ul className="mt-3 space-y-1.5">
-            {LOAD_STAGES.map((s) => {
-              const done = stagesDone[s.key]
-              // "คำนวณ" genuinely cannot start until both fetch stages land, so
-              // it is the one stage with a real not-yet-started state. The two
-              // fetch stages are always in flight together while loading.
-              const active = !done && (s.key !== "compute" || (stagesDone.cost && stagesDone.fleet))
-              return (
-                <li key={s.key} className={`flex items-center gap-2 text-[13px] ${
-                  done ? "text-gray-700" : active ? "text-gray-500" : "text-gray-300"
-                }`}>
-                  <span className={done ? "text-emerald-500" : active ? "animate-pulse text-gray-400" : "text-gray-300"}>
-                    {done ? "✓" : active ? "●" : "○"}
-                  </span>
-                  {s.label}
-                </li>
-              )
-            })}
-          </ul>
-          <p className="mt-3 border-t pt-2.5 text-[11px] text-gray-400">ช่วงเวลากว้างอาจใช้ 3–5 วินาที</p>
+      {loading && loadStartedAt !== null && (
+        <LoadProgress key={loadStartedAt} startedAt={loadStartedAt} stagesDone={stagesDone} />
+      )}
+
+      {/* No cost rows for the range (a future month, a month before ETL, or a
+          filter that matches nothing). Without this slide 1 rendered ฿0 / ฿0
+          over an empty chart, which reads as a real figure. */}
+      {hasData && fdCurr.length === 0 && (
+        <div className="mx-auto max-w-[1400px] rounded-2xl border bg-white px-6 py-10 text-center">
+          <p className="text-base font-semibold text-gray-700">ไม่มีข้อมูลค่าใช้จ่ายในช่วง {periodLabel}</p>
+          <p className="mt-1 text-sm text-gray-400">
+            {hasFilters ? "ลองล้างตัวกรอง หรือเลือกช่วงเดือนอื่น" : "ลองเลือกช่วงเดือนอื่น แล้วกด สร้างรายงาน"}
+          </p>
         </div>
       )}
 
-      {hasData && (
-        <div className="mx-auto max-w-[1400px] space-y-6">
+      {hasData && fdCurr.length > 0 && (
+        <div aria-busy={refreshing}
+          className={`mx-auto max-w-[1400px] space-y-6 transition-opacity ${refreshing ? "opacity-50" : ""}`}>
 
           {/* ══ SLIDE 1: Executive Overview ══════════════════════════════════ */}
-          <section ref={setSlideRef("overview")} className="slide rounded-2xl bg-white p-8 shadow-sm print:rounded-none print:shadow-none">
-            <div className="mb-4 flex items-start justify-between border-b pb-4">
+          <section ref={setSlideRef("overview")} className="slide rounded-2xl bg-white p-4 shadow-sm md:p-8 print:rounded-none print:shadow-none">
+            <div className="mb-4 flex flex-wrap items-start justify-between gap-3 border-b pb-4 md:flex-nowrap">
               <div>
                 <p className="text-[16px] font-semibold uppercase tracking-widest text-emerald-600">Mena Transport — Manager Meeting</p>
-                <h2 className="mt-1 text-[36px] font-bold text-gray-900">MM Report — Maintenance Cost by Cost Group</h2>
+                <h2 className="mt-1 text-[26px] font-bold text-gray-900 md:text-[36px]">MM Report — Maintenance Cost by Cost Group</h2>
                 <p className="mt-0.5 text-[21px] text-gray-400">{periodLabel} เทียบกับ {prevYear}</p>
+                {partialNote}
               </div>
               <div className="flex flex-col items-end gap-1.5">
                 <div className="flex items-center gap-2">
                   <p className="text-[18px] text-gray-300">Slide 1 — Executive Overview</p>
-                  <PngButton slideKey="overview" name={`mm-report-1-overview-${year}`} />
+                  {pngButton("overview", `mm-report-1-overview-${year}`, "ภาพรวม")}
                 </div>
-                <FilterTags />
+                {filterTags()}
               </div>
             </div>
 
             {/* KPI row */}
-            <div className="mb-5 grid grid-cols-2 gap-4 lg:grid-cols-3">
+            <div className="mb-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <div className="rounded-2xl border px-5 py-4">
                 <p className="text-[18px] text-gray-400">{year} Total Cost</p>
-                <p className="mt-1 text-[45px] font-bold text-gray-900">{fmtShort(totalCurr)}</p>
+                <p className="mt-1 text-[32px] font-bold md:text-[45px] text-gray-900">{fmtShort(totalCurr)}</p>
                 <p className="mt-0.5 text-[18px] text-gray-400">฿{fmtNum(totalCurr)}</p>
               </div>
               <div className="rounded-2xl border px-5 py-4">
                 <p className="text-[18px] text-gray-400">{prevYear} Total Cost</p>
-                <p className="mt-1 text-[45px] font-bold text-gray-400">{fmtShort(totalPrev)}</p>
+                <p className="mt-1 text-[32px] font-bold md:text-[45px] text-gray-400">{fmtShort(totalPrev)}</p>
                 <p className="mt-0.5 text-[18px] text-gray-400">฿{fmtNum(totalPrev)}</p>
               </div>
               <div className="rounded-2xl border px-5 py-4">
@@ -1566,10 +1843,10 @@ export default function CostReportPage() {
                 <ResponsiveContainer width="100%" height={300}>
                   <ComposedChart data={overviewChart} barCategoryGap="28%" margin={{ top: 22, right: 12, left: 4, bottom: 0 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" vertical={false} />
-                    <XAxis dataKey="month" tick={{ fontSize: 18, fill: "#6b7280" }} axisLine={false} tickLine={false} />
+                    <XAxis dataKey="month" interval={0} tick={{ fontSize: xTick(18), fill: "#6b7280" }} axisLine={false} tickLine={false} />
                     <YAxis tickFormatter={fmtLabel} tick={{ fontSize: 15, fill: "#9ca3af" }} axisLine={false} tickLine={false} width={46} />
                     <Tooltip
-                      formatter={(v: any, n: any) => [`฿${fmtNum(Number(v))}`, n]}
+                      formatter={(v, n) => [`฿${fmtNum(Number(v))}`, n]}
                       labelStyle={{ fontWeight: 600, fontSize: 12 }}
                       contentStyle={{ borderRadius: 12, fontSize: 11, border: "1px solid #e5e7eb" }}
                     />
@@ -1604,55 +1881,58 @@ export default function CostReportPage() {
               {/* Comparison table */}
               <div className="lg:col-span-2">
                 <p className="mb-2 text-[18px] font-semibold text-gray-700">Cost Group — YoY</p>
-                <table className="w-full text-[18px]">
-                  <thead>
-                    <tr className="border-b text-left text-[15px] text-gray-400">
-                      <th className="py-1.5 pr-1 font-medium">Group</th>
-                      <th className="py-1.5 pr-1 text-right font-medium">{year}</th>
-                      <th className="py-1.5 pr-1 text-right font-medium">{prevYear}</th>
-                      <th className="py-1.5 pr-1 text-right font-medium">%YoY</th>
-                      <th className="py-1.5 text-right font-medium">สัดส่วน</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {groupAggs.map((g) => (
-                      <tr key={g.group} className="border-b last:border-b-0">
-                        <td className="py-1.5 pr-1">
-                          <span className="mr-1 inline-block h-2 w-2 rounded-full" style={{ background: GROUP_COLOR[g.group] }} />
-                          <span className="font-medium text-gray-700">{g.group.split(" - ")[0]}</span>
-                          <span className="ml-1 text-[14px] text-gray-400">{GROUP_THAI[g.group]}</span>
-                        </td>
-                        <td className="py-1.5 pr-1 text-right tabular-nums font-semibold text-gray-800">{fmtShort(g.curr)}</td>
-                        <td className="py-1.5 pr-1 text-right tabular-nums text-gray-400">{fmtShort(g.prev)}</td>
-                        <td className="py-1.5 pr-1 text-right"><PctBadge pct={pctOf(g.curr, g.prev)} size="text-[15px]" /></td>
-                        <td className="py-1.5 text-right tabular-nums text-gray-500">
-                          {totalCurr > 0 ? `${(g.curr / totalCurr * 100).toFixed(0)}%` : "—"}
-                        </td>
+                <div data-export-wide className="overflow-x-auto">
+                  <table className="w-full text-[18px]">
+                    <thead>
+                      <tr className="border-b text-left text-[15px] text-gray-400">
+                        <th className="py-1.5 pr-1 font-medium">Group</th>
+                        <th className="py-1.5 pr-1 text-right font-medium">{year}</th>
+                        <th className="py-1.5 pr-1 text-right font-medium">{prevYear}</th>
+                        <th className="py-1.5 pr-1 text-right font-medium">%YoY</th>
+                        <th className="py-1.5 text-right font-medium">สัดส่วน</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {groupAggs.map((g) => (
+                        <tr key={g.group} className="border-b last:border-b-0">
+                          <td className="py-1.5 pr-1">
+                            <span className="mr-1 inline-block h-2 w-2 rounded-full" style={{ background: GROUP_COLOR[g.group] }} />
+                            <span className="font-medium text-gray-700">{g.group.split(" - ")[0]}</span>
+                            <span className="ml-1 text-[14px] text-gray-400">{GROUP_THAI[g.group]}</span>
+                          </td>
+                          <td className="py-1.5 pr-1 text-right tabular-nums font-semibold text-gray-800">{fmtShort(g.curr)}</td>
+                          <td className="py-1.5 pr-1 text-right tabular-nums text-gray-400">{fmtShort(g.prev)}</td>
+                          <td className="py-1.5 pr-1 text-right"><PctBadge pct={pctOf(g.curr, g.prev)} size="text-[15px]" /></td>
+                          <td className="py-1.5 text-right tabular-nums text-gray-500">
+                            {totalCurr > 0 ? `${(g.curr / totalCurr * 100).toFixed(0)}%` : "—"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           </section>
 
           {/* ══ SLIDE 2: Break Rate (ML / MS) ═════════════════════════════ */}
           {hasBd && (
-            <section ref={setSlideRef("breakdown")} className="slide rounded-2xl bg-white p-8 shadow-sm print:rounded-none print:shadow-none">
-              <div className="mb-4 flex items-start justify-between border-b pb-4">
+            <section ref={setSlideRef("breakdown")} className="slide rounded-2xl bg-white p-4 shadow-sm md:p-8 print:rounded-none print:shadow-none">
+              <div className="mb-4 flex flex-wrap items-start justify-between gap-3 border-b pb-4 md:flex-nowrap">
                 <div>
                   <p className="text-[16px] font-semibold uppercase tracking-widest text-emerald-600">Fleet Reliability</p>
-                  <h2 className="mt-1 text-[36px] font-bold text-gray-900">Break Rate</h2>
+                  <h2 className="mt-1 text-[26px] font-bold text-gray-900 md:text-[36px]">Break Rate</h2>
                   <p className="mt-0.5 text-[21px] text-gray-400">
                     {periodLabel} เทียบกับ {prevYear} · % = จำนวน breakdown ÷ (จำนวนรถ × วันในเดือน) · ตัวเลขเล็ก = ครั้ง/วัน
                   </p>
+                  {partialNote}
                 </div>
                 <div className="flex flex-col items-end gap-1.5">
                   <div className="flex items-center gap-2">
                     <p className="text-[18px] text-gray-300">Slide 2 — Break Rate</p>
-                    <PngButton slideKey="breakdown" name={`mm-report-2-breakdown-${year}`} />
+                    {pngButton("breakdown", `mm-report-2-breakdown-${year}`, "Break Rate")}
                   </div>
-                  <FilterTags note="* Break Rate ตาม filter รถมีนา/รถร่วม — ไม่ตามคลัง (ข้อมูลรถไม่มีมิติคลัง)" />
+                  {filterTags("* Break Rate ตาม filter รถมีนา/รถร่วม — ไม่ตามคลัง (ข้อมูลรถไม่มีมิติคลัง)")}
                 </div>
               </div>
 
@@ -1663,10 +1943,10 @@ export default function CostReportPage() {
                   <ResponsiveContainer width="100%" height={240}>
                     <ComposedChart data={bdChart} margin={{ top: 20, right: 12, left: 0, bottom: 0 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" vertical={false} />
-                      <XAxis dataKey="month" tick={{ fontSize: 16, fill: "#9ca3af" }} axisLine={false} tickLine={false} />
+                      <XAxis dataKey="month" interval={0} tick={{ fontSize: xTick(16), fill: "#9ca3af" }} axisLine={false} tickLine={false} />
                       <YAxis tickFormatter={(v) => `${v}%`} tick={{ fontSize: 15, fill: "#9ca3af" }} axisLine={false} tickLine={false} width={40} />
                       <Tooltip
-                        formatter={(v: any, n: any) => [v !== null ? `${Number(v).toFixed(2)}%` : "—", n]}
+                        formatter={(v, n) => [v !== null ? `${Number(v).toFixed(2)}%` : "—", n]}
                         labelStyle={{ fontWeight: 600, fontSize: 12 }}
                         contentStyle={{ borderRadius: 12, fontSize: 11, border: "1px solid #e5e7eb" }}
                       />
@@ -1678,7 +1958,7 @@ export default function CostReportPage() {
                             dot={{ r: 3.5, fill: BD_FLEET_COLOR[f.key], strokeWidth: 0 }} activeDot={{ r: 5 }}>
                             <LabelList dataKey={f.key} position="top" offset={8}
                               style={{ fontSize: 14, fill: BD_FLEET_COLOR[f.key], fontWeight: 600 }}
-                              formatter={(v: any) => (v === null || v === undefined ? "" : `${Number(v).toFixed(1)}%`)} />
+                              formatter={(v) => (v === null || v === undefined ? "" : `${Number(v).toFixed(1)}%`)} />
                           </Line>
                           <Line dataKey={`${f.key} ${prevYear}`} name={`${f.key} ${prevYear}`} type="monotone" connectNulls isAnimationActive={false}
                             stroke={BD_FLEET_COLOR[f.key]} strokeWidth={1.5} strokeDasharray="5 4" strokeOpacity={0.45}
@@ -1706,7 +1986,7 @@ export default function CostReportPage() {
                       <tbody>
                         {f.rows.map((r) => (
                           <tr key={r.my} className="border-b last:border-b-0">
-                            <td className="py-1.5 pr-2 text-gray-600">{MONTH_LABEL[r.my.split("-")[1]]}</td>
+                            <td className="py-1.5 pr-2 text-gray-600">{monthLabel(r.my)}</td>
                             <td className={`py-1.5 pr-2 tabular-nums font-semibold ${bdPctColor(r.pCurr)}`}>
                               {r.pCurr !== null ? `${r.pCurr.toFixed(2)}%` : "—"}
                               {r.nCurr !== null && <div className="text-[14px] font-normal leading-normal text-gray-400">{r.nCurr.toFixed(1)}</div>}
@@ -1727,36 +2007,37 @@ export default function CostReportPage() {
 
           {/* ══ SLIDE: อู่ใน vs อู่นอก ════════════════════════════════════════ */}
           {hasWs && (
-            <section ref={setSlideRef("workshop")} className="slide rounded-2xl bg-white p-8 shadow-sm print:rounded-none print:shadow-none">
-              <div className="mb-4 flex items-start justify-between border-b pb-4">
+            <section ref={setSlideRef("workshop")} className="slide rounded-2xl bg-white p-4 shadow-sm md:p-8 print:rounded-none print:shadow-none">
+              <div className="mb-4 flex flex-wrap items-start justify-between gap-3 border-b pb-4 md:flex-nowrap">
                 <div>
                   <p className="text-[16px] font-semibold uppercase tracking-widest text-sky-600">Workshop Split</p>
-                  <h2 className="mt-1 text-[36px] font-bold text-gray-900">ค่าซ่อม อู่ใน vs อู่นอก</h2>
+                  <h2 className="mt-1 text-[26px] font-bold text-gray-900 md:text-[36px]">ค่าซ่อม อู่ใน vs อู่นอก</h2>
                   <p className="mt-0.5 text-[21px] text-gray-400">
                     {periodLabel} เทียบกับ {prevYear} · <span className="font-semibold text-sky-500">อู่ใน</span> = ซ่อมภายใน (ไม่มีค่าแรง) · <span className="font-semibold text-orange-500">อู่นอก</span> = จ้างซ่อมภายนอก (มีรายการค่าแรง)
                   </p>
+                  {partialNote}
                 </div>
                 <div className="flex flex-col items-end gap-1.5">
                   <div className="flex items-center gap-2">
                     <p className="text-[18px] text-gray-300">Slide {hasBd ? 3 : 2} — อู่ใน vs อู่นอก</p>
-                    <PngButton slideKey="workshop" name={`mm-report-${hasBd ? 3 : 2}-workshop-${year}`} />
+                    {pngButton("workshop", `mm-report-${hasBd ? 3 : 2}-workshop-${year}`, "อู่ใน vs อู่นอก")}
                   </div>
-                  <FilterTags />
+                  {filterTags()}
                 </div>
               </div>
 
               {/* KPI row */}
-              <div className="mb-5 grid grid-cols-2 gap-4 lg:grid-cols-4">
+              <div className="mb-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <div className="rounded-2xl border border-sky-100 px-5 py-4">
                   <p className="text-[18px] text-gray-400"><span className="rounded bg-sky-100 px-1.5 py-0.5 text-[15px] font-bold text-sky-600">อู่ใน</span> {year}</p>
-                  <p className="mt-1 text-[45px] font-bold text-sky-700">{fmtShort(wsAgg.curr.nai)}</p>
+                  <p className="mt-1 text-[32px] font-bold md:text-[45px] text-sky-700">{fmtShort(wsAgg.curr.nai)}</p>
                   <p className="mt-0.5 text-[18px] text-gray-400">
                     {wsAgg.curr.naiPlates} คัน · {prevYear}: {fmtShort(wsAgg.prev.nai)} <PctBadge pct={pctOf(wsAgg.curr.nai, wsAgg.prev.nai)} size="text-[15px]" />
                   </p>
                 </div>
                 <div className="rounded-2xl border border-orange-100 px-5 py-4">
                   <p className="text-[18px] text-gray-400"><span className="rounded bg-orange-100 px-1.5 py-0.5 text-[15px] font-bold text-orange-600">อู่นอก</span> {year}</p>
-                  <p className="mt-1 text-[45px] font-bold text-orange-600">{fmtShort(wsAgg.curr.nok)}</p>
+                  <p className="mt-1 text-[32px] font-bold md:text-[45px] text-orange-600">{fmtShort(wsAgg.curr.nok)}</p>
                   <p className="mt-0.5 text-[18px] text-gray-400">
                     {wsAgg.curr.nokPlates} คัน · {prevYear}: {fmtShort(wsAgg.prev.nok)} <PctBadge pct={pctOf(wsAgg.curr.nok, wsAgg.prev.nok)} size="text-[15px]" />
                   </p>
@@ -1776,7 +2057,7 @@ export default function CostReportPage() {
                 </div>
                 <div className="rounded-2xl border px-5 py-4">
                   <p className="text-[18px] text-gray-400">สัดส่วนอู่นอก</p>
-                  <p className="mt-1 text-[45px] font-bold text-gray-900">{wsShare.toFixed(0)}%</p>
+                  <p className="mt-1 text-[32px] font-bold md:text-[45px] text-gray-900">{wsShare.toFixed(0)}%</p>
                   <div className="mt-1.5 flex h-1.5 w-full overflow-hidden rounded-full bg-gray-100">
                     <div className="bg-sky-400" style={{ width: `${100 - wsShare}%` }} />
                     <div className="bg-orange-400" style={{ width: `${wsShare}%` }} />
@@ -1795,19 +2076,19 @@ export default function CostReportPage() {
                   <ResponsiveContainer width="100%" height={300}>
                     <ComposedChart data={wsChart} barCategoryGap="28%" barGap={4} margin={{ top: 20, right: 12, left: 4, bottom: 0 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" vertical={false} />
-                      <XAxis dataKey="month" tick={{ fontSize: 18, fill: "#6b7280" }} axisLine={false} tickLine={false} />
+                      <XAxis dataKey="month" interval={0} tick={{ fontSize: xTick(18), fill: "#6b7280" }} axisLine={false} tickLine={false} />
                       <YAxis yAxisId="cost" tickFormatter={fmtLabel} tick={{ fontSize: 15, fill: "#9ca3af" }} axisLine={false} tickLine={false} width={46} />
                       <YAxis yAxisId="plates" orientation="right" allowDecimals={false}
                         tick={{ fontSize: 15, fill: "#a78bfa" }} axisLine={false} tickLine={false} width={34} />
                       <Tooltip
-                        formatter={(v: any, n: any) => {
+                        formatter={(v, n) => {
                           if (n === "naiPlates") return [`${v} คัน`, `อู่ใน (คัน)`]
                           if (n === "nokPlates") return [`${v} คัน`, `อู่นอก (คัน)`]
                           const map: Record<string, string> = {
                             auNai: `อู่ใน ${year}`, auNok: `อู่นอก ${year}`,
                             prevNai: `อู่ใน ${prevYear}`, prevNok: `อู่นอก ${prevYear}`,
                           }
-                          return [`฿${fmtNum(Number(v))}`, map[n] ?? n]
+                          return [`฿${fmtNum(Number(v))}`, map[String(n)] ?? n]
                         }}
                         labelStyle={{ fontWeight: 600, fontSize: 12 }}
                         contentStyle={{ borderRadius: 12, fontSize: 11, border: "1px solid #e5e7eb" }}
@@ -1835,12 +2116,12 @@ export default function CostReportPage() {
                       <Line yAxisId="plates" dataKey="naiPlates" name="naiPlates" type="monotone" stroke="#0369a1" isAnimationActive={false}
                         strokeWidth={2} dot={{ r: 3, fill: "#0369a1", strokeWidth: 0 }} activeDot={{ r: 5 }}>
                         <LabelList dataKey="naiPlates" position="top" offset={8}
-                          style={{ fontSize: 14, fill: "#0369a1", fontWeight: 700 }} formatter={(v: any) => (Number(v) > 0 ? v : "")} />
+                          style={{ fontSize: 14, fill: "#0369a1", fontWeight: 700 }} formatter={(v) => (Number(v) > 0 ? v : "")} />
                       </Line>
                       <Line yAxisId="plates" dataKey="nokPlates" name="nokPlates" type="monotone" stroke="#9a3412" isAnimationActive={false}
                         strokeWidth={2} dot={{ r: 3, fill: "#9a3412", strokeWidth: 0 }} activeDot={{ r: 5 }}>
                         <LabelList dataKey="nokPlates" position="bottom" offset={8}
-                          style={{ fontSize: 14, fill: "#9a3412", fontWeight: 700 }} formatter={(v: any) => (Number(v) > 0 ? v : "")} />
+                          style={{ fontSize: 14, fill: "#9a3412", fontWeight: 700 }} formatter={(v) => (Number(v) > 0 ? v : "")} />
                       </Line>
                     </ComposedChart>
                   </ResponsiveContainer>
@@ -1852,37 +2133,39 @@ export default function CostReportPage() {
                     <p className="text-[18px] font-semibold text-gray-700">ประเภทการซ่อม · Top 5</p>
                     <p className="text-[15px] tabular-nums text-gray-400">รวม {fmtShort(wsByType.grand)}</p>
                   </div>
-                  <table className="w-full text-[18px]">
-                    <thead>
-                      <tr className="border-b text-left text-[15px] text-gray-400">
-                        <th className="w-6 py-1.5 pr-1 font-medium">#</th>
-                        <th className="py-1.5 pr-1 font-medium">ประเภทการซ่อม</th>
-                        <th className="py-1.5 pr-1 text-right font-medium">ยอดรวม</th>
-                        <th className="py-1.5 pr-1 text-right font-medium">อู่ใน</th>
-                        <th className="py-1.5 text-right font-medium">อู่นอก</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {wsByType.top.map((t, i) => (
-                        <tr key={t.type} className="border-b last:border-b-0">
-                          <td className="py-1.5 pr-1 tabular-nums text-gray-400">{i + 1}</td>
-                          <td className="py-1.5 pr-1 text-gray-600">{t.type}</td>
-                          <td className="py-1.5 pr-1 text-right tabular-nums font-semibold text-gray-800">{fmtShort(t.total)}</td>
-                          <td className="py-1.5 pr-1 text-right tabular-nums text-sky-700">{t.nai > 0 ? fmtShort(t.nai) : "—"}</td>
-                          <td className="py-1.5 text-right tabular-nums text-orange-600">{t.nok > 0 ? fmtShort(t.nok) : "—"}</td>
+                  <div data-export-wide className="overflow-x-auto">
+                    <table className="w-full text-[18px]">
+                      <thead>
+                        <tr className="border-b text-left text-[15px] text-gray-400">
+                          <th className="w-6 py-1.5 pr-1 font-medium">#</th>
+                          <th className="py-1.5 pr-1 font-medium">ประเภทการซ่อม</th>
+                          <th className="py-1.5 pr-1 text-right font-medium">ยอดรวม</th>
+                          <th className="py-1.5 pr-1 text-right font-medium">อู่ใน</th>
+                          <th className="py-1.5 text-right font-medium">อู่นอก</th>
                         </tr>
-                      ))}
-                      {wsByType.rest && (
-                        <tr className="border-b text-gray-400 last:border-b-0">
-                          <td className="py-1.5 pr-1" />
-                          <td className="py-1.5 pr-1">อื่นๆ ({wsByType.rest.count} ประเภท)</td>
-                          <td className="py-1.5 pr-1 text-right tabular-nums">{fmtShort(wsByType.rest.total)}</td>
-                          <td className="py-1.5 pr-1 text-right tabular-nums">{wsByType.rest.nai > 0 ? fmtShort(wsByType.rest.nai) : "—"}</td>
-                          <td className="py-1.5 text-right tabular-nums">{wsByType.rest.nok > 0 ? fmtShort(wsByType.rest.nok) : "—"}</td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {wsByType.top.map((t, i) => (
+                          <tr key={t.type} className="border-b last:border-b-0">
+                            <td className="py-1.5 pr-1 tabular-nums text-gray-400">{i + 1}</td>
+                            <td className="py-1.5 pr-1 text-gray-600">{t.type}</td>
+                            <td className="py-1.5 pr-1 text-right tabular-nums font-semibold text-gray-800">{fmtShort(t.total)}</td>
+                            <td className="py-1.5 pr-1 text-right tabular-nums text-sky-700">{t.nai > 0 ? fmtShort(t.nai) : "—"}</td>
+                            <td className="py-1.5 text-right tabular-nums text-orange-600">{t.nok > 0 ? fmtShort(t.nok) : "—"}</td>
+                          </tr>
+                        ))}
+                        {wsByType.rest && (
+                          <tr className="border-b text-gray-400 last:border-b-0">
+                            <td className="py-1.5 pr-1" />
+                            <td className="py-1.5 pr-1">อื่นๆ ({wsByType.rest.count} ประเภท)</td>
+                            <td className="py-1.5 pr-1 text-right tabular-nums">{fmtShort(wsByType.rest.total)}</td>
+                            <td className="py-1.5 pr-1 text-right tabular-nums">{wsByType.rest.nai > 0 ? fmtShort(wsByType.rest.nai) : "—"}</td>
+                            <td className="py-1.5 text-right tabular-nums">{wsByType.rest.nok > 0 ? fmtShort(wsByType.rest.nok) : "—"}</td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
 
                   <p className="mt-2 text-[15px] leading-normal text-gray-400">
                     * ตารางนี้มาจาก<strong className="font-semibold text-gray-500">ใบแจ้งซ่อม (MR)</strong> คนละฐานกับการ์ดด้านบนที่มาจากการเบิกของจากคลัง
@@ -1897,28 +2180,30 @@ export default function CostReportPage() {
 
           {/* ══ SLIDE: ต้นทุนรายฟลีท × เดือน ═══════════════════════════════════ */}
           {hasPivot && (
-            <section ref={setSlideRef("fleetPivot")} className="slide rounded-2xl bg-white p-8 shadow-sm print:rounded-none print:shadow-none">
-              <div className="mb-4 flex items-start justify-between border-b pb-4">
+            <section ref={setSlideRef("fleetPivot")} className="slide rounded-2xl bg-white p-4 shadow-sm md:p-8 print:rounded-none print:shadow-none">
+              <div className="mb-4 flex flex-wrap items-start justify-between gap-3 border-b pb-4 md:flex-nowrap">
                 <div>
                   <p className="text-[16px] font-semibold uppercase tracking-widest text-indigo-600">Fleet × Month</p>
-                  <h2 className="mt-1 text-[36px] font-bold text-gray-900">ต้นทุนรายฟลีท แยกตามเดือน</h2>
+                  <h2 className="mt-1 text-[26px] font-bold text-gray-900 md:text-[36px]">ต้นทุนรายฟลีท แยกตามเดือน</h2>
                   <p className="mt-0.5 text-[21px] text-gray-400">
                     {periodLabel} เทียบกับ {prevYear} · ค่าใช้จ่ายรถสำนักงานถูกเฉลี่ยเข้าแต่ละฟลีทตามจำนวนรถแล้ว
                   </p>
+                  {partialNote}
                 </div>
                 <div className="flex flex-col items-end gap-1.5">
                   <div className="flex items-center gap-2">
                     <p className="text-[18px] text-gray-300">Slide {2 + (hasBd ? 1 : 0) + (hasWs ? 1 : 0)} — Fleet × Month</p>
-                    <PngButton slideKey="fleetPivot" name={`mm-report-${2 + (hasBd ? 1 : 0) + (hasWs ? 1 : 0)}-fleet-pivot-${year}`} />
+                    {pngButton("fleetPivot", `mm-report-${2 + (hasBd ? 1 : 0) + (hasWs ? 1 : 0)}-fleet-pivot-${year}`, "ต้นทุนรายฟลีท")}
                   </div>
-                  <FilterTags />
+                  {filterTags()}
                 </div>
               </div>
 
               {/* metric toggle */}
               <div className="mb-3 flex items-center gap-1.5">
                 {([["total", "ต้นทุนรวม"], ["perTruck", "ต้นทุนต่อคัน"]] as const).map(([m, label]) => (
-                  <button key={m} onClick={() => setPivotMetric(m)}
+                  <button type="button" key={m} onClick={() => setPivotMetric(m)}
+                    aria-pressed={pivotMetric === m}
                     className={`rounded-full border px-3 py-1 text-[16px] font-semibold transition ${
                       pivotMetric === m
                         ? "border-indigo-500 bg-indigo-500 text-white"
@@ -1932,16 +2217,18 @@ export default function CostReportPage() {
                 </span>
               </div>
 
-              {/* a 12-month range is wider than the slide — scroll the table, not the page */}
-              <div className="overflow-x-auto rounded-xl border">
+              {/* Font stays at the 1.5x slide size the user asked for (ef5c3ff),
+                  so a long range scrolls the table, not the page. savePng
+                  un-clips anything marked data-export-wide for the capture. */}
+              <div data-export-wide className="overflow-x-auto rounded-xl border">
                 <table className="w-full border-separate border-spacing-0 text-[18px]">
                   <thead>
                     <tr className="bg-gray-50">
                       <th className="sticky left-0 min-w-[190px] border-b border-r bg-gray-50 px-3 py-2 text-left font-semibold uppercase tracking-wide text-gray-500">Fleet</th>
                       <th className="border-b border-r px-2 py-2 text-center font-semibold uppercase tracking-wide text-gray-500">ปี</th>
                       {months.map((my) => (
-                        <th key={my} className="min-w-[78px] border-b px-2 py-2 text-right font-semibold text-gray-400">
-                          {MONTH_LABEL[my.split("-")[1]] ?? my}
+                        <th key={my} className="min-w-[78px] whitespace-nowrap border-b px-2 py-2 text-right font-semibold text-gray-400">
+                          {monthLabel(my)}
                         </th>
                       ))}
                       <th className="min-w-[96px] border-b border-l px-2 py-2 text-right font-semibold uppercase tracking-wide text-gray-500">รวม</th>
@@ -1975,7 +2262,7 @@ export default function CostReportPage() {
                               </div>
                             </td>
                             <td className={`border-r px-2 py-1.5 text-center ${startsBuckets ? "border-t-4 border-t-gray-300" : ""}`}>
-                              <span className="inline-block rounded bg-blue-50 px-1.5 py-0.5 text-[15px] font-semibold text-blue-600">{year + 543}</span>
+                              <span className="inline-block rounded bg-blue-50 px-1.5 py-0.5 text-[15px] font-semibold text-blue-600">{yearBE}</span>
                             </td>
                             {months.map((my) => (
                               <td key={my} className={`px-2 py-1.5 text-right tabular-nums ${startsBuckets ? "border-t-4 border-t-gray-300" : ""} ${muted || "text-gray-800"}`}>
@@ -1988,7 +2275,7 @@ export default function CostReportPage() {
                           </tr>
                           <tr className="border-b-2">
                             <td className="border-b-2 border-r px-2 py-1.5 text-center">
-                              <span className="inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[15px] font-medium text-slate-500">{prevYear + 543}</span>
+                              <span className="inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[15px] font-medium text-slate-500">{prevYearBE}</span>
                             </td>
                             {months.map((my) => (
                               <td key={my} className="border-b-2 px-2 py-1.5 text-right tabular-nums text-gray-400">
@@ -2007,39 +2294,39 @@ export default function CostReportPage() {
                     <tr className="bg-gray-50">
                       <td rowSpan={2} className="sticky left-0 border-r border-t-2 bg-gray-50 px-3 align-middle text-[18px] font-bold text-gray-900">รวม</td>
                       <td className="border-r border-t-2 px-2 py-1.5 text-center">
-                        <span className="inline-block rounded bg-blue-50 px-1.5 py-0.5 text-[15px] font-semibold text-blue-600">{year + 543}</span>
+                        <span className="inline-block rounded bg-blue-50 px-1.5 py-0.5 text-[15px] font-semibold text-blue-600">{yearBE}</span>
                       </td>
                       {months.map((my) => (
                         <td key={my} className="border-t-2 px-2 py-1.5 text-right font-bold tabular-nums text-gray-900">
                           {(() => {
                             const v = pivotCell(fleetPivot.totals.curr[my] || 0, fleetPivot.totals.trucks[my] || 0, true)
-                            return v === null || v <= 0 ? <span className="text-gray-300">—</span> : fmtShort(v)
+                            return footCell(v)
                           })()}
                         </td>
                       ))}
                       <td className="border-l border-t-2 px-2 py-1.5 text-right font-bold tabular-nums text-gray-900">
                         {(() => {
                           const v = pivotRowTotal(fleetPivot.totals.currTotal, fleetPivot.totals.trucks, true)
-                          return v === null || v <= 0 ? <span className="text-gray-300">—</span> : fmtShort(v)
+                          return footCell(v)
                         })()}
                       </td>
                     </tr>
                     <tr className="bg-gray-50">
                       <td className="border-r px-2 py-1.5 text-center">
-                        <span className="inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[15px] font-medium text-slate-500">{prevYear + 543}</span>
+                        <span className="inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[15px] font-medium text-slate-500">{prevYearBE}</span>
                       </td>
                       {months.map((my) => (
                         <td key={my} className="px-2 py-1.5 text-right font-semibold tabular-nums text-gray-500">
                           {(() => {
                             const v = pivotCell(fleetPivot.totals.prev[my] || 0, fleetPivot.totals.trucksPrev[my] || 0, true)
-                            return v === null || v <= 0 ? <span className="text-gray-300">—</span> : fmtShort(v)
+                            return footCell(v)
                           })()}
                         </td>
                       ))}
                       <td className="border-l px-2 py-1.5 text-right font-semibold tabular-nums text-gray-500">
                         {(() => {
                           const v = pivotRowTotal(fleetPivot.totals.prevTotal, fleetPivot.totals.trucksPrev, true)
-                          return v === null || v <= 0 ? <span className="text-gray-300">—</span> : fmtShort(v)
+                          return footCell(v)
                         })()}
                       </td>
                     </tr>
@@ -2058,7 +2345,7 @@ export default function CostReportPage() {
             const picked = selectedGroups.size === 0 || selectedGroups.has(g.group)
             const det = detailByGroup.get(g.group)
             const monthly = months.map((my) => ({
-              month: MONTH_LABEL[my.split("-")[1]] ?? my,
+              month: monthLabel(my),
               curr:  g.byMonth[my] || 0,
               prev:  g.byMonthPrev[my] || 0,
             }))
@@ -2072,15 +2359,15 @@ export default function CostReportPage() {
               .sort((a, b) => Math.abs(b.curr - b.prev) - Math.abs(a.curr - a.prev))[0]
             return (
               <section key={g.group} ref={setSlideRef(`cg-${g.group}`)}
-                className={`slide rounded-2xl bg-white p-8 shadow-sm print:rounded-none print:shadow-none ${
+                className={`slide rounded-2xl bg-white p-4 shadow-sm md:p-8 print:rounded-none print:shadow-none ${
                   picked ? "" : "opacity-45 saturate-50"
                 }`}>
-                <div className="mb-4 flex items-start justify-between border-b pb-4">
+                <div className="mb-4 flex flex-wrap items-start justify-between gap-3 border-b pb-4 md:flex-nowrap">
                   <div>
                     <p className="text-[16px] font-semibold uppercase tracking-widest" style={{ color: GROUP_COLOR[g.group] }}>
                       Cost Group Breakdown
                     </p>
-                    <h2 className="mt-1 flex items-center gap-2 text-[36px] font-bold text-gray-900">
+                    <h2 className="mt-1 flex flex-wrap items-center gap-2 text-[26px] font-bold text-gray-900 md:text-[36px]">
                       <span className="inline-block h-3.5 w-3.5 rounded-full" style={{ background: GROUP_COLOR[g.group] }} />
                       {g.group}
                       <span className="text-[24px] font-medium text-gray-400">{GROUP_THAI[g.group]}</span>
@@ -2091,24 +2378,26 @@ export default function CostReportPage() {
                       )}
                     </h2>
                     <p className="mt-0.5 text-[21px] text-gray-400">{periodLabel} เทียบกับ {prevYear}</p>
+                    {partialNote}
                   </div>
                   <div className="flex flex-col items-end gap-1.5">
                     <div className="flex items-center gap-2">
                       <p className="text-[18px] text-gray-300">Slide {idx + 2 + (hasBd ? 1 : 0) + (hasWs ? 1 : 0) + (hasPivot ? 1 : 0)}</p>
-                      <PngButton
-                        slideKey={`cg-${g.group}`}
-                        name={`mm-report-${idx + 2 + (hasBd ? 1 : 0) + (hasWs ? 1 : 0) + (hasPivot ? 1 : 0)}-${g.group.split(" - ")[0].replace(/\s+/g, "").toLowerCase()}-${year}`}
-                      />
+                      {pngButton(
+                        `cg-${g.group}`,
+                        `mm-report-${idx + 2 + (hasBd ? 1 : 0) + (hasWs ? 1 : 0) + (hasPivot ? 1 : 0)}-${g.group.split(" - ")[0].replace(/\s+/g, "").toLowerCase()}-${year}`,
+                        GROUP_THAI[g.group] ?? g.group,
+                      )}
                     </div>
-                    <FilterTags />
+                    {filterTags()}
                   </div>
                 </div>
 
                 {/* group KPIs */}
-                <div className="mb-5 grid grid-cols-2 gap-4 lg:grid-cols-4">
+                <div className="mb-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                   <div className="rounded-2xl border px-5 py-3.5">
                     <p className="text-[18px] text-gray-400">{year} Cost</p>
-                    <p className="mt-1 text-[36px] font-bold text-gray-900">{fmtShort(g.curr)}</p>
+                    <p className="mt-1 text-[26px] font-bold text-gray-900 md:text-[36px]">{fmtShort(g.curr)}</p>
                     <p className="mt-0.5 text-[16px] text-gray-400">฿{fmtNum(g.curr)}</p>
                   </div>
                   <div className="rounded-2xl border px-5 py-3.5">
@@ -2125,7 +2414,7 @@ export default function CostReportPage() {
                   </div>
                   <div className="rounded-2xl border px-5 py-3.5">
                     <p className="text-[18px] text-gray-400">สัดส่วนของทั้งหมด</p>
-                    <p className="mt-1 text-[36px] font-bold text-gray-900">{share.toFixed(1)}%</p>
+                    <p className="mt-1 text-[26px] font-bold text-gray-900 md:text-[36px]">{share.toFixed(1)}%</p>
                     <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-gray-100">
                       <div className="h-full rounded-full" style={{ width: `${Math.min(share, 100)}%`, background: GROUP_COLOR[g.group] }} />
                     </div>
@@ -2139,9 +2428,9 @@ export default function CostReportPage() {
                     <ResponsiveContainer width="100%" height={230}>
                       <ComposedChart data={monthly} barCategoryGap="30%" margin={{ top: 18, right: 8, left: 4, bottom: 0 }}>
                         <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" vertical={false} />
-                        <XAxis dataKey="month" tick={{ fontSize: 15, fill: "#9ca3af" }} axisLine={false} tickLine={false} />
+                        <XAxis dataKey="month" interval={0} tick={{ fontSize: xTick(15), fill: "#9ca3af" }} axisLine={false} tickLine={false} />
                         <YAxis tickFormatter={fmtLabel} tick={{ fontSize: 15, fill: "#9ca3af" }} axisLine={false} tickLine={false} width={44} />
-                        <Tooltip formatter={(v: any, n: any) => [`฿${fmtNum(Number(v))}`, n === "curr" ? `${year}` : `${prevYear}`]}
+                        <Tooltip formatter={(v, n) => [`฿${fmtNum(Number(v))}`, n === "curr" ? `${year}` : `${prevYear}`]}
                           contentStyle={{ borderRadius: 12, fontSize: 11, border: "1px solid #e5e7eb" }} />
                         <Bar dataKey="curr" fill={GROUP_COLOR[g.group]} radius={[4, 4, 0, 0]} isAnimationActive={false}>
                           <LabelList dataKey="curr" position="top" style={{ fontSize: 14, fill: "#6b7280", fontWeight: 600 }} formatter={fmtLabel} />
@@ -2162,38 +2451,40 @@ export default function CostReportPage() {
                   {/* top product groups */}
                   <div>
                     <p className="mb-2 text-[18px] font-semibold text-gray-700">Top กลุ่มสินค้า</p>
-                    <table className="w-full text-[18px]">
-                      <thead>
-                        <tr className="border-b text-left text-[15px] text-gray-400">
-                          <th className="py-1.5 pr-1 font-medium">กลุ่มสินค้า</th>
-                          <th className="py-1.5 pr-1 text-right font-medium">{year}</th>
-                          <th className="py-1.5 pr-1 text-right font-medium">{prevYear}</th>
-                          <th className="py-1.5 pr-1 text-right font-medium">%YoY</th>
-                          <th className="w-1/5 py-1.5 font-medium"></th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {(det?.pgs.slice(0, 8) ?? []).map((p) => {
-                          const w = det!.pgs[0].curr > 0 ? (p.curr / det!.pgs[0].curr) * 100 : 0
-                          return (
-                            <tr key={p.pg} className="border-b last:border-b-0">
-                              <td className="max-w-[180px] truncate py-1.5 pr-1 text-gray-700" title={p.pg}>{p.pg}</td>
-                              <td className="py-1.5 pr-1 text-right tabular-nums font-semibold text-gray-800">{fmtShort(p.curr)}</td>
-                              <td className="py-1.5 pr-1 text-right tabular-nums text-gray-400">{fmtShort(p.prev)}</td>
-                              <td className="py-1.5 pr-1 text-right"><PctBadge pct={pctOf(p.curr, p.prev)} size="text-[15px]" /></td>
-                              <td className="py-1.5">
-                                <div className="h-1.5 w-full overflow-hidden rounded-full bg-gray-100">
-                                  <div className="h-full rounded-full" style={{ width: `${Math.min(w, 100)}%`, background: GROUP_COLOR[g.group] }} />
-                                </div>
-                              </td>
-                            </tr>
-                          )
-                        })}
-                        {!det?.pgs.length && (
-                          <tr><td colSpan={5} className="py-4 text-center text-gray-300">ไม่มีข้อมูล detail</td></tr>
-                        )}
-                      </tbody>
-                    </table>
+                    <div data-export-wide className="overflow-x-auto">
+                      <table className="w-full text-[18px]">
+                        <thead>
+                          <tr className="border-b text-left text-[15px] text-gray-400">
+                            <th className="py-1.5 pr-1 font-medium">กลุ่มสินค้า</th>
+                            <th className="py-1.5 pr-1 text-right font-medium">{year}</th>
+                            <th className="py-1.5 pr-1 text-right font-medium">{prevYear}</th>
+                            <th className="py-1.5 pr-1 text-right font-medium">%YoY</th>
+                            <th className="w-1/5 py-1.5 font-medium"></th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(det?.pgs.slice(0, 8) ?? []).map((p) => {
+                            const w = det!.pgs[0].curr > 0 ? (p.curr / det!.pgs[0].curr) * 100 : 0
+                            return (
+                              <tr key={p.pg} className="border-b last:border-b-0">
+                                <td className="max-w-[180px] truncate py-1.5 pr-1 text-gray-700" title={p.pg}>{p.pg}</td>
+                                <td className="py-1.5 pr-1 text-right tabular-nums font-semibold text-gray-800">{fmtShort(p.curr)}</td>
+                                <td className="py-1.5 pr-1 text-right tabular-nums text-gray-400">{fmtShort(p.prev)}</td>
+                                <td className="py-1.5 pr-1 text-right"><PctBadge pct={pctOf(p.curr, p.prev)} size="text-[15px]" /></td>
+                                <td className="py-1.5">
+                                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-gray-100">
+                                    <div className="h-full rounded-full" style={{ width: `${Math.min(w, 100)}%`, background: GROUP_COLOR[g.group] }} />
+                                  </div>
+                                </td>
+                              </tr>
+                            )
+                          })}
+                          {!det?.pgs.length && (
+                            <tr><td colSpan={5} className="py-4 text-center text-gray-300">ไม่มีข้อมูล detail</td></tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 </div>
 
@@ -2201,32 +2492,34 @@ export default function CostReportPage() {
                 {det && det.items.length > 0 && (
                   <div className="mt-5">
                     <p className="mb-2 text-[18px] font-semibold text-gray-700">Top 10 รายการ (รหัสสินค้า)</p>
-                    <table className="w-full text-[18px]">
-                      <thead>
-                        <tr className="border-b text-left text-[15px] text-gray-400">
-                          <th className="py-1.5 pr-2 font-medium">รหัส</th>
-                          <th className="py-1.5 pr-2 font-medium">ชื่อสินค้า</th>
-                          <th className="py-1.5 pr-2 font-medium">กลุ่มสินค้า</th>
-                          <th className="py-1.5 pr-2 text-right font-medium">จำนวน</th>
-                          <th className="py-1.5 pr-2 text-right font-medium">{year}</th>
-                          <th className="py-1.5 pr-2 text-right font-medium">{prevYear}</th>
-                          <th className="py-1.5 text-right font-medium">%YoY</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {det.items.slice(0, 10).map((it) => (
-                          <tr key={`${it.pg}|${it.code}`} className="border-b last:border-b-0">
-                            <td className="py-1.5 pr-2 font-mono text-[15px] text-gray-500">{it.code}</td>
-                            <td className="max-w-[280px] truncate py-1.5 pr-2 text-gray-700" title={it.name}>{it.name}</td>
-                            <td className="max-w-[140px] truncate py-1.5 pr-2 text-gray-400">{it.pg}</td>
-                            <td className="py-1.5 pr-2 text-right tabular-nums text-gray-500">{fmtNum(it.qty)}</td>
-                            <td className="py-1.5 pr-2 text-right tabular-nums font-semibold text-gray-800">{fmtShort(it.curr)}</td>
-                            <td className="py-1.5 pr-2 text-right tabular-nums text-gray-400">{fmtShort(it.prev)}</td>
-                            <td className="py-1.5 text-right"><PctBadge pct={pctOf(it.curr, it.prev)} size="text-[15px]" /></td>
+                    <div data-export-wide className="overflow-x-auto">
+                      <table className="w-full text-[18px]">
+                        <thead>
+                          <tr className="border-b text-left text-[15px] text-gray-400">
+                            <th className="py-1.5 pr-2 font-medium">รหัส</th>
+                            <th className="py-1.5 pr-2 font-medium">ชื่อสินค้า</th>
+                            <th className="py-1.5 pr-2 font-medium">กลุ่มสินค้า</th>
+                            <th className="py-1.5 pr-2 text-right font-medium">จำนวน</th>
+                            <th className="py-1.5 pr-2 text-right font-medium">{year}</th>
+                            <th className="py-1.5 pr-2 text-right font-medium">{prevYear}</th>
+                            <th className="py-1.5 text-right font-medium">%YoY</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody>
+                          {det.items.slice(0, 10).map((it) => (
+                            <tr key={`${it.pg}|${it.code}`} className="border-b last:border-b-0">
+                              <td className="py-1.5 pr-2 font-mono text-[15px] text-gray-500">{it.code}</td>
+                              <td className="max-w-[280px] truncate py-1.5 pr-2 text-gray-700" title={it.name}>{it.name}</td>
+                              <td className="max-w-[140px] truncate py-1.5 pr-2 text-gray-400">{it.pg}</td>
+                              <td className="py-1.5 pr-2 text-right tabular-nums text-gray-500">{fmtNum(it.qty)}</td>
+                              <td className="py-1.5 pr-2 text-right tabular-nums font-semibold text-gray-800">{fmtShort(it.curr)}</td>
+                              <td className="py-1.5 pr-2 text-right tabular-nums text-gray-400">{fmtShort(it.prev)}</td>
+                              <td className="py-1.5 text-right"><PctBadge pct={pctOf(it.curr, it.prev)} size="text-[15px]" /></td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 )}
               </section>
