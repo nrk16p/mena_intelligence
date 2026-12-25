@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react"
 import { useSession } from "next-auth/react"
 import { ArrowUpRight, Pin, Search } from "lucide-react"
 import { TypeTag } from "./type-tag"
-import { openPalette, usePins } from "./nav-prefs"
+import { openPalette, usePins, useShortcutLabel } from "./nav-prefs"
 import { PAGE_TYPES, uniquePages, visibleSections, type NavPage } from "@/lib/nav"
 
 // ── Weather ────────────────────────────────────────────────────
@@ -37,21 +37,29 @@ function weatherDesc(code: number) {
 }
 
 function greeting(h: number) {
-  if (h < 12) return "Good morning"
-  if (h < 17) return "Good afternoon"
-  if (h < 21) return "Good evening"
-  return "Good night"
+  if (h < 12) return "สวัสดีตอนเช้า"
+  if (h < 17) return "สวัสดีตอนบ่าย"
+  if (h < 21) return "สวัสดีตอนเย็น"
+  return "สวัสดีตอนค่ำ"
 }
+
+// Office time is Bangkok, whatever the device or server clock says.
+const TZ = "Asia/Bangkok"
+const bangkokHour = (d: Date) =>
+  Number(new Intl.DateTimeFormat("en-US", { hour: "numeric", hourCycle: "h23", timeZone: TZ }).format(d))
 
 // ── Top bar ────────────────────────────────────────────────────
 function TopBar() {
   const { data: session } = useSession()
-  const [now, setNow]         = useState(new Date())
+  // null on the server and first render, so the server HTML matches; the clock shows minutes, so 30 s is enough.
+  const [now, setNow]         = useState<Date | null>(null)
   const [weather, setWeather] = useState<Weather | null>(null)
 
   useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), 1000)
-    return () => clearInterval(id)
+    const tick = () => setNow(new Date())
+    const first = setTimeout(tick, 0)
+    const id = setInterval(tick, 30_000)
+    return () => { clearTimeout(first); clearInterval(id) }
   }, [])
 
   useEffect(() => {
@@ -66,16 +74,18 @@ function TopBar() {
       .catch(() => {})
   }, [])
 
-  const name = session?.user?.name?.split(" ")[0] ?? "there"
-  const h    = now.getHours()
-  const time = now.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" })
-  const date = now.toLocaleDateString("th-TH", { weekday: "short", day: "numeric", month: "short" })
+  const name = session?.user?.name?.split(" ")[0]
+  const time = now?.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", timeZone: TZ })
+  const date = now?.toLocaleDateString("th-TH", { weekday: "short", day: "numeric", month: "short", timeZone: TZ })
 
   return (
     <div className="flex items-center justify-between gap-4 flex-wrap">
       <div>
-        <p className="text-[13px] text-gray-400 dark:text-gray-500">{greeting(h)}, <span className="text-gray-700 dark:text-gray-300 font-medium">{name}</span></p>
-        <p className="text-[11px] text-gray-400 dark:text-gray-600 mt-0.5">{date} · {time}</p>
+        <p className="text-[13px] text-gray-500 dark:text-gray-400">
+          {now ? greeting(bangkokHour(now)) : "\u00a0"}
+          {now && name && <> <span className="text-gray-700 dark:text-gray-300 font-medium">{name}</span></>}
+        </p>
+        <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">{now ? `${date} · ${time}` : "\u00a0"}</p>
       </div>
       {weather && (
         <div className="flex items-center gap-2 rounded-full border border-gray-200 dark:border-white/8 bg-white dark:bg-white/4 px-3.5 py-1.5">
@@ -117,7 +127,7 @@ function PageCard({ page, pinned, onTogglePin }: { page: NavPage; pinned: boolea
         title={pinned ? "เลิกปักหมุด" : "ปักหมุดไว้บนเมนู"}
         className={`absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-md transition-opacity
           hover:bg-gray-100 dark:hover:bg-white/10 focus-visible:opacity-100
-          ${pinned ? "text-emerald-600 opacity-100 dark:text-emerald-400" : "text-gray-400 opacity-0 group-hover:opacity-100"}`}
+          ${pinned ? "text-emerald-600 opacity-100 dark:text-emerald-400" : "text-gray-400 opacity-0 group-hover:opacity-100 [@media(hover:none)]:opacity-100"}`}
       >
         <Pin size={13} />
       </button>
@@ -132,9 +142,11 @@ export default function HomeClient({ allowedGroups }: { allowedGroups: string[] 
   const visiblePages = useMemo(() => uniquePages(sections.flatMap((s) => s.pages)), [sections])
   const pinned = pins.map((h) => visiblePages.find((p) => p.href === h)).filter((p): p is NavPage => !!p)
   const total = visiblePages.length
+  const shortcut = useShortcutLabel()
 
   return (
     <div className="mx-auto max-w-6xl space-y-8 pb-20">
+      <h1 className="sr-only">หน้าแรก Mena Intel</h1>
       <TopBar />
 
       <button
@@ -145,7 +157,7 @@ export default function HomeClient({ allowedGroups }: { allowedGroups: string[] 
       >
         <Search size={16} aria-hidden="true" />
         <span className="flex-1">ค้นหาหน้า · {total} หน้าที่คุณเข้าได้</span>
-        <kbd className="rounded border border-gray-200 px-1.5 text-[12px] dark:border-white/10">⌘K</kbd>
+        <kbd className="rounded border border-gray-200 px-1.5 text-[12px] dark:border-white/10">{shortcut}</kbd>
       </button>
 
       {pinned.length > 0 && (

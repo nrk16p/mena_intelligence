@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react"
 
 /** Per-browser menu preferences (pins, open sections). Storage can be blocked: every access is guarded. */
 const PINS_KEY = "intel.nav.pins"
@@ -63,4 +63,30 @@ export function usePins(): { pins: string[]; toggle: (href: string) => void; isP
 
 export function openPalette() {
   window.dispatchEvent(new Event(OPEN_PALETTE_EVENT))
+}
+
+const noSubscribe = () => () => {}
+
+/** "⌘K" on Mac / iPhone / iPad, "Ctrl K" elsewhere. Server and first render say "⌘K", so hydration matches. */
+export function useShortcutLabel(): string {
+  return useSyncExternalStore(
+    noSubscribe,
+    () => (/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "⌘K" : "Ctrl K"),
+    () => "⌘K",
+  )
+}
+
+const MOBILE_QUERY = "(max-width: 767px)"
+
+/** Below Tailwind's md breakpoint. False on the server and first render: use CSS (md:) for layout, this only for behaviour. */
+export function useIsMobile(): boolean {
+  return useSyncExternalStore(
+    (cb) => {
+      const mq = window.matchMedia(MOBILE_QUERY)
+      mq.addEventListener("change", cb)
+      return () => mq.removeEventListener("change", cb)
+    },
+    () => window.matchMedia(MOBILE_QUERY).matches,
+    () => false,
+  )
 }

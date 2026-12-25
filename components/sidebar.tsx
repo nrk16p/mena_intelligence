@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import { usePathname } from "next/navigation"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useSession, signOut } from "next-auth/react"
 import {
   ChevronRight,
@@ -17,7 +17,7 @@ import {
 } from "lucide-react"
 import { ThemeToggle } from "./theme-toggle"
 import { TypeTag } from "./type-tag"
-import { openPalette, usePins, useStoredState } from "./nav-prefs"
+import { openPalette, useIsMobile, usePins, useShortcutLabel, useStoredState } from "./nav-prefs"
 import {
   OPEN_TYPES,
   PAGE_TYPES,
@@ -83,7 +83,8 @@ function PageLink({
         title={pinned ? "เลิกปักหมุด" : "ปักหมุด"}
         className="absolute right-1 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md
           text-gray-400 opacity-0 transition-opacity hover:bg-gray-100 hover:text-gray-700
-          focus-visible:opacity-100 group-hover/item:opacity-100 dark:hover:bg-white/10 dark:hover:text-gray-200"
+          focus-visible:opacity-100 group-hover/item:opacity-100 [@media(hover:none)]:opacity-100
+          dark:hover:bg-white/10 dark:hover:text-gray-200"
       >
         {pinned ? <PinOff size={13} /> : <Pin size={13} />}
       </button>
@@ -93,17 +94,19 @@ function PageLink({
 
 // ── Sidebar ─────────────────────────────────────────────────────
 export function Sidebar({
-  isMobile = false,
   mobileOpen = false,
   onMobileClose,
   allowedGroups = [],
 }: {
-  isMobile?: boolean
   mobileOpen?: boolean
   onMobileClose?: () => void
   allowedGroups?: string[]
 }) {
-  const [collapsed, setCollapsed] = useState(false)
+  // Phone vs desktop placement is CSS (md:); isMobile only picks what goes inside (no narrow mode in the drawer).
+  const isMobile = useIsMobile()
+  const shortcut = useShortcutLabel()
+  const [collapsed, setCollapsed] = useStoredState<boolean>("intel.nav.collapsed", false)
+  const closeRef = useRef<HTMLButtonElement>(null)
   const pathname = usePathname()
   const { data: session } = useSession()
   const { pins, toggle: togglePin, isPinned } = usePins()
@@ -144,18 +147,26 @@ export function Sidebar({
   }
 
   const isCollapsed = !isMobile && collapsed
-  const navigate = isMobile ? onMobileClose : undefined
+  const navigate = onMobileClose
+
+  // Drawer opened on a phone: move focus into it. Wait a moment: the drawer is still visibility:hidden
+  // on the frame it starts to slide in, and a hidden button can't take focus.
+  useEffect(() => {
+    if (!mobileOpen) return
+    const id = setTimeout(() => closeRef.current?.focus(), 50)
+    return () => clearTimeout(id)
+  }, [mobileOpen])
 
   return (
     <aside className={`
-      flex h-screen flex-col shrink-0
+      flex h-dvh flex-col shrink-0
       border-r border-gray-200 dark:border-white/8
       bg-white dark:bg-[#0f1117]
       transition-all duration-200 ease-in-out motion-reduce:transition-none
-      ${isMobile
-        ? `fixed inset-y-0 left-0 z-50 w-[280px] shadow-2xl ${mobileOpen ? "translate-x-0" : "-translate-x-full"}`
-        : collapsed ? "w-[62px]" : "w-[264px]"
-      }
+      fixed inset-y-0 left-0 z-50 w-[280px] shadow-2xl
+      md:static md:z-auto md:shadow-none md:translate-x-0
+      ${mobileOpen ? "translate-x-0" : "-translate-x-full max-md:invisible"}
+      ${collapsed ? "md:w-[62px]" : "md:w-[264px]"}
     `}>
 
       {/* ── Brand ─────────────────────────────────────────────── */}
@@ -167,17 +178,16 @@ export function Sidebar({
         {!isCollapsed && (
           <p className="flex-1 min-w-0 text-[14px] font-bold text-gray-900 dark:text-white tracking-tight">Mena Intel</p>
         )}
-        {isMobile && (
-          <button
-            type="button"
-            onClick={onMobileClose}
-            aria-label="ปิดเมนู"
-            className="ml-auto flex h-9 w-9 items-center justify-center rounded-lg text-gray-400
-              hover:bg-gray-100 dark:hover:bg-white/8 hover:text-gray-700 dark:hover:text-gray-200 transition-colors"
-          >
-            <X size={16} />
-          </button>
-        )}
+        <button
+          ref={closeRef}
+          type="button"
+          onClick={onMobileClose}
+          aria-label="ปิดเมนู"
+          className="ml-auto flex h-9 w-9 items-center justify-center rounded-lg text-gray-400 md:hidden
+            hover:bg-gray-100 dark:hover:bg-white/8 hover:text-gray-700 dark:hover:text-gray-200 transition-colors"
+        >
+          <X size={16} />
+        </button>
       </div>
 
       {/* ── Nav ───────────────────────────────────────────────── */}
@@ -188,7 +198,7 @@ export function Sidebar({
               className={`flex h-10 w-10 items-center justify-center rounded-lg ${pathname === "/" ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300" : "text-gray-500 hover:bg-gray-50 dark:text-gray-400 dark:hover:bg-white/5"}`}>
               <Home size={17} />
             </Link>
-            <button type="button" onClick={openPalette} title="ค้นหา (⌘K)" aria-label="ค้นหาหน้า"
+            <button type="button" onClick={openPalette} title={`ค้นหา (${shortcut})`} aria-label="ค้นหาหน้า"
               className="flex h-10 w-10 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-50 dark:text-gray-400 dark:hover:bg-white/5">
               <Search size={17} />
             </button>
@@ -219,7 +229,7 @@ export function Sidebar({
                   hover:bg-gray-50 dark:border-white/10 dark:text-gray-400 dark:hover:bg-white/5">
                 <Search size={15} className="shrink-0" />
                 <span className="flex-1 text-left">ค้นหาหน้า</span>
-                <kbd className="rounded border border-gray-200 px-1.5 text-[11px] font-sans text-gray-500 dark:border-white/10">⌘K</kbd>
+                <kbd className="rounded border border-gray-200 px-1.5 text-[11px] font-sans text-gray-500 dark:border-white/10">{shortcut}</kbd>
               </button>
             </div>
 
@@ -284,29 +294,27 @@ export function Sidebar({
       </nav>
 
       {/* ── Collapse toggle ────────────────────────────────────── */}
-      {!isMobile && (
-        <div className="px-2 pb-1 pt-1 border-t border-gray-100 dark:border-white/6">
-          <button
-            type="button"
-            onClick={() => setCollapsed(c => !c)}
-            aria-label={collapsed ? "ขยายเมนู" : "หุบเมนู"}
-            className={`flex w-full items-center rounded-lg py-2 text-[12px] font-medium
-              text-gray-500 dark:text-gray-400
-              hover:bg-gray-50 dark:hover:bg-white/6
-              hover:text-gray-700 dark:hover:text-gray-300
-              transition-colors
-              ${isCollapsed ? "justify-center" : "gap-2.5 px-2.5"}`}
-          >
-            {collapsed
-              ? <PanelLeftOpen size={15} className="shrink-0" />
-              : <>
-                  <PanelLeftClose size={15} className="shrink-0" />
-                  <span>หุบเมนู</span>
-                </>
-            }
-          </button>
-        </div>
-      )}
+      <div className="hidden md:block px-2 pb-1 pt-1 border-t border-gray-100 dark:border-white/6">
+        <button
+          type="button"
+          onClick={() => setCollapsed(!collapsed)}
+          aria-label={collapsed ? "ขยายเมนู" : "หุบเมนู"}
+          className={`flex w-full items-center rounded-lg py-2 text-[12px] font-medium
+            text-gray-500 dark:text-gray-400
+            hover:bg-gray-50 dark:hover:bg-white/6
+            hover:text-gray-700 dark:hover:text-gray-300
+            transition-colors
+            ${isCollapsed ? "justify-center" : "gap-2.5 px-2.5"}`}
+        >
+          {collapsed
+            ? <PanelLeftOpen size={15} className="shrink-0" />
+            : <>
+                <PanelLeftClose size={15} className="shrink-0" />
+                <span>หุบเมนู</span>
+              </>
+          }
+        </button>
+      </div>
 
       {/* ── Footer ─────────────────────────────────────────────── */}
       <div className="border-t border-gray-100 dark:border-white/6 px-2 py-2 space-y-1">

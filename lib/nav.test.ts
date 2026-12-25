@@ -6,18 +6,23 @@ import { VS_BUDGET_KEYS } from "./budget-access"
 
 const APP = path.resolve(__dirname, "../app")
 
-/** The nearest layout.tsx above a route, and the permission group it checks (if any). */
-function layoutGroup(href: string): string | null {
+/** The nearest layout.tsx above a route that checks groups, and every group it lets in (empty if none). */
+function layoutGroups(href: string): string[] {
   let dir = path.join(APP, href)
   while (dir.startsWith(APP) && dir !== APP) {
     const f = path.join(dir, "layout.tsx")
     if (fs.existsSync(f)) {
-      const m = fs.readFileSync(f, "utf8").match(/includes\("([a-z_]+)"\)/)
-      if (m) return m[1]
+      const groups = [...fs.readFileSync(f, "utf8").matchAll(/includes\("([a-z_]+)"\)/g)].map((m) => m[1])
+      if (groups.length) return groups
     }
     dir = path.dirname(dir)
   }
-  return null
+  return []
+}
+
+/** The first group the layout checks (if any). */
+function layoutGroup(href: string): string | null {
+  return layoutGroups(href)[0] ?? null
 }
 
 describe("nav config", () => {
@@ -39,6 +44,13 @@ describe("nav config", () => {
     for (const p of ALL_PAGES) {
       const g = layoutGroup(p.href)
       if (g) expect(p.perm, p.href).toBe(g)
+    }
+  })
+
+  it("the menu shows a page to every group its layout lets in, and no other", () => {
+    for (const p of ALL_PAGES) {
+      const groups = layoutGroups(p.href)
+      if (groups.length) expect([...(p.perms ?? [p.perm])].sort(), p.href).toEqual([...groups].sort())
     }
   })
 
@@ -71,8 +83,13 @@ describe("ควบคุมงบประมาณ in two sections", () => {
   })
   it("a user with only the budget group sees it under ผู้บริหาร", () => {
     const s = visibleSections(["budget"])
-    expect(s.map((x) => x.key)).toEqual(["exec"])
+    expect(s.map((x) => x.key)).toEqual(["exec", "delivery"])
     expect(s[0].pages.map((p) => [p.href, p.type])).toEqual([["/budget-control", "ติดตาม"], ["/loss-making-truck", "สาเหตุ"]])
+  })
+  it("managers in budget also see ผลงานจัดส่งลาดกระบัง under จัดส่ง (its layout lets them in)", () => {
+    const d = visibleSections(["budget"]).find((x) => x.key === "delivery")
+    expect(d?.pages.map((p) => p.href)).toEqual(["/mixer-utilize"])
+    expect(visibleSections(["lkb_delivery"]).flatMap((x) => x.pages).map((p) => p.href)).toEqual(["/mixer-utilize"])
   })
   for (const key of ["budget_vs_lb", "budget_vs_sb"]) {
     it(`a VS user (${key}) sees only ยานยนต์ › VS › ควบคุมงบประมาณ`, () => {
