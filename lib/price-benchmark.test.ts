@@ -18,7 +18,7 @@ describe("receiptMatch", () => {
   })
 
   it("merges extra conditions without losing the price guard", () => {
-    const m = receiptMatch({ year_month: "2026-08" })
+    const m: Record<string, unknown> = receiptMatch({ year_month: "2026-08" })
     expect(m["year_month"]).toBe("2026-08")
     expect(m["ราคาทุน"]).toEqual({ $gt: 0 })
   })

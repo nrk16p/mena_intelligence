@@ -1,6 +1,7 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
+import { ChevronDown, Warehouse } from "lucide-react"
 import { WAREHOUSE_GROUPS, WAREHOUSE_NAMES, LEGACY_WAREHOUSES } from "@/lib/warehouses"
 
 /** All warehouses in stockmovement_v5. Re-exported so pages keep one import. */
@@ -30,6 +31,14 @@ export function BranchFilter({
   const [q, setQ] = useState("")
   const border = "#E5E7EB"
   const filtering = selected.size > 0 && selected.size < allBranches.length
+
+  // Escape closes the list (keyboard users have no backdrop to click)
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false) }
+    document.addEventListener("keydown", onKey)
+    return () => document.removeEventListener("keydown", onKey)
+  }, [open])
 
   // Only offer warehouses the caller actually passed in, so a page can still
   // narrow the universe without this component inventing options.
@@ -74,6 +83,8 @@ export function BranchFilter({
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        aria-haspopup="listbox"
         style={{
           padding: "6px 14px", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer",
           border: `1px solid ${filtering ? "#2563EB" : border}`,
@@ -81,7 +92,9 @@ export function BranchFilter({
           color: "#111827", display: "inline-flex", alignItems: "center", gap: 6,
         }}
       >
-        🏬 คลัง: {label} ▾
+        <Warehouse size={14} aria-hidden style={{ color: "#6B7280", flexShrink: 0 }} />
+        คลัง: {label}
+        <ChevronDown size={14} aria-hidden style={{ color: "#6B7280", flexShrink: 0 }} />
       </button>
       {open && (
         <>
@@ -89,7 +102,7 @@ export function BranchFilter({
           <div
             style={{
               position: "absolute", top: "calc(100% + 6px)", left: 0, zIndex: 31,
-              width: 300, background: "#fff",
+              width: "min(300px, calc(100vw - 32px))", background: "#fff",
               border: `1px solid ${border}`, borderRadius: 12,
               boxShadow: "0 8px 24px rgba(0,0,0,.12)", padding: 10,
             }}
@@ -97,6 +110,9 @@ export function BranchFilter({
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
+              // Enter here must not submit the page's search form
+              onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault() }}
+              aria-label="ค้นหาคลัง"
               placeholder="ค้นหาคลัง…"
               style={{
                 width: "100%", padding: "6px 9px", marginBottom: 8, fontSize: 13,
@@ -114,10 +130,15 @@ export function BranchFilter({
               >
                 เฉพาะอะไหล่
               </button>
-              <button type="button" onClick={() => onChange(new Set())} style={miniBtn}>
-                ล้าง
+              <button type="button" onClick={() => onChange(new Set())} style={miniBtn} title="เอาติ๊กออกทั้งหมด แล้วติ๊กเฉพาะคลังที่ต้องการ">
+                ล้างติ๊ก
               </button>
             </div>
+            {selected.size === 0 && (
+              <div style={{ fontSize: 11, color: "#6B7280", margin: "-2px 2px 8px" }}>
+                ยังไม่ได้ติ๊ก = ดูทุกคลัง · ติ๊กคลังที่ต้องการได้เลย
+              </div>
+            )}
 
             <div style={{ maxHeight: 340, overflowY: "auto", paddingRight: 2 }}>
               {groups.length === 0 && (

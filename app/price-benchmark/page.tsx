@@ -1,10 +1,10 @@
 "use client"
 
-import React, { useCallback, useEffect, useRef, useState } from "react"
+import React, { useCallback, useEffect, useId, useRef, useState } from "react"
 import dynamic from "next/dynamic"
 import * as XLSX from "xlsx"
 import {
-  ResponsiveContainer, ComposedChart, Area, Bar, Cell, Line, ReferenceLine, Scatter,
+  ResponsiveContainer, ComposedChart, Area, Bar, Cell, LabelList, Line, ReferenceLine, Scatter,
   XAxis, YAxis, ZAxis, CartesianGrid, Tooltip,
 } from "recharts"
 import { BranchFilter, PB_BRANCHES } from "@/components/branch-filter"
@@ -13,6 +13,28 @@ import { BranchFilter, PB_BRANCHES } from "@/components/branch-filter"
 function branchParam(branches: Set<string>): string {
   return branches.size > 0 && branches.size < PB_BRANCHES.length ? [...branches].join(",") : ""
 }
+
+/** Short Thai error for a failed API call (server text is kept when it is already Thai). */
+function apiErrorText(status: number, serverMsg?: unknown): string {
+  if (status === 504 || status === 408) return "ใช้เวลานานเกินไป ลองแคบช่วงเดือนหรือเลือกกลุ่มสินค้า แล้วกดใหม่"
+  if (typeof serverMsg === "string" && /[\u0E00-\u0E7F]/.test(serverMsg)) return serverMsg
+  if (status === 401 || status === 403) return "หมดเวลาเข้าระบบหรือไม่มีสิทธิ์ ลองรีเฟรชหน้า"
+  if (status === 400) return "เงื่อนไขไม่ถูกต้อง ตรวจเดือนที่เลือกแล้วลองใหม่"
+  return "โหลดข้อมูลไม่สำเร็จ ลองกดใหม่อีกครั้ง"
+}
+
+/** fetch + JSON with a Thai error on non-2xx, non-JSON (e.g. 504 HTML) or success:false. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function fetchJson(url: string, init?: RequestInit): Promise<any> {
+  const res = await fetch(url, init)
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let json: any = null
+  try { json = await res.json() } catch { /* non-JSON body, e.g. a gateway timeout page */ }
+  if (!res.ok || !json?.success) throw new Error(apiErrorText(res.ok ? 500 : res.status, json?.error))
+  return json
+}
+
+const isAbort = (e: unknown) => e instanceof DOMException && e.name === "AbortError"
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ระบบราคากลาง (Price Benchmark) — PropertyVue design system
@@ -152,6 +174,14 @@ function fmtDate(iso: string) {
   return `${d.getDate()} ${TH_MONTHS[d.getMonth() + 1]} ${d.getFullYear() + 543}`
 }
 
+/** YYYY-MM-DD in local time, matching fmtDate (blank for a missing/invalid date). */
+function ymdLocal(iso: string | null | undefined): string {
+  if (!iso) return ""
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return String(iso).slice(0, 10)
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
+}
+
 function nowYM() {
   const d = new Date()
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`
@@ -209,6 +239,10 @@ function aggregateProduct(rows: BenchmarkRow[]): BenchmarkRow {
   return {
     ...rows[0],
     ซัพพลายเออร์: "ทุกซัพพลายเออร์",
+    // contract prices are per supplier — never carry the first supplier's onto the overall row
+    contract_price: undefined,
+    contract_effective_start: undefined,
+    contract_effective_end: undefined,
     benchmark_price: mode?.price ?? 0,
     benchmark_count: mode?.count ?? 0,
     benchmark_pct: mode ? (mode.count / (total || 1)) * 100 : 0,
@@ -425,6 +459,8 @@ function PriceTimelineChart({ code, month, supplier, benchmark, contracts = [], 
   const [is3d, setIs3d]       = useState(false)
   const [range, setRange]     = useState<TimelineRange>("all")
   const [winInfo, setWinInfo] = useState<{ start: string; end: string; months: number } | null>(null)
+  const [err, setErr]         = useState("")
+  const [retry, setRetry]     = useState(0)
 
   useEffect(() => { setWanted(auto) }, [auto])
 
@@ -432,23 +468,25 @@ function PriceTimelineChart({ code, month, supplier, benchmark, contracts = [], 
     if (!wanted) return
     let cancelled = false
     ;(async () => {
-      setLoading(true)
+      setLoading(true); setErr("")
       try {
         const params = new URLSearchParams({ month, product_code: code, months: range })
         if (supplier) params.set("supplier", supplier)
         if (branchesParam) params.set("branches", branchesParam)
-        const res  = await fetch(`/api/price-benchmark/timeline?${params}`, { cache: "no-store" })
-        const json = await res.json()
-        if (!cancelled && json.success) {
-          setData(json.monthly)
+        const json = await fetchJson(`/api/price-benchmark/timeline?${params}`, { cache: "no-store" })
+        if (!cancelled) {
+          setData(json.monthly ?? [])
           setSuppliers(json.suppliers ?? [])
           setWinInfo({ start: json.window_start, end: json.window_end, months: json.window_months })
         }
-      } catch { /* keep silent — chart is supplementary */ }
+      } catch (e: unknown) {
+        // drop the old range's data so it is never read as the new range
+        if (!cancelled) { setData(null); setErr(e instanceof Error ? e.message : "โหลดกราฟไม่สำเร็จ") }
+      }
       finally { if (!cancelled) setLoading(false) }
     })()
     return () => { cancelled = true }
-  }, [wanted, code, month, supplier, branchesParam, range])
+  }, [wanted, code, month, supplier, branchesParam, range, retry])
 
   if (!wanted) {
     return (
@@ -464,9 +502,39 @@ function PriceTimelineChart({ code, month, supplier, benchmark, contracts = [], 
     )
   }
 
+  if (err && !loading) {
+    return (
+      <div role="alert" style={{ padding: "14px 16px", border: `1px solid ${PV.error}40`, background: `${PV.error}0A`, borderRadius: 8, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+        <span style={{ fontFamily: FONT_BODY, fontSize: 13, color: PV.error }}>โหลดกราฟแนวโน้มราคาไม่สำเร็จ · {err}</span>
+        <SecondaryButton onClick={() => setRetry(n => n + 1)}>ลองใหม่</SecondaryButton>
+      </div>
+    )
+  }
+
   if (loading || !data) return <Skeleton h={220} />
 
+  const isEmpty = data.every(m => m.points.length === 0)
   const chartData = data.map((m) => ({ ...m, band: m.min !== null && m.max !== null ? [m.min, m.max] : null }))
+  // every month stays on the axis; tilt the ticks when there are too many to sit flat
+  const tickAngle = data.length > 24 ? -90 : data.length > 12 ? -45 : 0
+  // data labels on the mode line: all points for ≤12 months, else latest + lowest + highest only
+  const modeVals = data.map(m => m.mode).filter((v): v is number => v !== null)
+  const modeMin = modeVals.length ? Math.min(...modeVals) : null
+  const modeMax = modeVals.length ? Math.max(...modeVals) : null
+  let lastModeIdx = -1
+  data.forEach((m, i) => { if (m.mode !== null) lastModeIdx = i })
+  const labelAll = data.length <= 12
+  const renderModeLabel = (props: { x?: number | string; y?: number | string; value?: unknown; index?: number }) => {
+    const v = typeof props.value === "number" ? props.value : null
+    const i = props.index ?? -1
+    if (v === null) return null
+    if (!labelAll && i !== lastModeIdx && v !== modeMin && v !== modeMax) return null
+    return (
+      <text x={Number(props.x)} y={Number(props.y) - 8} textAnchor="middle" fontSize={10} fontFamily={FONT_MONO} fill={PV.blueDk}>
+        {v >= 1000 ? fmt0(v) : fmt(v)}
+      </text>
+    )
+  }
   // colour the top-10 suppliers; the long tail shares one "อื่นๆ" colour
   const colorMap = new Map<string, string>()
   suppliers.slice(0, SUPPLIER_COLORS.length).forEach((s, i) => colorMap.set(s, supplierColor(i)))
@@ -561,18 +629,27 @@ function PriceTimelineChart({ code, month, supplier, benchmark, contracts = [], 
           )}
         </div>
       )}
-      {is3d ? (
+      {isEmpty ? (
+        <div style={{ padding: "32px 16px", textAlign: "center", fontFamily: FONT_BODY, fontSize: 13, color: PV.gray }}>
+          ไม่มีการรับเข้าในช่วงนี้{supplier ? ` ของ ${supplier}` : ""}
+          {range !== "all" && <> · ลองกด &ldquo;ทั้งหมด&rdquo; เพื่อดูย้อนหลังให้ไกลขึ้น</>}
+        </div>
+      ) : is3d ? (
         <PriceScatter3D data={data} suppliers={suppliers} colorMap={colorRecord} />
       ) : (
-      <ResponsiveContainer width="100%" height={220}>
-        <ComposedChart data={chartData} margin={{ top: 8, right: 16, bottom: 0, left: 8 }}>
+      <ResponsiveContainer width="100%" height={tickAngle === 0 ? 240 : 270}>
+        <ComposedChart data={chartData} margin={{ top: 20, right: 16, bottom: 0, left: 8 }}>
           <CartesianGrid vertical={false} stroke="#F3F4F6" />
           <XAxis
             dataKey="month"
             tickFormatter={fmtYMShort}
-            tick={{ fontFamily: FONT_BODY, fontSize: 11, fill: PV.gray }}
+            tick={{ fontFamily: FONT_BODY, fontSize: tickAngle === 0 ? 11 : 10, fill: PV.gray }}
             axisLine={{ stroke: PV.border }} tickLine={false}
             allowDuplicatedCategory={false}
+            interval={0}
+            angle={tickAngle}
+            textAnchor={tickAngle === 0 ? "middle" : "end"}
+            height={tickAngle === 0 ? 30 : tickAngle === -45 ? 44 : 52}
           />
           <YAxis
             tickFormatter={(v: number) => v.toLocaleString("th-TH")}
@@ -590,13 +667,16 @@ function PriceTimelineChart({ code, month, supplier, benchmark, contracts = [], 
             dataKey="mode" name="ราคาที่พบบ่อยสุด" type="monotone" connectNulls
             stroke={PV.blue} strokeWidth={2.5}
             dot={{ r: 3, fill: PV.blue, strokeWidth: 0 }} activeDot={{ r: 5 }}
-          />
+          >
+            <LabelList dataKey="mode" content={renderModeLabel} />
+          </Line>
           {[...bySupplier.entries()].map(([s, ds]) => (
             <Scatter key={s} data={ds} dataKey="price" name={s} fill={colorOf(s)} fillOpacity={0.7} />
           ))}
           <Scatter data={outlierDots} dataKey="price" name="outlier" fill={PV.error} fillOpacity={0.85} shape="cross" />
           <ReferenceLine
             y={benchmark}
+            ifOverflow="extendDomain"
             stroke={PV.green} strokeWidth={1.5} strokeDasharray="6 4"
             label={{ value: `ราคากลาง ${fmt(benchmark)}`, position: "insideTopRight", fill: PV.green, fontSize: 11, fontFamily: FONT_BODY }}
           />
@@ -740,9 +820,10 @@ function SupplierSection({ row, rank, isOverall, dimmed }: {
       <button
         type="button"
         onClick={() => setOpen(o => !o)}
+        aria-expanded={open}
         style={{
           all: "unset", boxSizing: "border-box", cursor: "pointer", width: "100%",
-          display: "flex", alignItems: "center", gap: 12, padding: "12px 16px",
+          display: "flex", alignItems: "center", flexWrap: "wrap", columnGap: 12, rowGap: 6, padding: "12px 16px",
           background: isOverall ? `${PV.blue}08` : PV.surface,
         }}
       >
@@ -760,11 +841,11 @@ function SupplierSection({ row, rank, isOverall, dimmed }: {
           </span>
         )}
         {!isOverall && (
-          <span style={{ fontFamily: FONT_BODY, fontSize: 14, fontWeight: 500, color: PV.ink, flex: 1, textAlign: "left", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          <span title={row.ซัพพลายเออร์} style={{ fontFamily: FONT_BODY, fontSize: 14, fontWeight: 500, color: PV.ink, flex: "1 1 160px", minWidth: 140, textAlign: "left", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {row.ซัพพลายเออร์}
           </span>
         )}
-        {isOverall && <span style={{ flex: 1 }} />}
+        {isOverall && <span style={{ flex: "1 1 0" }} />}
 
         {/* Benchmark price — green per PropertyVue price semantics */}
         <span style={{ display: "flex", alignItems: "baseline", gap: 6, flexShrink: 0 }}>
@@ -940,6 +1021,14 @@ function SupplierCompareTable({ rows, selectedSupplier, onSelectSupplier }: {
                 <tr
                   key={r.ซัพพลายเออร์}
                   onClick={() => onSelectSupplier?.(active ? null : r.ซัพพลายเออร์)}
+                  tabIndex={onSelectSupplier ? 0 : undefined}
+                  aria-selected={onSelectSupplier ? active : undefined}
+                  onKeyDown={e => {
+                    if (onSelectSupplier && (e.key === "Enter" || e.key === " ")) {
+                      e.preventDefault()
+                      onSelectSupplier(active ? null : r.ซัพพลายเออร์)
+                    }
+                  }}
                   style={{
                     borderBottom: "1px solid #F3F4F6", cursor: onSelectSupplier ? "pointer" : "default",
                     background: active ? `${PV.blue}0D` : isBest ? `${PV.green}0A` : undefined,
@@ -1039,7 +1128,10 @@ function ProductCard({ code, rows, month, branchesParam = "", selectedSupplier, 
           code={code}
           month={month}
           supplier={selectedSupplier}
-          benchmark={overall.benchmark_price}
+          // with a supplier picked, draw that supplier's own ราคากลาง (what the cards and the report flag against)
+          benchmark={selectedSupplier
+            ? (rows.find(r => r.ซัพพลายเออร์ === selectedSupplier)?.benchmark_price ?? overall.benchmark_price)
+            : overall.benchmark_price}
           contracts={contracts}
           auto={autoChart}
           branchesParam={branchesParam}
@@ -1182,8 +1274,13 @@ function GroupMultiSelect({ options, selected, onChange }: {
   useEffect(() => {
     if (!open) return
     const onDoc = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false) }
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false) }
     document.addEventListener("mousedown", onDoc)
-    return () => document.removeEventListener("mousedown", onDoc)
+    document.addEventListener("keydown", onKey)
+    return () => {
+      document.removeEventListener("mousedown", onDoc)
+      document.removeEventListener("keydown", onKey)
+    }
   }, [open])
 
   const filtered = query.trim()
@@ -1199,6 +1296,8 @@ function GroupMultiSelect({ options, selected, onChange }: {
       <button
         type="button"
         onClick={() => setOpen(o => !o)}
+        aria-expanded={open}
+        aria-haspopup="listbox"
         style={{ ...inputStyle, display: "flex", alignItems: "center", justifyContent: "space-between", cursor: "pointer", textAlign: "left" }}
       >
         <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: selected.length ? PV.ink : PV.gray }}>
@@ -1213,7 +1312,14 @@ function GroupMultiSelect({ options, selected, onChange }: {
           {selected.map(g => (
             <span key={g} style={{ display: "inline-flex", alignItems: "center", gap: 4, background: `${PV.blue}12`, color: PV.blue, fontFamily: FONT_BODY, fontSize: 11, padding: "2px 8px", borderRadius: 4 }}>
               {g}
-              <span onClick={() => toggle(g)} style={{ cursor: "pointer", fontWeight: 700 }}>×</span>
+              <button
+                type="button"
+                onClick={() => toggle(g)}
+                aria-label={`เอา ${g} ออก`}
+                style={{ cursor: "pointer", fontWeight: 700, background: "none", border: "none", padding: "0 2px", color: PV.blue, fontSize: 13, lineHeight: 1 }}
+              >
+                ×
+              </button>
             </span>
           ))}
         </div>
@@ -1230,6 +1336,8 @@ function GroupMultiSelect({ options, selected, onChange }: {
               type="text"
               value={query}
               onChange={e => setQuery(e.target.value)}
+              // Enter here must not submit the surrounding search form
+              onKeyDown={e => { if (e.key === "Enter") e.preventDefault() }}
               placeholder="ค้นหากลุ่ม..."
               style={{ ...inputStyle, height: 32, fontSize: 13 }}
             />
@@ -1277,23 +1385,52 @@ function GroupMultiSelect({ options, selected, onChange }: {
 // ── Product autocomplete (รหัส + ชื่อสินค้า) ───────────────────────────────────
 
 type ProductHit = { code: string; name: string; group: string }
+type ProductHits = { q: string; hits: ProductHit[] }
 
-function ProductCombobox({ month, value, onChange, onPick }: {
+/**
+ * Turn what was typed in the product box into the product_code to search.
+ * lookup/overpriced only match รหัสสินค้า, so a typed *name* must become a code:
+ * one matching product → its code; several → "ambiguous" (pick from the list);
+ * text that matches a code (even partly) or has no hits → search as typed (null).
+ */
+function resolveProductInput(typed: string, last: ProductHits): string | "ambiguous" | null {
+  const p = typed.trim()
+  if (!p || last.q.trim() !== p || last.hits.length === 0) return null
+  const lc = p.toLowerCase()
+  if (last.hits.some(h => h.code.toLowerCase().includes(lc))) return null
+  if (last.hits.length === 1) return last.hits[0].code
+  return "ambiguous"
+}
+
+function ProductCombobox({ month, value, onChange, onPick, onHits, openSeq = 0 }: {
   month: string
   value: string
   onChange: (v: string) => void
   onPick?: (code: string) => void
+  onHits?: (h: ProductHits) => void
+  /** bump to re-open the list (e.g. a typed name matched several products) */
+  openSeq?: number
 }) {
   const [open, setOpen] = useState(false)
   const [hits, setHits] = useState<ProductHit[]>([])
   const [loading, setLoading] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
+  const listId = useId()
+  const onHitsRef = useRef(onHits)
+  useEffect(() => { onHitsRef.current = onHits })
+
+  useEffect(() => { if (openSeq > 0) setOpen(true) }, [openSeq])
 
   useEffect(() => {
     if (!open) return
     const onDoc = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false) }
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false) }
     document.addEventListener("mousedown", onDoc)
-    return () => document.removeEventListener("mousedown", onDoc)
+    document.addEventListener("keydown", onKey)
+    return () => {
+      document.removeEventListener("mousedown", onDoc)
+      document.removeEventListener("keydown", onKey)
+    }
   }, [open])
 
   // debounced fetch on query change
@@ -1306,10 +1443,12 @@ function ProductCombobox({ month, value, onChange, onPick }: {
       try {
         const params = new URLSearchParams({ month })
         if (q) params.set("q", q)
-        const res = await fetch(`/api/price-benchmark/products?${params}`, { cache: "no-store" })
-        const json = await res.json()
-        if (!cancelled && json.success) setHits(json.data)
-      } catch { /* silent */ }
+        const json = await fetchJson(`/api/price-benchmark/products?${params}`, { cache: "no-store" })
+        if (!cancelled) {
+          setHits(json.data ?? [])
+          onHitsRef.current?.({ q, hits: json.data ?? [] })
+        }
+      } catch { /* silent — the list is only a helper */ }
       finally { if (!cancelled) setLoading(false) }
     }, 250)
     return () => { cancelled = true; clearTimeout(t) }
@@ -1322,11 +1461,18 @@ function ProductCombobox({ month, value, onChange, onPick }: {
         value={value}
         onChange={e => { onChange(e.target.value); if (!open) setOpen(true) }}
         onFocus={() => setOpen(true)}
+        // Enter submits the form — close the list so it doesn't cover the results
+        onKeyDown={e => { if (e.key === "Enter") setOpen(false) }}
         placeholder="รหัส/ชื่อสินค้า — พิมพ์เพื่อค้นหา"
+        aria-label="รหัสหรือชื่อสินค้า"
+        aria-expanded={open}
+        aria-controls={listId}
+        aria-autocomplete="list"
+        role="combobox"
         style={inputStyle}
       />
       {open && (value.trim() !== "" || hits.length > 0) && (
-        <div style={{
+        <div id={listId} role="listbox" aria-label="สินค้าที่ตรงกัน" style={{
           position: "absolute", zIndex: 20, top: "calc(100% + 4px)", left: 0,
           minWidth: "100%", width: "max-content", maxWidth: "min(560px, 92vw)",
           background: PV.surface, border: `1px solid ${PV.border}`, borderRadius: 8,
@@ -1340,6 +1486,8 @@ function ProductCombobox({ month, value, onChange, onPick }: {
             <button
               key={h.code}
               type="button"
+              role="option"
+              aria-selected={h.code === value}
               onClick={() => { onChange(h.code); setOpen(false); onPick?.(h.code) }}
               style={{
                 all: "unset", boxSizing: "border-box", display: "flex", alignItems: "flex-start", gap: 10,
@@ -1407,14 +1555,14 @@ function ContractUpload({ onUploaded }: { onUploaded?: () => void }) {
       const file = evRef.current?.files?.[0]
       if (file) fd.append("evidence", file)
       const res = await fetch("/api/price-benchmark/contract", { method: "POST", body: fd })
-      const json = await res.json()
+      const json = await res.json().catch(() => ({ success: false }))
       if (!json.success) throw new Error(json.error || "บันทึกไม่สำเร็จ")
       setSMsg({ ok: true, text: json.upserted ? "บันทึกใหม่สำเร็จ" : "อัปเดตสำเร็จ", url: json.evidence_url || undefined })
       setF({ code: "", name: "", supplier: "", price: "", start: "", end: "", note: "" })
       if (evRef.current) evRef.current.value = ""
       onUploaded?.()
-    } catch (e: any) {
-      setSMsg({ ok: false, text: e.message || "บันทึกไม่สำเร็จ" })
+    } catch (e: unknown) {
+      setSMsg({ ok: false, text: (e instanceof Error && e.message) || "บันทึกไม่สำเร็จ" })
     } finally { setSBusy(false) }
   }
 
@@ -1436,12 +1584,12 @@ function ContractUpload({ onUploaded }: { onUploaded?: () => void }) {
       const fd = new FormData()
       fd.append("file", file)
       const res = await fetch("/api/price-benchmark/contract", { method: "POST", body: fd })
-      const json = await res.json()
+      const json = await res.json().catch(() => ({ success: false }))
       if (!json.success) throw new Error(json.error || "อัปโหลดไม่สำเร็จ")
       setResult(json)
       onUploaded?.()
-    } catch (e: any) {
-      setError(e.message || "อัปโหลดไม่สำเร็จ")
+    } catch (e: unknown) {
+      setError((e instanceof Error && e.message) || "อัปโหลดไม่สำเร็จ")
     } finally {
       setBusy(false)
     }
@@ -1464,7 +1612,7 @@ function ContractUpload({ onUploaded }: { onUploaded?: () => void }) {
         <div style={{ borderTop: `1px solid ${PV.border}`, padding: 16, display: "flex", flexDirection: "column", gap: 12 }}>
           <p style={{ fontFamily: FONT_BODY, fontSize: 12, color: PV.gray, margin: 0 }}>
             คอลัมน์: <b>รหัสสินค้า</b>, ชื่อสินค้า, <b>ซัพพลายเออร์</b>, <b>ราคาสัญญา</b>, <b>เริ่ม</b> (YYYY-MM), สิ้นสุด (YYYY-MM, ว่าง = ไม่มีกำหนด), หมายเหตุ ·
-            ราคาจะแสดงในผลค้นหาเป็น "ราคาสัญญา" ตามช่วงเวลาที่มีผล
+            ราคาจะแสดงในผลค้นหาเป็น &ldquo;ราคาสัญญา&rdquo; ตามช่วงเวลาที่มีผล
           </p>
           <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
             <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" style={{ fontFamily: FONT_BODY, fontSize: 13 }} />
@@ -1648,9 +1796,11 @@ function SkuHistoryPanel({ code, fallback }: { code: string; fallback: React.Rea
 
 // ── Tab 1: lookup ─────────────────────────────────────────────────────────────
 
+type LookupPrefill = { product?: string; supplier?: string; month?: string; groups?: string[]; seq: number }
+
 function LookupTab({ prefill, onViewTransactions }: {
-  prefill?: { product?: string; supplier?: string; seq: number }
-  onViewTransactions?: (code: string) => void
+  prefill?: LookupPrefill
+  onViewTransactions?: (code: string, month: string) => void
 }) {
   const [month, setMonth]       = useState(nowYM())
   const [product, setProduct]   = useState("")
@@ -1668,80 +1818,107 @@ function LookupTab({ prefill, onViewTransactions }: {
   const [totalProducts, setTotalProducts] = useState(0)
   const [selectedSupplier, setSelectedSupplier] = useState<string | null>(null)
   const [lastCode, setLastCode] = useState("")
+  // the month the cards on screen were fetched for — charts follow this, not the live input
+  const [resultMonth, setResultMonth] = useState("")
   // set when ราคากลาง had to be computed over the full history (no receipt in 12 เดือน)
   const [fallback, setFallback] = useState<{ window_start: string; window_end: string; window_months: number } | null>(null)
+  const productHits = useRef<ProductHits>({ q: "", hits: [] })
+  const [comboOpenSeq, setComboOpenSeq] = useState(0)
 
   // group options for the multi-select (fuel already excluded server-side)
   useEffect(() => {
+    if (!month) return
     let cancelled = false
     ;(async () => {
       try {
-        const res  = await fetch(`/api/price-benchmark/groups?month=${month}`, { cache: "no-store" })
-        const json = await res.json()
-        if (!cancelled && json.success) setGroupOptions(json.groups ?? [])
+        const json = await fetchJson(`/api/price-benchmark/groups?month=${month}`, { cache: "no-store" })
+        if (!cancelled) setGroupOptions(json.groups ?? [])
       } catch { /* non-critical */ }
     })()
     return () => { cancelled = true }
   }, [month])
 
-  const search = useCallback(async (overrides?: { product?: string; supplier?: string }) => {
+  const search = useCallback(async (overrides?: { product?: string; supplier?: string; month?: string; groups?: string[] }) => {
     const p = overrides?.product  ?? product
     const s = overrides?.supplier ?? supplier
-    if (!p.trim() && !s.trim() && groups.length === 0) {
+    const m = overrides?.month    ?? month
+    const g = overrides?.groups   ?? groups
+    if (!m) {
+      setError("เลือกเดือน snapshot ก่อน")
+      return
+    }
+    if (!p.trim() && !s.trim() && g.length === 0) {
       setError("ระบุอย่างน้อย 1 เงื่อนไข: รหัสสินค้า ซัพพลายเออร์ หรือกลุ่มสินค้า")
       return
     }
     setLoading(true); setError(""); setSearched(true); setSelectedSupplier(null)
     setLastCode(p.trim())
-    const params = new URLSearchParams({ month })
-    if (p.trim())      params.set("product_code", p.trim())
-    if (s.trim())      params.set("supplier", s.trim())
-    if (groups.length) params.set("groups", groups.join(","))
+    setResultMonth(m)
+    const params = new URLSearchParams({ month: m })
+    if (p.trim()) params.set("product_code", p.trim())
+    if (s.trim()) params.set("supplier", s.trim())
+    if (g.length) params.set("groups", g.join(","))
     try {
-      const res  = await fetch(`/api/price-benchmark/lookup?${params}`, { cache: "no-store" })
-      const json = await res.json()
-      if (!json.success) throw new Error(json.error || "API error")
-      setRows(json.data)
-      setTruncated(json.truncated)
-      setTotalProducts(json.total_products)
+      const json = await fetchJson(`/api/price-benchmark/lookup?${params}`, { cache: "no-store" })
+      setRows(json.data ?? [])
+      setTruncated(!!json.truncated)
+      setTotalProducts(json.total_products ?? 0)
       setFallback(json.fallback ?? null)
-    } catch (e: any) {
-      setError(e.message || "โหลดข้อมูลไม่สำเร็จ")
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "โหลดข้อมูลไม่สำเร็จ ลองกดใหม่อีกครั้ง")
       setRows([])
       setFallback(null)
     } finally {
       setLoading(false)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [month, product, supplier, groups])
 
-  // Drill-down from the overview tab: prefill fields and search immediately
+  // Form submit: a typed product *name* (not picked from the list) is turned into its code
+  function submitSearch() {
+    const r = resolveProductInput(product, productHits.current)
+    if (r === "ambiguous") {
+      setError("ชื่อนี้ตรงกับหลายสินค้า เลือกสินค้าจากรายการก่อน")
+      setComboOpenSeq(n => n + 1)
+      return
+    }
+    if (r) { setProduct(r); search({ product: r }); return }
+    search()
+  }
+
+  // Drill-down from the overview tab: prefill fields (incl. the overview's month/groups) and search immediately
   useEffect(() => {
     if (prefill && (prefill.product !== undefined || prefill.supplier !== undefined)) {
       setProduct(prefill.product ?? "")
       setSupplier(prefill.supplier ?? "")
-      search({ product: prefill.product ?? "", supplier: prefill.supplier ?? "" })
+      if (prefill.month) setMonth(prefill.month)
+      if (prefill.groups) setGroups(prefill.groups)
+      search({
+        product: prefill.product ?? "",
+        supplier: prefill.supplier ?? "",
+        month: prefill.month,
+        groups: prefill.groups,
+      })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefill?.seq])
 
   async function regenerate() {
+    if (!month) { setError("เลือกเดือน snapshot ก่อน"); return }
     setRefreshing(true); setError("")
     try {
-      const res  = await fetch("/api/price-benchmark/snapshot", {
+      await fetchJson("/api/price-benchmark/snapshot", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ month, force: true }),
       })
-      const json = await res.json()
-      if (!json.success) throw new Error(json.error || "API error")
       if (searched) await search()
-    } catch (e: any) {
-      setError(e.message || "คำนวณใหม่ไม่สำเร็จ")
+    } catch (e: unknown) {
+      setError(e instanceof Error ? `คำนวณใหม่ไม่สำเร็จ · ${e.message}` : "คำนวณใหม่ไม่สำเร็จ")
     } finally {
       setRefreshing(false)
     }
   }
+  const monthChanged = searched && !!resultMonth && month !== resultMonth
 
   const productGroups = new Map<string, BenchmarkRow[]>()
   for (const r of rows) {
@@ -1765,13 +1942,13 @@ function LookupTab({ prefill, onViewTransactions }: {
     <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
       {/* Filters — persistently visible (PropertyVue Do #4) */}
       <form
-        onSubmit={e => { e.preventDefault(); search() }}
+        onSubmit={e => { e.preventDefault(); submitSearch() }}
         style={{ background: PV.surface, border: `1px solid ${PV.border}`, borderRadius: 8, padding: 24, boxShadow: "0 1px 2px rgba(0,0,0,0.06)" }}
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4" style={{ gap: 16 }}>
           <div>
             <Label>เดือน snapshot</Label>
-            <input type="month" value={month} onChange={e => setMonth(e.target.value)} style={inputStyle} />
+            <input type="month" value={month} onChange={e => setMonth(e.target.value)} aria-label="เดือน snapshot" style={inputStyle} />
           </div>
           <div>
             <Label>รหัส / ชื่อสินค้า</Label>
@@ -1780,6 +1957,8 @@ function LookupTab({ prefill, onViewTransactions }: {
               value={product}
               onChange={setProduct}
               onPick={(code) => search({ product: code })}
+              onHits={h => { productHits.current = h }}
+              openSeq={comboOpenSeq}
             />
           </div>
           <div>
@@ -1800,8 +1979,13 @@ function LookupTab({ prefill, onViewTransactions }: {
             {computedAt ? <>ราคากลางคำนวณล่าสุด {fmtDate(computedAt)}</> : <>ราคากลาง = ราคาที่พบบ่อยสุดใน 12 เดือนย้อนหลัง</>}
             {" · ถ้าไม่มีการรับเข้าใน 12 เดือน ระบบจะย้อนหาให้ไกลที่สุดเท่าที่มีข้อมูล"}
             {branchParam(branches) && <> · กราฟแสดงเฉพาะคลังที่เลือก (ราคากลางยังคำนวณจากทุกคลัง)</>}
+            {monthChanged && (
+              <span style={{ display: "block", marginTop: 4, color: PV.warn, fontWeight: 500 }}>
+                เปลี่ยนเดือนแล้ว ผลด้านล่างยังเป็นของ {fmtYM(resultMonth)} · กด &ldquo;ค้นหาราคากลาง&rdquo; อีกครั้ง
+              </span>
+            )}
           </span>
-          <div style={{ display: "flex", gap: 12 }}>
+          <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
             <SecondaryButton onClick={regenerate} disabled={refreshing || loading}>
               {refreshing ? "กำลังคำนวณ..." : "คำนวณราคากลางใหม่"}
             </SecondaryButton>
@@ -1874,12 +2058,12 @@ function LookupTab({ prefill, onViewTransactions }: {
                 key={code}
                 code={code}
                 rows={productRows}
-                month={month}
+                month={resultMonth || month}
                 branchesParam={branchParam(branches)}
                 selectedSupplier={selectedSupplier}
                 autoChart={productGroups.size <= 8}
                 onSelectSupplier={setSelectedSupplier}
-                onViewTransactions={onViewTransactions}
+                onViewTransactions={onViewTransactions ? (c) => onViewTransactions(c, resultMonth || month) : undefined}
               />
             ))}
           </div>
@@ -1918,7 +2102,18 @@ function StatTile({ label, value, tone, sub, hint }: {
   )
 }
 
-function OverpricedTab({ prefill }: { prefill?: { product?: string; seq: number } }) {
+const OVERPRICED_PAGE = 50
+
+const STATUS_TH: Record<OverpricedRow["status"], string> = {
+  critical: "แพงกว่า · หลุด IQR",
+  warning: "แพงกว่าราคากลาง",
+  ok: "ไม่เกินราคากลาง",
+  no_benchmark: "ไม่มีราคากลาง",
+}
+
+type OverpricedPrefill = { product?: string; start?: string; end?: string; seq: number }
+
+function OverpricedTab({ prefill }: { prefill?: OverpricedPrefill }) {
   const [start, setStart]       = useState(nowYM())
   const [end, setEnd]           = useState(nowYM())
   const [product, setProduct]   = useState("")
@@ -1934,15 +2129,20 @@ function OverpricedTab({ prefill }: { prefill?: { product?: string; seq: number 
   const [error, setError]       = useState("")
   const [searched, setSearched] = useState(false)
   const [onlyOver, setOnlyOver] = useState(false)  // show all rows, or only over-benchmark
+  const [page, setPage]         = useState(0)
+  const [loadedRange, setLoadedRange] = useState<{ start: string; end: string } | null>(null)
+  const productHits = useRef<ProductHits>({ q: "", hits: [] })
+  const [comboOpenSeq, setComboOpenSeq] = useState(0)
+  // a drill-down set the range — the late /months seed must not overwrite it
+  const rangeFromDrill = useRef(false)
 
   // Seed the range from available data: last up-to-12 months ending at the latest snapshot month
   useEffect(() => {
     let cancelled = false
     ;(async () => {
       try {
-        const res  = await fetch(`/api/price-benchmark/months`, { cache: "no-store" })
-        const json = await res.json()
-        if (!cancelled && json.success && json.max) {
+        const json = await fetchJson(`/api/price-benchmark/months`, { cache: "no-store" })
+        if (!cancelled && json.max && !rangeFromDrill.current) {
           const lo = json.min && json.min > shiftMonth(json.max, -11) ? json.min : shiftMonth(json.max, -11)
           setEnd(json.max)
           setStart(lo)
@@ -1954,65 +2154,111 @@ function OverpricedTab({ prefill }: { prefill?: { product?: string; seq: number 
 
   // group options for the multi-select (fuel excluded server-side)
   useEffect(() => {
+    if (!end) return
     let cancelled = false
     ;(async () => {
       try {
-        const res  = await fetch(`/api/price-benchmark/groups?month=${end}`, { cache: "no-store" })
-        const json = await res.json()
-        if (!cancelled && json.success) setGroupOptions(json.groups ?? [])
+        const json = await fetchJson(`/api/price-benchmark/groups?month=${end}`, { cache: "no-store" })
+        if (!cancelled) setGroupOptions(json.groups ?? [])
       } catch { /* non-critical */ }
     })()
     return () => { cancelled = true }
   }, [end])
 
-  const load = useCallback(async (overrides?: { product?: string }) => {
-    const p = overrides?.product ?? product
-    setLoading(true); setError(""); setSearched(true)
-    const params = new URLSearchParams({ start, end })
+  const load = useCallback(async (overrides?: { product?: string; start?: string; end?: string }) => {
+    const p  = overrides?.product ?? product
+    const st = overrides?.start   ?? start
+    const en = overrides?.end     ?? end
+    if (!st || !en) { setError("เลือกเดือนเริ่มต้นและเดือนสิ้นสุดก่อน"); return }
+    if (st > en)    { setError("เดือนเริ่มต้นต้องไม่เกินเดือนสิ้นสุด"); return }
+    setLoading(true); setError(""); setSearched(true); setPage(0)
+    const params = new URLSearchParams({ start: st, end: en })
     if (p.trim())        params.set("product_code", p.trim())
     if (supplier.trim()) params.set("supplier", supplier.trim())
     if (groups.length)   params.set("groups", groups.join(","))
     const bp = branchParam(branches)
     if (bp)              params.set("branches", bp)
     try {
-      const res  = await fetch(`/api/price-benchmark/overpriced?${params}`, { cache: "no-store" })
-      const json = await res.json()
-      if (!json.success) throw new Error(json.error || "API error")
+      const json = await fetchJson(`/api/price-benchmark/overpriced?${params}`, { cache: "no-store" })
       setSummary(json.summary)
-      setRows(json.data)
-      setTruncated(json.truncated)
-    } catch (e: any) {
-      setError(e.message || "โหลดข้อมูลไม่สำเร็จ")
+      setRows(json.data ?? [])
+      setTruncated(!!json.truncated)
+      setLoadedRange({ start: st, end: en })
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : "โหลดข้อมูลไม่สำเร็จ ลองกดใหม่อีกครั้ง")
       setSummary(null); setRows([])
     } finally {
       setLoading(false)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [start, end, product, supplier, groups, branches])
 
-  // Drill-down from lookup: prefill product code and run immediately
+  function submitLoad() {
+    const r = resolveProductInput(product, productHits.current)
+    if (r === "ambiguous") {
+      setError("ชื่อนี้ตรงกับหลายสินค้า เลือกสินค้าจากรายการก่อน")
+      setComboOpenSeq(n => n + 1)
+      return
+    }
+    if (r) { setProduct(r); load({ product: r }); return }
+    load()
+  }
+
+  // Drill-down from lookup: prefill product code (+ the lookup's 12-month window) and run immediately
   useEffect(() => {
     if (prefill && prefill.product !== undefined) {
       setProduct(prefill.product)
-      load({ product: prefill.product })
+      if (prefill.start && prefill.end) {
+        rangeFromDrill.current = true
+        setStart(prefill.start)
+        setEnd(prefill.end)
+      }
+      load({ product: prefill.product, start: prefill.start, end: prefill.end })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [prefill?.seq])
 
+  function downloadExcel(list: OverpricedRow[]) {
+    const out = list.map(r => ({
+      // same local calendar day the table shows (an ISO slice would be the UTC day)
+      วันที่: ymdLocal(r.วันที่),
+      PO: r.PO ?? "",
+      PR: r.PR ?? "",
+      รหัสสินค้า: r.รหัสสินค้า,
+      ชื่อสินค้า: r.ชื่อสินค้า,
+      กลุ่มสินค้า: r.กลุ่มสินค้า,
+      ซัพพลายเออร์: r.ซัพพลายเออร์,
+      คลัง: r.คลังสินค้า,
+      ราคาซื้อ: r.ราคาทุน,
+      ราคากลาง: r.benchmark_price ?? "",
+      "เดือนราคากลาง": r.year_month,
+      ส่วนต่าง: r.diff ?? "",
+      "ส่วนต่าง %": r.diff_pct != null ? Number(r.diff_pct.toFixed(1)) : "",
+      จำนวน: r.รับ,
+      "ส่วนเกินรวม (฿)": r.status === "warning" || r.status === "critical" ? r.excess_total : 0,
+      สถานะ: STATUS_TH[r.status] ?? r.status,
+    }))
+    const ws = XLSX.utils.json_to_sheet(out)
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, "รายการซื้อ")
+    // name the file after the range the rows were loaded for, not the live inputs
+    const rg = loadedRange ?? { start, end }
+    XLSX.writeFile(wb, `ซื้อแพงกว่าราคากลาง_${rg.start}_${rg.end}.xlsx`)
+  }
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
       <form
-        onSubmit={e => { e.preventDefault(); load() }}
+        onSubmit={e => { e.preventDefault(); submitLoad() }}
         style={{ background: PV.surface, border: `1px solid ${PV.border}`, borderRadius: 8, padding: 24, boxShadow: "0 1px 2px rgba(0,0,0,0.06)" }}
       >
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5" style={{ gap: 16 }}>
           <div>
             <Label>เดือนเริ่มต้น</Label>
-            <input type="month" value={start} max={end} onChange={e => setStart(e.target.value)} style={inputStyle} />
+            <input type="month" value={start} max={end} onChange={e => setStart(e.target.value)} aria-label="เดือนเริ่มต้น" style={inputStyle} />
           </div>
           <div>
             <Label>เดือนสิ้นสุด</Label>
-            <input type="month" value={end} min={start} onChange={e => setEnd(e.target.value)} style={inputStyle} />
+            <input type="month" value={end} min={start} onChange={e => setEnd(e.target.value)} aria-label="เดือนสิ้นสุด" style={inputStyle} />
           </div>
           <div>
             <Label>รหัส / ชื่อสินค้า</Label>
@@ -2021,6 +2267,8 @@ function OverpricedTab({ prefill }: { prefill?: { product?: string; seq: number 
               value={product}
               onChange={setProduct}
               onPick={(code) => load({ product: code })}
+              onHits={h => { productHits.current = h }}
+              openSeq={comboOpenSeq}
             />
           </div>
           <div>
@@ -2088,7 +2336,7 @@ function OverpricedTab({ prefill }: { prefill?: { product?: string; seq: number 
           {/* toggle: all rows vs only over-benchmark */}
           <div style={{ display: "flex", alignItems: "center", gap: 16, flexWrap: "wrap" }}>
             <label style={{ display: "inline-flex", alignItems: "center", gap: 8, cursor: "pointer", fontFamily: FONT_BODY, fontSize: 13, color: PV.ink }}>
-              <input type="checkbox" checked={onlyOver} onChange={e => setOnlyOver(e.target.checked)} style={{ width: 16, height: 16, accentColor: PV.error }} />
+              <input type="checkbox" checked={onlyOver} onChange={e => { setOnlyOver(e.target.checked); setPage(0) }} style={{ width: 16, height: 16, accentColor: PV.error }} />
               แสดงเฉพาะที่แพงกว่าราคากลาง
             </label>
             <span style={{ display: "inline-flex", alignItems: "center", gap: 14, fontFamily: FONT_BODY, fontSize: 12, color: PV.gray, flexWrap: "wrap" }}>
@@ -2108,20 +2356,36 @@ function OverpricedTab({ prefill }: { prefill?: { product?: string; seq: number 
               )
             }
             const withinCount = summary.receipts_checked - summary.flagged_count - summary.no_benchmark_count
+            const pageCount = Math.max(1, Math.ceil(displayRows.length / OVERPRICED_PAGE))
+            const pg = Math.min(page, pageCount - 1)
+            const pageRows = displayRows.slice(pg * OVERPRICED_PAGE, (pg + 1) * OVERPRICED_PAGE)
+            const pager = pageCount > 1 && (
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <SecondaryButton onClick={() => setPage(Math.max(0, pg - 1))} disabled={pg === 0}>ก่อนหน้า</SecondaryButton>
+                <span style={{ fontFamily: FONT_BODY, fontSize: 12, color: PV.gray, whiteSpace: "nowrap" }}>หน้า {pg + 1}/{pageCount}</span>
+                <SecondaryButton onClick={() => setPage(Math.min(pageCount - 1, pg + 1))} disabled={pg >= pageCount - 1}>ถัดไป</SecondaryButton>
+              </div>
+            )
             return (
             <div style={{ background: PV.surface, border: `1px solid ${PV.border}`, borderRadius: 8, overflow: "hidden", boxShadow: "0 1px 2px rgba(0,0,0,0.06)" }}>
-              <div style={{ padding: "8px 16px", borderBottom: `1px solid ${PV.border}`, fontFamily: FONT_BODY, fontSize: 12, color: PV.gray }}>
-                แสดง {displayRows.length.toLocaleString()} แถว · แพงกว่าราคากลาง {summary.flagged_count.toLocaleString()} · ไม่เกิน {withinCount.toLocaleString()} · ไม่มีราคากลาง {summary.no_benchmark_count.toLocaleString()}
+              <div style={{ padding: "8px 16px", borderBottom: `1px solid ${PV.border}`, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+                <span style={{ fontFamily: FONT_BODY, fontSize: 12, color: PV.gray }}>
+                  {displayRows.length.toLocaleString()} แถว{pageCount > 1 ? ` (แสดงหน้าละ ${OVERPRICED_PAGE})` : ""} · แพงกว่าราคากลาง {summary.flagged_count.toLocaleString()} · ไม่เกิน {withinCount.toLocaleString()} · ไม่มีราคากลาง {summary.no_benchmark_count.toLocaleString()}
+                </span>
+                <span style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+                  {pager}
+                  <SecondaryButton onClick={() => downloadExcel(displayRows)}>ดาวน์โหลด Excel</SecondaryButton>
+                </span>
               </div>
               {/* Scrolls both axes so the sticky header stays pinned while browsing rows */}
               <div style={{ overflowX: "auto", overflowY: "auto", maxHeight: "70vh" }}>
-                <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: 0, fontFamily: FONT_BODY, minWidth: 1080 }}>
+                <table style={{ width: "100%", borderCollapse: "separate", borderSpacing: 0, fontFamily: FONT_BODY, minWidth: 900 }}>
                   <thead>
                     <tr>
-                      {["", "#", "วันที่", "PO", "สินค้า", "ซัพพลายเออร์", "คลัง", "ราคาซื้อ", "ราคากลาง", "ส่วนต่าง", "จำนวน", "ส่วนเกินรวม (฿)"].map((h, i) => (
+                      {["", "#", "วันที่ / PO", "สินค้า", "ซัพพลายเออร์ / คลัง", "ราคาซื้อ", "ราคากลาง", "ส่วนต่าง", "จำนวน", "ส่วนเกินรวม (฿)"].map((h, i) => (
                         <th key={i} style={{
-                          fontFamily: FONT_BODY, fontSize: 12, fontWeight: 500, color: PV.gray, padding: "10px 12px",
-                          textAlign: i >= 7 ? "right" : "left", whiteSpace: "nowrap",
+                          fontFamily: FONT_BODY, fontSize: 12, fontWeight: 500, color: PV.gray, padding: "10px 10px",
+                          textAlign: i >= 5 ? "right" : "left", whiteSpace: "nowrap",
                           position: "sticky", top: 0, zIndex: 2, background: PV.bg,
                           boxShadow: `inset 0 -1px 0 ${PV.border}`,
                         }}>
@@ -2131,32 +2395,35 @@ function OverpricedTab({ prefill }: { prefill?: { product?: string; seq: number 
                     </tr>
                   </thead>
                   <tbody>
-                    {displayRows.map((r, i) => {
+                    {pageRows.map((r, j) => {
+                      const i = pg * OVERPRICED_PAGE + j
                       const over    = r.status === "warning" || r.status === "critical"
                       const noBench = r.status === "no_benchmark"
                       const bar  = r.status === "critical" ? PV.error : r.status === "warning" ? PV.warn : noBench ? "#D1D5DB" : PV.green
                       return (
                       <tr key={i} style={{ borderBottom: "1px solid #F3F4F6", background: over ? `${PV.error}06` : undefined, opacity: noBench ? 0.72 : 1 }}>
                         <td style={{ padding: 0, width: 4, background: bar }} />
-                        <td style={{ padding: "8px 12px", fontFamily: FONT_MONO, fontSize: 12, color: PV.gray }}>{i + 1}</td>
-                        <td style={{ padding: "8px 12px", fontSize: 13, color: PV.ink, whiteSpace: "nowrap" }}>{fmtDate(r.วันที่)}</td>
-                        <td style={{ padding: "8px 12px", fontFamily: FONT_MONO, fontSize: 12, color: PV.gray, whiteSpace: "nowrap" }}>{r.PO || r.PR || "—"}</td>
-                        <td style={{ padding: "8px 12px", maxWidth: 240 }}>
+                        <td style={{ padding: "8px 10px", fontFamily: FONT_MONO, fontSize: 12, color: PV.gray }}>{i + 1}</td>
+                        <td style={{ padding: "8px 10px", whiteSpace: "nowrap" }}>
+                          <div style={{ fontSize: 13, color: PV.ink }}>{fmtDate(r.วันที่)}</div>
+                          <div style={{ fontFamily: FONT_MONO, fontSize: 11, color: PV.gray }}>{r.PO || r.PR || "—"}</div>
+                        </td>
+                        <td style={{ padding: "8px 10px", maxWidth: 240 }}>
                           <div style={{ fontFamily: FONT_MONO, fontSize: 12, color: PV.blue }}>{r.รหัสสินค้า}</div>
-                          <div style={{ fontSize: 13, color: PV.ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.ชื่อสินค้า}</div>
+                          <div title={r.ชื่อสินค้า} style={{ fontSize: 13, color: PV.ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.ชื่อสินค้า}</div>
                         </td>
-                        <td style={{ padding: "8px 12px", fontSize: 13, color: PV.ink, maxWidth: 200, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                          {r.ซัพพลายเออร์}
+                        <td style={{ padding: "8px 10px", maxWidth: 200 }}>
+                          <div title={r.ซัพพลายเออร์} style={{ fontSize: 13, color: PV.ink, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.ซัพพลายเออร์}</div>
+                          <div style={{ fontSize: 11, color: PV.gray, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{r.คลังสินค้า}</div>
                         </td>
-                        <td style={{ padding: "8px 12px", fontSize: 12, color: PV.gray, whiteSpace: "nowrap" }}>{r.คลังสินค้า}</td>
-                        <td style={{ padding: "8px 12px", textAlign: "right", fontFamily: FONT_MONO, fontSize: 13, fontWeight: 600, color: over ? PV.error : PV.ink }}>{fmt(r.ราคาทุน)}</td>
+                        <td style={{ padding: "8px 10px", textAlign: "right", fontFamily: FONT_MONO, fontSize: 13, fontWeight: 600, color: over ? PV.error : PV.ink }}>{fmt(r.ราคาทุน)}</td>
                         <td
                           title={noBench ? undefined : `ราคากลางเดือน ${fmtYM(r.year_month)} ของซัพพลายเออร์นี้ (คำนวณจาก 12 เดือนย้อนหลังสิ้นสุด ${fmtYM(r.year_month)})`}
-                          style={{ padding: "8px 12px", textAlign: "right", fontFamily: FONT_MONO, fontSize: 13, color: noBench ? PV.gray : PV.green }}
+                          style={{ padding: "8px 10px", textAlign: "right", fontFamily: FONT_MONO, fontSize: 13, color: noBench ? PV.gray : PV.green }}
                         >
                           {noBench ? "—" : <>{fmt(r.benchmark_price)}<span style={{ fontSize: 10, color: PV.gray }}> ({r.benchmark_count}/{r.benchmark_records})</span></>}
                         </td>
-                        <td style={{ padding: "8px 12px", textAlign: "right", whiteSpace: "nowrap" }}>
+                        <td style={{ padding: "8px 10px", textAlign: "right", whiteSpace: "nowrap" }}>
                           {over ? (
                             <Chip tone={r.status === "critical" ? "error" : "warning"}>
                               +{fmt(r.diff)}{r.diff_pct !== null ? ` (${r.diff_pct.toFixed(1)}%)` : ""}
@@ -2170,13 +2437,18 @@ function OverpricedTab({ prefill }: { prefill?: { product?: string; seq: number 
                             </Chip>
                           )}
                         </td>
-                        <td style={{ padding: "8px 12px", textAlign: "right", fontFamily: FONT_MONO, fontSize: 13, color: PV.ink }}>{fmt0(r.รับ)}</td>
-                        <td style={{ padding: "8px 12px", textAlign: "right", fontFamily: FONT_MONO, fontSize: 13, fontWeight: 600, color: over ? PV.error : PV.gray }}>{over ? fmt0(r.excess_total) : "—"}</td>
+                        <td style={{ padding: "8px 10px", textAlign: "right", fontFamily: FONT_MONO, fontSize: 13, color: PV.ink }}>{fmt0(r.รับ)}</td>
+                        <td style={{ padding: "8px 10px", textAlign: "right", fontFamily: FONT_MONO, fontSize: 13, fontWeight: 600, color: over ? PV.error : PV.gray }}>{over ? fmt0(r.excess_total) : "—"}</td>
                       </tr>
                     )})}
                   </tbody>
                 </table>
               </div>
+              {pager && (
+                <div style={{ display: "flex", justifyContent: "flex-end", padding: "8px 16px", borderTop: `1px solid ${PV.border}` }}>
+                  {pager}
+                </div>
+              )}
               <div style={{ padding: "8px 16px", background: PV.bg, borderTop: `1px solid ${PV.border}`, fontFamily: FONT_BODY, fontSize: 12, color: PV.gray }}>
                 หมายเหตุ: แต่ละรายการเทียบกับราคากลางของ &ldquo;เดือนที่ซื้อ&rdquo; รายการนั้น (ซัพพลายเออร์เดียวกันคนละเดือนอาจเทียบกับราคากลางคนละค่า — hover ที่ราคากลางเพื่อดูเดือนอ้างอิง)
                 {summary.no_benchmark_count > 0 && <> · แถวสีเทา = ไม่มีราคากลางให้เทียบ (ไม่เคยซื้อคู่สินค้า×ซัพพลายเออร์นี้ใน 12 เดือน)</>}
@@ -2268,8 +2540,8 @@ function RankList({ title, items, onClick }: {
 }
 
 function OverviewTab({ onDrillProduct, onDrillSupplier }: {
-  onDrillProduct:  (code: string) => void
-  onDrillSupplier: (name: string) => void
+  onDrillProduct:  (code: string, ctx: { month: string; groups: string[] }) => void
+  onDrillSupplier: (name: string, ctx: { month: string; groups: string[] }) => void
 }) {
   const [month, setMonth]     = useState(nowYM())
   const [groups, setGroups]   = useState<string[]>([])
@@ -2277,53 +2549,81 @@ function OverviewTab({ onDrillProduct, onDrillSupplier }: {
   const [groupOptions, setGroupOptions] = useState<string[]>([])
   const [stats, setStats]     = useState<MonthStats | null>(null)
   const [trend, setTrend]     = useState<TrendPoint[]>([])
+  // the filters the numbers on screen belong to (drill-downs carry these, not the live inputs)
+  const [shown, setShown]     = useState<{ month: string; groups: string[] } | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError]     = useState("")
   const [slow, setSlow]       = useState(false)
   const loadedKey = useRef<string | null>(null)
-  const bKey = [...branches].sort().join(",")
+  const reqId     = useRef(0)
+  const abortRef  = useRef<AbortController | null>(null)
+  // all and none both mean "no branch filter" → same key, so ล้าง doesn't refetch the same query
+  const bKey = branchParam(branches).split(",").sort().join(",")
+  const groupsKey = groups.join(",")
 
   const load = useCallback(async (force = false) => {
+    if (!month) { setError("เลือกเดือนก่อน"); return }
+    // only the latest request may write to the screen; cancel the one still in flight
+    abortRef.current?.abort()
+    const ctrl = new AbortController()
+    abortRef.current = ctrl
+    const id = ++reqId.current
+    const key = `${month}|${groupsKey}|${bKey}`
     setLoading(true); setError(""); setSlow(false)
-    const slowTimer = setTimeout(() => setSlow(true), 4000)
+    const slowTimer = setTimeout(() => { if (id === reqId.current) setSlow(true) }, 4000)
     try {
       if (force) {
-        const res = await fetch("/api/price-benchmark/snapshot", {
+        await fetchJson("/api/price-benchmark/snapshot", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ month, force: true }),
+          signal: ctrl.signal,
         })
-        const j = await res.json()
-        if (!j.success) throw new Error(j.error || "API error")
       }
       const params = new URLSearchParams({ month })
-      if (groups.length) params.set("groups", groups.join(","))
-      const bp = branchParam(branches)
-      if (bp) params.set("branches", bp)
+      if (groups.length) params.set("groups", groupsKey)
+      if (bKey) params.set("branches", bKey)
       if (force) params.set("force", "1")
-      const res  = await fetch(`/api/price-benchmark/dashboard?${params}`, { cache: "no-store" })
-      const json = await res.json()
-      if (!json.success) throw new Error(json.error || "API error")
+      const json = await fetchJson(`/api/price-benchmark/dashboard?${params}`, { cache: "no-store", signal: ctrl.signal })
+      if (id !== reqId.current) return
       setStats(json.current)
-      setTrend(json.trend)
+      setTrend(json.trend ?? [])
+      setShown({ month, groups: [...groups] })
       if (Array.isArray(json.group_options)) setGroupOptions(json.group_options)
-      loadedKey.current = `${month}|${groups.join(",")}|${bKey}`
-    } catch (e: any) {
-      setError(e.message || "โหลดข้อมูลไม่สำเร็จ")
+      loadedKey.current = key
+    } catch (e: unknown) {
+      if (id !== reqId.current || isAbort(e)) return
+      setError(e instanceof Error ? e.message : "โหลดข้อมูลไม่สำเร็จ ลองกดใหม่อีกครั้ง")
     } finally {
       clearTimeout(slowTimer)
-      setLoading(false)
+      if (id === reqId.current) { setLoading(false); abortRef.current = null }
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [month, groups, bKey])
+  }, [month, groups, groupsKey, bKey])
 
+  // Each dashboard call recomputes 6 months — wait for the user to stop clicking
+  // filters (600 ms) instead of firing one heavy request per checkbox.
   useEffect(() => {
-    if (loadedKey.current !== `${month}|${groups.join(",")}|${bKey}`) load()
+    if (loadedKey.current === `${month}|${groupsKey}|${bKey}`) {
+      // back to what is already on screen — drop any request still running for another filter
+      if (abortRef.current) {
+        abortRef.current.abort()
+        abortRef.current = null
+        reqId.current++
+        setLoading(false)
+      }
+      return
+    }
+    const t = setTimeout(() => load(), loadedKey.current === null && reqId.current === 0 ? 0 : 600)
+    return () => clearTimeout(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [month, groups, bKey])
+  }, [month, groupsKey, bKey])
+
+  useEffect(() => () => abortRef.current?.abort(), [])
 
   const s = stats?.summary
   const flaggedPct = s && s.receipts_checked > 0 ? (s.flagged_count / s.receipts_checked) * 100 : 0
+  const shownMonth = shown?.month ?? month
+  const drillCtx = { month: shownMonth, groups: shown?.groups ?? groups }
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
@@ -2331,9 +2631,9 @@ function OverviewTab({ onDrillProduct, onDrillSupplier }: {
       <div style={{ display: "flex", alignItems: "flex-end", gap: 16, flexWrap: "wrap" }}>
         <div>
           <Label>เดือน</Label>
-          <input type="month" value={month} onChange={e => setMonth(e.target.value)} style={{ ...inputStyle, width: 180 }} />
+          <input type="month" value={month} onChange={e => setMonth(e.target.value)} aria-label="เดือน" style={{ ...inputStyle, width: 180 }} />
         </div>
-        <div style={{ width: 240 }}>
+        <div style={{ width: 240, maxWidth: "100%" }}>
           <Label>กลุ่มสินค้า</Label>
           <GroupMultiSelect options={groupOptions} selected={groups} onChange={setGroups} />
         </div>
@@ -2341,7 +2641,7 @@ function OverviewTab({ onDrillProduct, onDrillSupplier }: {
           <Label>คลัง (สาขา)</Label>
           <BranchFilter allBranches={PB_BRANCHES} selected={branches} onChange={setBranches} />
         </div>
-        <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 12 }}>
+        <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
           {stats && (
             <span style={{ fontFamily: FONT_BODY, fontSize: 12, color: PV.gray }}>
               ราคากลาง {stats.snapshot_pairs.toLocaleString()} คู่สินค้า×ซัพพลายเออร์ · คำนวณล่าสุด {fmtDate(stats.computed_at)}
@@ -2384,7 +2684,7 @@ function OverviewTab({ onDrillProduct, onDrillSupplier }: {
               label="รายการซื้อแพงกว่าราคากลาง"
               value={`${s.flagged_count.toLocaleString()} รายการ`}
               tone="error"
-              sub={`จากรายการรับเข้าที่ตรวจทั้งหมด ${s.receipts_checked.toLocaleString()} รายการ ในเดือน ${fmtYM(month)}${groups.length ? ` เฉพาะ ${groups.length} กลุ่ม` : ""}`}
+              sub={`จากรายการรับเข้าที่ตรวจทั้งหมด ${s.receipts_checked.toLocaleString()} รายการ ในเดือน ${fmtYM(shownMonth)}${drillCtx.groups.length ? ` เฉพาะ ${drillCtx.groups.length} กลุ่ม` : ""}`}
               hint="รายการรับเข้า (รับ > 0) ที่ราคาต่อหน่วยสูงกว่าราคากลางของสินค้า×ซัพพลายเออร์คู่นั้น แม้แต่บาทเดียวก็นับ"
             />
             <StatTile
@@ -2397,9 +2697,11 @@ function OverviewTab({ onDrillProduct, onDrillSupplier }: {
             <StatTile
               label="สัดส่วนที่ซื้อแพงกว่า"
               value={`${flaggedPct.toFixed(1)}%`}
-              sub={flaggedPct > 0
-                ? `คิดง่าย ๆ ทุก ${Math.max(2, Math.round(100 / flaggedPct))} รายการซื้อ มี 1 รายการแพงกว่าราคากลาง`
-                : "ไม่มีรายการที่แพงกว่าราคากลางเลย"}
+              sub={flaggedPct >= 50
+                ? `แพงกว่าราคากลางเกินครึ่ง (${s.flagged_count.toLocaleString()} จาก ${s.receipts_checked.toLocaleString()} รายการ)`
+                : flaggedPct > 0
+                  ? `คิดง่าย ๆ ทุก ${Math.round(100 / flaggedPct)} รายการซื้อ มี 1 รายการแพงกว่าราคากลาง`
+                  : "ไม่มีรายการที่แพงกว่าราคากลางเลย"}
             />
             <StatTile
               label="กระจายอยู่ที่ใคร"
@@ -2420,11 +2722,12 @@ function OverviewTab({ onDrillProduct, onDrillSupplier }: {
               มูลค่าส่วนเกินจากราคากลาง 6 เดือนล่าสุด
             </div>
             <ResponsiveContainer width="100%" height={220}>
-              <ComposedChart data={trend} margin={{ top: 8, right: 8, bottom: 0, left: 8 }} barCategoryGap="28%">
+              <ComposedChart data={trend} margin={{ top: 22, right: 8, bottom: 0, left: 8 }} barCategoryGap="28%">
                 <CartesianGrid vertical={false} stroke="#F3F4F6" />
                 <XAxis
                   dataKey="month"
-                  tickFormatter={fmtYM}
+                  tickFormatter={fmtYMShort}
+                  interval={0}
                   tick={{ fontFamily: FONT_BODY, fontSize: 12, fill: PV.gray }}
                   axisLine={{ stroke: PV.border }} tickLine={false}
                 />
@@ -2436,8 +2739,14 @@ function OverviewTab({ onDrillProduct, onDrillSupplier }: {
                 <Tooltip content={<TrendTooltip />} cursor={{ fill: `${PV.blue}08` }} />
                 <Bar dataKey="excess_total" radius={[4, 4, 0, 0]} maxBarSize={56}>
                   {trend.map(t => (
-                    <Cell key={t.month} fill={t.month === month ? PV.blue : `${PV.blue}59`} />
+                    <Cell key={t.month} fill={t.month === shownMonth ? PV.blue : `${PV.blue}59`} />
                   ))}
+                  <LabelList
+                    dataKey="excess_total"
+                    position="top"
+                    formatter={(v: unknown) => `฿${fmtCompact(Number(v) || 0)}`}
+                    style={{ fontFamily: FONT_MONO, fontSize: 11, fontWeight: 600, fill: PV.ink }}
+                  />
                 </Bar>
               </ComposedChart>
             </ResponsiveContainer>
@@ -2448,12 +2757,12 @@ function OverviewTab({ onDrillProduct, onDrillSupplier }: {
             <RankList
               title="Top 10 สินค้า — ส่วนเกินสูงสุด"
               items={stats.top_products.map(p => ({ key: p.code, label: p.name || p.code, sub: `${p.code} · ${p.group || "—"}`, excess: p.excess, count: p.count }))}
-              onClick={onDrillProduct}
+              onClick={code => onDrillProduct(code, drillCtx)}
             />
             <RankList
               title="Top 10 ซัพพลายเออร์ — ส่วนเกินสูงสุด"
               items={stats.top_suppliers.map(sp => ({ key: sp.supplier, label: sp.supplier, excess: sp.excess, count: sp.count }))}
-              onClick={onDrillSupplier}
+              onClick={name => onDrillSupplier(name, drillCtx)}
             />
           </div>
 
@@ -2466,7 +2775,7 @@ function OverviewTab({ onDrillProduct, onDrillSupplier }: {
           )}
 
           <p style={{ fontFamily: FONT_BODY, fontSize: 12, color: PV.gray, textAlign: "center" }}>
-            คลิกสินค้า/ซัพพลายเออร์เพื่อดูราคากลางและ ranking ราคาแบบละเอียด · ดูรายการ transaction ทั้งหมดได้ที่แท็บ "รายการซื้อแพงกว่าราคากลาง"
+            คลิกสินค้า/ซัพพลายเออร์เพื่อดูราคากลางและ ranking ราคาแบบละเอียด · ดูรายการ transaction ทั้งหมดได้ที่แท็บ &ldquo;รายการซื้อแพงกว่าราคากลาง&rdquo;
           </p>
         </>
       )}
@@ -2478,8 +2787,8 @@ function OverviewTab({ onDrillProduct, onDrillSupplier }: {
 
 export default function PriceBenchmarkPage() {
   const [tab, setTab] = useState<"overview" | "lookup" | "overpriced">("overview")
-  const [prefill, setPrefill] = useState<{ product?: string; supplier?: string; seq: number } | undefined>()
-  const [opPrefill, setOpPrefill] = useState<{ product?: string; seq: number } | undefined>()
+  const [prefill, setPrefill] = useState<LookupPrefill | undefined>()
+  const [opPrefill, setOpPrefill] = useState<OverpricedPrefill | undefined>()
 
   const tabs = [
     { id: "overview" as const,   label: "ภาพรวม" },
@@ -2487,18 +2796,25 @@ export default function PriceBenchmarkPage() {
     { id: "overpriced" as const, label: "รายการซื้อแพงกว่าราคากลาง" },
   ]
 
-  function drillProduct(code: string) {
-    setPrefill(prev => ({ product: code, seq: (prev?.seq ?? 0) + 1 }))
+  // Drill-downs carry the overview's month + groups so lookup shows the same ราคากลาง that flagged the item
+  function drillProduct(code: string, ctx?: { month: string; groups: string[] }) {
+    setPrefill(prev => ({ product: code, month: ctx?.month, groups: ctx?.groups, seq: (prev?.seq ?? 0) + 1 }))
     setTab("lookup")
   }
 
-  function drillSupplier(name: string) {
-    setPrefill(prev => ({ supplier: name, seq: (prev?.seq ?? 0) + 1 }))
+  function drillSupplier(name: string, ctx?: { month: string; groups: string[] }) {
+    setPrefill(prev => ({ supplier: name, month: ctx?.month, groups: ctx?.groups, seq: (prev?.seq ?? 0) + 1 }))
     setTab("lookup")
   }
 
-  function drillTransactions(code: string) {
-    setOpPrefill(prev => ({ product: code, seq: (prev?.seq ?? 0) + 1 }))
+  // From lookup: purchases over the same 12-month window the ราคากลาง was computed from
+  function drillTransactions(code: string, month?: string) {
+    setOpPrefill(prev => ({
+      product: code,
+      start: month ? shiftMonth(month, -11) : undefined,
+      end: month,
+      seq: (prev?.seq ?? 0) + 1,
+    }))
     setTab("overpriced")
   }
 
@@ -2510,7 +2826,20 @@ export default function PriceBenchmarkPage() {
   }, [])
 
   return (
-    <div style={{ fontFamily: FONT_BODY, display: "flex", flexDirection: "column", gap: 24 }}>
+    <div
+      // This page is drawn with light-theme inline colours. In dark mode it sits on its own
+      // light surface so the title/labels stay readable, and the scoped rules below stop the
+      // global `.dark input` / `.dark table tr:hover` overrides from darkening the white cards.
+      className="pb-light dark:rounded-xl dark:bg-[#F9FAFB] dark:p-4"
+      style={{ fontFamily: FONT_BODY, display: "flex", flexDirection: "column", gap: 24, colorScheme: "light", color: PV.ink, minWidth: 0 }}
+    >
+      <style>{`
+        .dark .pb-light input, .dark .pb-light select, .dark .pb-light textarea {
+          background-color: #FFFFFF !important; color: #111827 !important; border-color: #E5E7EB !important;
+        }
+        .dark .pb-light table thead { background-color: transparent !important; }
+        .dark .pb-light table tr:hover { background-color: #F9FAFB !important; }
+      `}</style>
       {/* Header */}
       <div>
         <h1 style={{ fontFamily: FONT_HEAD, fontSize: 30, fontWeight: 700, lineHeight: 1.25, color: PV.ink }}>
@@ -2522,19 +2851,20 @@ export default function PriceBenchmarkPage() {
       </div>
 
       {/* Tabs */}
-      <div style={{ display: "flex", gap: 8, borderBottom: `1px solid ${PV.border}` }}>
+      <div role="tablist" aria-label="ส่วนของระบบราคากลาง" style={{ display: "flex", gap: 8, boxShadow: `inset 0 -1px 0 ${PV.border}`, overflowX: "auto", scrollbarWidth: "none" }}>
         {tabs.map(t => (
           <button
             key={t.id}
             type="button"
+            role="tab"
+            aria-selected={tab === t.id}
             onClick={() => setTab(t.id)}
             style={{
               fontFamily: FONT_BODY, fontSize: 14, fontWeight: tab === t.id ? 700 : 500,
               color: tab === t.id ? PV.blue : PV.gray,
               background: "transparent", border: "none", cursor: "pointer",
-              padding: "10px 16px",
+              padding: "10px 16px", whiteSpace: "nowrap", flexShrink: 0,
               borderBottom: tab === t.id ? `2px solid ${PV.blue}` : "2px solid transparent",
-              marginBottom: -1,
             }}
           >
             {t.label}
