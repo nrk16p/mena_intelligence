@@ -35,7 +35,7 @@ export const TYPE_HINT: Record<PageType, string> = {
   KPI: "เทียบเป้ารายเดือน",
   สาเหตุ: "เจาะหาสาเหตุ คันไหน อู่ไหน",
   ค้นหา: "หาเอกสาร หรือรถคันเดียว",
-  เครื่องมือ: "คำนวณ บันทึก ตั้งค่า",
+  เครื่องมือ: "คำนวณ บันทึก ตั้งค่า แปลงไฟล์",
   VS: "งานของทีม VS",
 }
 
@@ -88,13 +88,13 @@ export const NAV_SECTIONS: NavSection[] = [
       { href: "/mixer-utilize", label: "KPI ผลงานจัดส่งลาดกระบัง", type: "KPI", perm: "lkb_delivery", perms: ["lkb_delivery", "budget"], icon: Trophy, aka: "LKB Delivery Scorecard ลาดกระบัง Target Actual % เป้า รายได้ Q วันทำงาน" },
       { href: "/truck-distance", label: "วิเคราะห์ระยะทางวิ่ง (ตั๋ว)", type: "สาเหตุ", perm: "vehicle", icon: Truck, aka: "Truck Distance ticket" },
       { href: "/gps/distance", label: "วิเคราะห์ระยะทางวิ่ง (GPS)", type: "สาเหตุ", perm: "gps", icon: MapPin, aka: "GPS Distance" },
-      { href: "/asia-plant-analysis", label: "วิเคราะห์ผลงานรายแพลนท์", type: "สาเหตุ", perm: "mixer", icon: BarChart3, aka: "Plant Analysis Asia SCCO" },
+      { href: "/asia-plant-analysis", label: "วิเคราะห์ผลงานรายแพล้นท์", type: "สาเหตุ", perm: "mixer", icon: BarChart3, aka: "Plant Analysis Asia SCCO" },
       { href: "/asia-incentive", label: "คำนวณ Incentive พขร. (Asia)", type: "เครื่องมือ", perm: "mixer", icon: Trophy, aka: "Asia Incentive driver" },
     ],
   },
   {
     key: "fuel", label: "เชื้อเพลิง", icon: Fuel, pages: [
-      { href: "/fuel", label: "ภาพรวมการใช้เชื้อเพลิง", type: "ติดตาม", perm: "fuel", icon: Fuel, aka: "Fuel Management น้ำมัน" },
+      { href: "/fuel", label: "แปลงไฟล์น้ำมัน", type: "เครื่องมือ", perm: "fuel", icon: Fuel, aka: "Fuel Management น้ำมัน แปลงไฟล์ อัปโหลด เชื้อเพลิง" },
     ],
   },
   {

@@ -979,7 +979,8 @@ export default function CostReportPage() {
   const BD_FLEET_COLOR: Record<string, string> = { ML: "#0ea5e9", MS: "#f97316" }
 
   const bdChart = useMemo(() => months.map((my) => {
-    const row: Record<string, number | string | null> = { month: monthLabel(my) }
+    // "*" = the running Bangkok month (not finished yet), same marker as /fleet-report
+    const row: Record<string, number | string | null> = { month: `${monthLabel(my)}${my === bkkToday().ym ? "*" : ""}` }
     bdFleets.forEach((f) => {
       const r = f.rows.find((x) => x.my === my)
       row[f.key] = r?.pCurr ?? null
@@ -1986,7 +1987,7 @@ export default function CostReportPage() {
                       <tbody>
                         {f.rows.map((r) => (
                           <tr key={r.my} className="border-b last:border-b-0">
-                            <td className="py-1.5 pr-2 text-gray-600">{monthLabel(r.my)}</td>
+                            <td className="py-1.5 pr-2 text-gray-600">{monthLabel(r.my)}{r.my === bkk.ym ? "*" : ""}</td>
                             <td className={`py-1.5 pr-2 tabular-nums font-semibold ${bdPctColor(r.pCurr)}`}>
                               {r.pCurr !== null ? `${r.pCurr.toFixed(2)}%` : "—"}
                               {r.nCurr !== null && <div className="text-[14px] font-normal leading-normal text-gray-400">{r.nCurr.toFixed(1)}</div>}

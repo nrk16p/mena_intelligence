@@ -1,12 +1,7 @@
-import { redirect } from "next/navigation"
-import { getServerSession } from "next-auth/next"
-import { authOptions } from "@/lib/auth"
-import { getUserPermissions } from "@/lib/permissions"
+import { guardRoute } from "@/lib/route-guard"
 
 export default async function Layout({ children }: { children: React.ReactNode }) {
-  const session = await getServerSession(authOptions)
-  if (!session) redirect("/login")
-  const { allowedGroups } = await getUserPermissions(session.user?.email)
-  if (!allowedGroups.includes("procurement")) redirect("/unauthorized")
+  const denied = await guardRoute("/procurement-search", (allowedGroups) => allowedGroups.includes("procurement"))
+  if (denied) return denied
   return <>{children}</>
 }

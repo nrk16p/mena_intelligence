@@ -44,6 +44,11 @@ export function AppShell({
     return <div className="w-full h-full">{children}</div>
   }
 
+  // No access yet: no empty sidebar, ⌘K palette or AI chat, just the request-access page.
+  if (pathname === "/pending-access" || (pathname === "/unauthorized" && allowedGroups.length === 0)) {
+    return <main className="w-full h-full overflow-y-auto px-4 sm:px-8 py-5 sm:py-7">{children}</main>
+  }
+
   return (
     <>
       {sidebarOpen && (

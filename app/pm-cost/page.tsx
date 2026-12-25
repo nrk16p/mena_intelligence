@@ -646,8 +646,8 @@ export default function PmCostPage() {
                 {unmappedCurr > 0 ? formatShort(unmappedCurr) : "✓ 0"}
               </p>
               {unmappedCurr > 0 && (
-                <Link href="/pm-mapping" className="mt-0.5 inline-block text-xs font-medium text-blue-500 hover:underline">
-                  ไปที่ PM Mapping →
+                <Link href="/pm-mapping?unmapped=1" className="mt-0.5 inline-block text-xs font-medium text-blue-500 hover:underline">
+                  ไปตั้งค่ารหัสงาน PM →
                 </Link>
               )}
             </div>

@@ -1,9 +1,10 @@
 "use client"
 
 import { useEffect, useId, useRef, useState } from "react"
+import { ChevronDown, Search } from "lucide-react"
 
 // ตัวกรอง "กลุ่มสินค้า" แบบ multi-select ใช้ร่วมกันหลายหน้า KPI
-// สีกำหนดเองทุกจุด (แผงพื้นขาว) — กันโหมดมืดทำชื่อกลุ่มเป็นตัวขาวบนพื้นขาว
+// ทุกจุดกำหนดสีพื้นและสีตัวอักษรคู่กันทั้งโหมดสว่าง/มืด — กันชื่อกลุ่มเป็นตัวขาวบนพื้นขาว
 export function GroupFilter({
   allGroups,
   selected,
@@ -21,7 +22,6 @@ export function GroupFilter({
   const searchRef = useRef<HTMLInputElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const panelId = useId()
-  const border = "#E5E7EB"
   const toggle = (g: string) => {
     const s = new Set(selected)
     if (s.has(g)) s.delete(g)
@@ -54,44 +54,39 @@ export function GroupFilter({
   const filtering = selected.size < allGroups.length
 
   return (
-    <div style={{ position: "relative", display: "inline-block" }}>
+    <div className="relative inline-block">
       <button
         ref={triggerRef}
+        type="button"
         onClick={() => (open ? close() : setOpen(true))}
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-controls={open ? panelId : undefined}
-        style={{
-          padding: "6px 14px", borderRadius: 8, fontSize: 13, fontWeight: 600, cursor: "pointer",
-          border: `1px solid ${filtering ? "#2563EB" : border}`,
-          background: filtering ? "#EFF6FF" : "#fff",
-          color: "#111827", display: "inline-flex", alignItems: "center", gap: 6,
-        }}
+        className={`inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-1.5 text-[13px] font-semibold cursor-pointer text-gray-900 dark:text-gray-100 ${
+          filtering
+            ? "border-blue-600 bg-blue-50 dark:border-blue-400 dark:bg-blue-500/15"
+            : "border-gray-200 bg-white hover:bg-gray-50 dark:border-white/10 dark:bg-neutral-900 dark:hover:bg-white/5"
+        }`}
       >
-        <span aria-hidden>🔎</span> กรองกลุ่มสินค้า ({selected.size}/{allGroups.length}) <span aria-hidden>▾</span>
+        <Search size={14} aria-hidden="true" /> กรองกลุ่มสินค้า ({selected.size}/{allGroups.length}) <ChevronDown size={14} aria-hidden="true" />
       </button>
       {open && (
         <>
-          <div onClick={() => close()} style={{ position: "fixed", inset: 0, zIndex: 30 }} />
+          <div onClick={() => close()} className="fixed inset-0 z-30" />
           <div
             ref={panelRef}
             tabIndex={-1}
             id={panelId}
             role="dialog"
             aria-label="เลือกกลุ่มสินค้า"
-            style={{
-              position: "absolute", top: "calc(100% + 6px)", right: 0, zIndex: 31,
-              width: 300, maxWidth: "calc(100vw - 24px)", maxHeight: 400, display: "flex", flexDirection: "column",
-              background: "#fff", color: "#111827", outline: "none",
-              border: `1px solid ${border}`, borderRadius: 12, boxShadow: "0 8px 24px rgba(0,0,0,.12)", padding: 10,
-            }}
+            className="absolute right-0 top-[calc(100%+6px)] z-31 flex w-[300px] max-w-[calc(100vw-24px)] max-h-[400px] flex-col rounded-xl border border-gray-200 bg-white p-2.5 text-gray-900 shadow-[0_8px_24px_rgba(0,0,0,.12)] outline-none dark:border-white/10 dark:bg-neutral-900 dark:text-gray-100"
           >
-            <div style={{ display: "flex", gap: 8, marginBottom: 8, flexWrap: "wrap" }}>
+            <div className="mb-2 flex flex-wrap gap-2">
               {defaultGroups && (
-                <button onClick={() => onChange(new Set(defaultGroups))} style={{ ...miniBtn, background: "#EFF6FF", borderColor: "#2563EB", color: "#1D4ED8" }}>เฉพาะอะไหล่</button>
+                <button type="button" onClick={() => onChange(new Set(defaultGroups))} className={`${MINI_BTN} border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-400 dark:bg-blue-500/15 dark:text-blue-300`}>เฉพาะอะไหล่</button>
               )}
-              <button onClick={() => onChange(new Set(allGroups))} style={miniBtn}>เลือกทั้งหมด</button>
-              <button onClick={() => onChange(new Set())} style={miniBtn}>ล้าง</button>
+              <button type="button" onClick={() => onChange(new Set(allGroups))} className={`${MINI_BTN} ${MINI_PLAIN}`}>เลือกทั้งหมด</button>
+              <button type="button" onClick={() => onChange(new Set())} className={`${MINI_BTN} ${MINI_PLAIN}`}>ล้าง</button>
             </div>
             <input
               ref={searchRef}
@@ -100,23 +95,20 @@ export function GroupFilter({
               onChange={(e) => setQ(e.target.value)}
               placeholder="ค้นหากลุ่ม…"
               aria-label="ค้นหากลุ่มสินค้า"
-              style={{
-                width: "100%", boxSizing: "border-box", padding: "6px 10px", marginBottom: 6, borderRadius: 6,
-                border: `1px solid ${border}`, background: "#fff", color: "#111827", fontSize: 13,
-              }}
+              className="mb-1.5 box-border w-full rounded-md border border-gray-200 bg-white px-2.5 py-1.5 text-[13px] text-gray-900 placeholder:text-gray-400 dark:border-white/10 dark:bg-neutral-800 dark:text-gray-100 dark:placeholder:text-gray-500"
             />
             {selected.size === 0 && (
-              <div style={{ fontSize: 12, color: "#B45309", padding: "2px 4px 6px" }}>ยังไม่ได้เลือกกลุ่ม — ติ๊กอย่างน้อย 1 กลุ่ม</div>
+              <div className="px-1 pt-0.5 pb-1.5 text-xs text-amber-700 dark:text-amber-400">ยังไม่ได้เลือกกลุ่ม — ติ๊กอย่างน้อย 1 กลุ่ม</div>
             )}
-            <div style={{ overflowY: "auto", flex: 1, minHeight: 0 }}>
+            <div className="min-h-0 flex-1 overflow-y-auto">
               {shown.map((g) => (
-                <label key={g} title={g} style={{ display: "flex", alignItems: "center", gap: 8, padding: "5px 4px", fontSize: 13, cursor: "pointer", borderRadius: 6, color: "#111827" }}>
+                <label key={g} title={g} className="flex cursor-pointer items-center gap-2 rounded-md px-1 py-[5px] text-[13px] text-gray-900 hover:bg-gray-50 dark:text-gray-100 dark:hover:bg-white/5">
                   <input type="checkbox" checked={selected.has(g)} onChange={() => toggle(g)} />
-                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{g}</span>
+                  <span className="truncate">{g}</span>
                 </label>
               ))}
               {shown.length === 0 && (
-                <div style={{ fontSize: 12.5, color: "#6B7280", padding: "8px 4px" }}>ไม่พบกลุ่มที่ค้นหา</div>
+                <div className="px-1 py-2 text-[12.5px] text-gray-500 dark:text-gray-400">ไม่พบกลุ่มที่ค้นหา</div>
               )}
             </div>
           </div>
@@ -126,7 +118,5 @@ export function GroupFilter({
   )
 }
 
-const miniBtn: React.CSSProperties = {
-  flex: 1, padding: "5px 8px", borderRadius: 6, fontSize: 12, fontWeight: 600, cursor: "pointer",
-  border: "1px solid #E5E7EB", background: "#F9FAFB", color: "#374151",
-}
+const MINI_BTN = "flex-1 cursor-pointer rounded-md border px-2 py-[5px] text-xs font-semibold"
+const MINI_PLAIN = "border-gray-200 bg-gray-50 text-gray-700 hover:bg-gray-100 dark:border-white/10 dark:bg-white/5 dark:text-gray-200 dark:hover:bg-white/10"

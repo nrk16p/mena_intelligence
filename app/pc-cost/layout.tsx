@@ -1,12 +1,17 @@
-import { redirect } from "next/navigation"
-import { getServerSession } from "next-auth/next"
-import { authOptions } from "@/lib/auth"
-import { getUserPermissions } from "@/lib/permissions"
+import { guardRoute } from "@/lib/route-guard"
 
 export default async function Layout({ children }: { children: React.ReactNode }) {
-  const session = await getServerSession(authOptions)
-  if (!session) redirect("/login")
-  const { allowedGroups } = await getUserPermissions(session.user?.email)
-  if (!allowedGroups.includes("ops")) redirect("/unauthorized")
-  return <>{children}</>
+  const denied = await guardRoute("/pc-cost", (allowedGroups) => allowedGroups.includes("ops"))
+  if (denied) return denied
+  return (
+    <>
+      {/* JetBrains Mono for the .watt-mono KPI numbers — only this page uses it, so it loads here, not on every page */}
+      <link
+        rel="stylesheet"
+        href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&display=swap"
+        precedence="default"
+      />
+      {children}
+    </>
+  )
 }

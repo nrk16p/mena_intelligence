@@ -13,12 +13,13 @@ export const devNoAuth = () => process.env.NODE_ENV !== "production" && process.
 
 export type LtUser = { email: string; isAdmin: boolean }
 /** The signed-in user with the `budget` group (admins have every group), or a Thai error the page can show as is. */
-export async function ltGate(): Promise<{ user: LtUser } | { error: string; status: 401 | 403 }> {
+export async function ltGate(): Promise<{ user: LtUser } | { error: string; status: 401 | 403 | 503 }> {
   if (devNoAuth()) return { user: { email: "preview@localhost", isAdmin: true } }
   const session = await getServerSession(authOptions)
   const email = session?.user?.email
   if (!email) return { error: "หมดเวลาเข้าระบบ กรุณาเข้าใหม่", status: 401 }
-  const { allowedGroups, isAdmin } = await getUserPermissions(email)
+  const { allowedGroups, isAdmin, error } = await getUserPermissions(email)
+  if (error) return { error: "โหลดสิทธิ์ไม่สำเร็จ ลองรีเฟรชอีกครั้ง", status: 503 }
   return allowedGroups.includes(LT_PERM) ? { user: { email, isAdmin } } : { error: "ไม่มีสิทธิ์ใช้หน้านี้ (ต้องอยู่กลุ่มงบประมาณ) ติดต่อแอดมิน", status: 403 }
 }
 /** Signed-in user with the `budget` group (admins have every group), or null. */

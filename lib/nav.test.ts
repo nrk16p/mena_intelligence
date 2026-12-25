@@ -66,7 +66,7 @@ describe("nav config", () => {
   it("names start with the word for their type", () => {
     const start: Record<string, RegExp> = {
       ติดตาม: /^(ภาพรวม|ควบคุม)/, KPI: /^KPI /, สาเหตุ: /^(วิเคราะห์|รายงาน)/, ค้นหา: /^ค้นหา/,
-      เครื่องมือ: /^(บันทึก|ปันส่วน|คำนวณ|ตั้งค่า)/, VS: /^ควบคุม/,
+      เครื่องมือ: /^(บันทึก|ปันส่วน|คำนวณ|ตั้งค่า|แปลง)/, VS: /^ควบคุม/,
     }
     for (const p of NAV_SECTIONS.flatMap((s) => s.pages)) {
       expect(PAGE_TYPES).toContain(p.type)
