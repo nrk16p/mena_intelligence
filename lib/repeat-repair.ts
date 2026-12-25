@@ -146,10 +146,19 @@ const localIso = (d: Date) =>
 // ── raw-data cache (ข้อมูล MR เปลี่ยนวันละครั้งจาก cron 02:00) ────────────────
 type RawBundle = { headers: HeaderDoc[]; tasks: TaskDoc[]; timing: TimingDoc[]; at: number }
 let cache: RawBundle | null = null
+// ตอน cache หมดอายุ คำขอที่เข้ามาพร้อมกัน (หน้าสรุป + CSV + คนอื่นเปิดพร้อมกัน)
+// ต้องรอผลชุดเดียวกัน ไม่ใช่ต่างคนต่างอ่าน 3 collection เต็ม ๆ ซ้อนกัน
+let inflight: Promise<RawBundle> | null = null
 const TTL_MS = 10 * 60 * 1000
 
 async function loadRaw(): Promise<RawBundle> {
   if (cache && Date.now() - cache.at < TTL_MS) return cache
+  if (inflight) return inflight
+  inflight = fetchRaw().finally(() => { inflight = null })
+  return inflight
+}
+
+async function fetchRaw(): Promise<RawBundle> {
   const db = (await clientPromise).db(DB)
   const [headers, tasks, timing] = await Promise.all([
     db.collection<HeaderDoc>("maint_header")
