@@ -3,6 +3,7 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
+import { ChevronLeft, ChevronRight, RefreshCw } from "lucide-react"
 import * as XLSX from "xlsx"
 import { saveAs } from "file-saver"
 
@@ -73,6 +74,7 @@ type SortKey =
 type SortDirection = "asc" | "desc"
 
 type DriverCalcRow = AsiaIncentiveRow & {
+  row_key: string
   working_days_value: number
   incentive_working_days: number
   late_days_value: number
@@ -228,30 +230,221 @@ const CONDITION_OPTIONS: {
   },
 ]
 
-function getCurrentMMYY() {
-  const now = new Date()
-  const month = String(now.getMonth() + 1).padStart(2, "0")
-  const year = now.getFullYear()
+const BANGKOK_TZ = "Asia/Bangkok"
+const PAGE_SIZE = 50
+const MONTH_OPTION_COUNT = 12
 
-  return `${month}/${year}`
+type DataAsOf = {
+  day: number
+  text: string
+  status: "current" | "closed" | "future"
 }
 
-function getYesterdayDate() {
-  const d = new Date()
-  d.setDate(d.getDate() - 1)
-  return d
+/**
+ * ข้อมูลมีถึง "เมื่อวาน" ตามเวลาไทย
+ * ใช้เป็นทั้งเดือนตั้งต้นของหน้า และวันตัดข้อมูลของเดือนปัจจุบัน
+ */
+function getBangkokYesterday() {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: BANGKOK_TZ,
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+  }).formatToParts(new Date())
+
+  const get = (type: string) =>
+    Number(parts.find((part) => part.type === type)?.value || 0)
+
+  const date = new Date(Date.UTC(get("year"), get("month") - 1, get("day") - 1))
+
+  return {
+    year: date.getUTCFullYear(),
+    month: date.getUTCMonth() + 1,
+    day: date.getUTCDate(),
+  }
 }
 
-function getDataAsOfDayNumber() {
-  return getYesterdayDate().getDate()
+function toMMYY(year: number, month: number) {
+  return `${String(month).padStart(2, "0")}/${year}`
 }
 
-function getDataAsOfText() {
-  return getYesterdayDate().toLocaleDateString("th-TH", {
+function getDefaultMMYY() {
+  const yesterday = getBangkokYesterday()
+  return toMMYY(yesterday.year, yesterday.month)
+}
+
+function parseMMYY(mmyy?: string) {
+  const [monthText, yearText] = String(mmyy || "").split("/")
+  const month = Number(monthText)
+  const year = Number(yearText)
+
+  if (!month || !year || month < 1 || month > 12) return null
+
+  return { month, year }
+}
+
+function formatThaiDate(year: number, month: number, day: number) {
+  return new Date(Date.UTC(year, month - 1, day)).toLocaleDateString("th-TH", {
     year: "numeric",
     month: "short",
     day: "numeric",
+    timeZone: "UTC",
   })
+}
+
+function formatThaiMonth(mmyy?: string) {
+  const parsed = parseMMYY(mmyy)
+  if (!parsed) return mmyy || "-"
+
+  return new Date(Date.UTC(parsed.year, parsed.month - 1, 1)).toLocaleDateString(
+    "th-TH",
+    { year: "numeric", month: "short", timeZone: "UTC" }
+  )
+}
+
+/** 12 เดือนล่าสุด นับจากเดือนของเมื่อวาน (ค่าส่ง API เป็น MM/YYYY แบบ ค.ศ.) */
+function getMonthOptions() {
+  const yesterday = getBangkokYesterday()
+
+  return Array.from({ length: MONTH_OPTION_COUNT }, (_, index) => {
+    const date = new Date(Date.UTC(yesterday.year, yesterday.month - 1 - index, 1))
+    const value = toMMYY(date.getUTCFullYear(), date.getUTCMonth() + 1)
+    return { value, label: formatThaiMonth(value) }
+  })
+}
+
+/**
+ * วันตัดข้อมูลของเดือนที่เลือก
+ * - เดือนเดียวกับเมื่อวาน: ข้อมูลถึงเมื่อวาน
+ * - เดือนที่ผ่านไปแล้ว: เดือนปิดแล้ว นับครบทั้งเดือน
+ * - เดือนที่ยังไม่ถึง: ยังไม่มีวันที่ผ่านไป
+ */
+function getDataAsOf(mmyy?: string): DataAsOf {
+  const yesterday = getBangkokYesterday()
+  const parsed = parseMMYY(mmyy)
+
+  if (!parsed) {
+    return {
+      day: yesterday.day,
+      text: formatThaiDate(yesterday.year, yesterday.month, yesterday.day),
+      status: "current",
+    }
+  }
+
+  const monthDays = new Date(parsed.year, parsed.month, 0).getDate()
+  const selectedIndex = parsed.year * 12 + parsed.month
+  const yesterdayIndex = yesterday.year * 12 + yesterday.month
+
+  if (selectedIndex < yesterdayIndex) {
+    return {
+      day: monthDays,
+      text: formatThaiDate(parsed.year, parsed.month, monthDays),
+      status: "closed",
+    }
+  }
+
+  if (selectedIndex > yesterdayIndex) {
+    return { day: 0, text: "ยังไม่เริ่มเดือน", status: "future" }
+  }
+
+  return {
+    day: yesterday.day,
+    text: formatThaiDate(yesterday.year, yesterday.month, yesterday.day),
+    status: "current",
+  }
+}
+
+const SORT_LABELS: Record<SortKey, string> = {
+  driver_id: "รหัสคนขับ",
+  driver_name: "ชื่อคนขับ",
+  plant: "แพล้นท์",
+  plant_code: "รหัสแพล้นท์",
+  status: "ประเภทพนักงาน",
+  working_days_value: "วันทำงานจริง",
+  incentive_working_days: "วันทำงานนับสิทธิ์",
+  late_days_value: "มาสาย",
+  missed_days_so_far: "ไม่ได้นับสิทธิ์/หยุด",
+  max_possible_working_days: "วันทำงานสูงสุด",
+  trip_value: "GPM Trip",
+  q_value: "GPM Q",
+  projected_trip_28: "Trip @28",
+  projected_q_28: "Q @28",
+  projected_trip_max: "Trip @Max",
+  projected_q_max: "Q @Max",
+  total_incentive: "รวม Incentive",
+  projected_total_incentive_max_possible: "คาดการณ์สูงสุด",
+}
+
+class FetchError extends Error {}
+
+async function fetchIncentiveRows(
+  mmyy: string,
+  signal: AbortSignal
+): Promise<AsiaIncentiveRow[]> {
+  const params = new URLSearchParams({ mmyy })
+
+  let response: Response
+  try {
+    response = await fetch(`/api/asia-incentive?${params.toString()}`, {
+      cache: "no-store",
+      signal,
+    })
+  } catch (err) {
+    if (signal.aborted) throw err
+    throw new FetchError(
+      "เชื่อมต่อเซิร์ฟเวอร์ไม่ได้ เช็กอินเทอร์เน็ตแล้วกดลองอีกครั้ง"
+    )
+  }
+
+  // อ่าน body ก่อน แต่ไม่ให้หน้า HTML ของ 502/504 กลายเป็นข้อความ parser
+  let result: unknown = null
+  try {
+    result = await response.json()
+  } catch {
+    if (signal.aborted) throw new DOMException("Aborted", "AbortError")
+    result = null
+  }
+
+  if (!response.ok) {
+    const body = (result || {}) as { message?: string; error?: string }
+    const reason = body.message || body.error
+    throw new FetchError(
+      `โหลดข้อมูลไม่สำเร็จ (รหัส ${response.status})${
+        reason ? ` – ${reason}` : ""
+      } กดลองอีกครั้ง ถ้ายังไม่ได้ให้แจ้งทีม IT`
+    )
+  }
+
+  if (result === null) {
+    throw new FetchError(
+      "ข้อมูลที่ได้กลับมาอ่านไม่ได้ กดลองอีกครั้ง ถ้ายังไม่ได้ให้แจ้งทีม IT"
+    )
+  }
+
+  if (Array.isArray(result)) return result as AsiaIncentiveRow[]
+
+  const data = (result as { data?: unknown }).data
+  return Array.isArray(data) ? (data as AsiaIncentiveRow[]) : []
+}
+
+function usePagedRows<T>(rows: T[], resetKey: string) {
+  // เปลี่ยนตัวกรอง/การเรียง/เดือน → กลับไปหน้าแรกเอง (ไม่ต้องใช้ effect)
+  const [state, setState] = useState({ key: resetKey, page: 0 })
+  const requestedPage = state.key === resetKey ? state.page : 0
+  const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE))
+  const page = Math.min(requestedPage, pageCount - 1)
+
+  const pageRows = useMemo(
+    () => rows.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE),
+    [rows, page]
+  )
+
+  return {
+    page,
+    pageCount,
+    pageRows,
+    setPage: (next: number) => setState({ key: resetKey, page: next }),
+  }
 }
 
 function getDaysInMonthFromMMYY(mmyy?: string) {
@@ -366,7 +559,11 @@ function getProjectedTripOpportunityLabel(projectedTrip: number, days: number) {
   return `Project ${formatNumber(days)} วัน ยังต่ำกว่าเกณฑ์ >80 เที่ยว`
 }
 
-function calculateDriver(row: AsiaIncentiveRow): DriverCalcRow {
+function calculateDriver(
+  row: AsiaIncentiveRow,
+  asOf: DataAsOf,
+  rowKey: string
+): DriverCalcRow {
   const workingDays = Number(row.working_days || 0)
   const lateDays = Number(row.late_days || 0)
 
@@ -396,7 +593,9 @@ function calculateDriver(row: AsiaIncentiveRow): DriverCalcRow {
   }
 
   const monthDays = getDaysInMonthFromMMYY(row.mmyy)
-  const dataAsOfDay = getDataAsOfDayNumber()
+  // วันตัดข้อมูลต้องเป็นของเดือนที่โหลด ไม่ใช่วันที่ของเมื่อวานเสมอ
+  // (เดือนที่ปิดแล้ว = นับครบเดือน) และไม่เกินจำนวนวันของเดือนนั้น
+  const dataAsOfDay = Math.min(asOf.day, monthDays)
 
   const { missedDaysSoFar, maxPossibleWorkingDays } =
     getMaxPossibleWorkingDays({
@@ -574,6 +773,7 @@ function calculateDriver(row: AsiaIncentiveRow): DriverCalcRow {
 
   return {
     ...row,
+    row_key: rowKey,
     working_days_value: workingDays,
     incentive_working_days: incentiveWorkingDays,
     late_days_value: lateDays,
@@ -605,7 +805,7 @@ function calculateDriver(row: AsiaIncentiveRow): DriverCalcRow {
     status_label: statusLabel,
     status_type: statusType,
 
-    data_as_of: getDataAsOfText(),
+    data_as_of: asOf.text,
     data_as_of_day: dataAsOfDay,
     month_days: monthDays,
 
@@ -701,7 +901,7 @@ function ProgressBar({
     <div className="h-1.5 w-full overflow-hidden rounded-full bg-gray-100">
       <div
         className={`h-full rounded-full ${
-          danger ? "bg-red-600" : "bg-black"
+          danger ? "bg-red-600" : "bg-gray-900 dark:bg-gray-200"
         }`}
         style={{ width: `${percent}%` }}
       />
@@ -748,17 +948,27 @@ function SortButton({
 }) {
   const isActive = activeSortKey === sortKey
   const icon = isActive ? (sortDirection === "asc" ? "▲" : "▼") : "↕"
+  const stateText = isActive
+    ? sortDirection === "asc"
+      ? " (เรียงน้อยไปมากอยู่)"
+      : " (เรียงมากไปน้อยอยู่)"
+    : ""
 
   return (
     <button
       type="button"
       onClick={() => onSort(sortKey)}
+      aria-label={`เรียงตาม${label}${stateText}`}
       className={`inline-flex items-center gap-1 text-[11px] font-semibold ${
-        isActive ? "text-black" : "text-gray-500 hover:text-black"
+        isActive
+          ? "text-gray-900 underline underline-offset-2"
+          : "text-gray-500 hover:text-gray-900"
       }`}
     >
       <span>{label}</span>
-      <span className="text-[9px]">{icon}</span>
+      <span className="text-[9px]" aria-hidden="true">
+        {icon}
+      </span>
     </button>
   )
 }
@@ -797,7 +1007,7 @@ function SummaryOverviewCard({
             {formatNumber(totalDrivers)}
           </h2>
           <p className="mt-1 text-xs text-muted-foreground">
-            ตาม filter ปัจจุบัน
+            ตามตัวกรองที่เลือก
           </p>
         </div>
 
@@ -947,12 +1157,77 @@ function matchCondition(row: DriverCalcRow, condition: ConditionFilter) {
   return true
 }
 
+function getAriaSort(
+  keys: SortKey[],
+  activeSortKey: SortKey,
+  sortDirection: SortDirection
+): "ascending" | "descending" | undefined {
+  if (!keys.includes(activeSortKey)) return undefined
+  return sortDirection === "asc" ? "ascending" : "descending"
+}
+
+function Pager({
+  page,
+  pageCount,
+  total,
+  onPage,
+}: {
+  page: number
+  pageCount: number
+  total: number
+  onPage: (page: number) => void
+}) {
+  if (total <= PAGE_SIZE) return null
+
+  const from = page * PAGE_SIZE + 1
+  const to = Math.min(total, (page + 1) * PAGE_SIZE)
+
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3 text-xs text-muted-foreground">
+      <span>
+        แสดง {formatNumber(from)}–{formatNumber(to)} จาก {formatNumber(total)} คน
+      </span>
+
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => onPage(page - 1)}
+          disabled={page === 0}
+          className="inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 disabled:opacity-40"
+        >
+          <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+          ก่อนหน้า
+        </button>
+
+        <span>
+          หน้า {page + 1} / {pageCount}
+        </span>
+
+        <button
+          type="button"
+          onClick={() => onPage(page + 1)}
+          disabled={page >= pageCount - 1}
+          className="inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 disabled:opacity-40"
+        >
+          ถัดไป
+          <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+  )
+}
+
 export default function AsiaIncentiveDashboardPage() {
   const [data, setData] = useState<AsiaIncentiveRow[]>([])
-  const [loading, setLoading] = useState(false)
+  // เริ่มเป็น true เพื่อไม่ให้หน้าแรกขึ้น "0 คน / ไม่มีข้อมูล" ก่อนโหลดเสร็จ
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
+  const [reloadKey, setReloadKey] = useState(0)
+  // เดือนของข้อมูลที่โหลดสำเร็จจริง (ใช้กับหัวข้อและชื่อไฟล์ Excel)
+  const [loadedMmyy, setLoadedMmyy] = useState("")
 
-  const [mmyy, setMmyy] = useState(getCurrentMMYY())
+  const [mmyy, setMmyy] = useState(getDefaultMMYY)
+  const monthOptions = useMemo(() => getMonthOptions(), [])
   const [selectedPlant, setSelectedPlant] = useState("")
   const [selectedStatus, setSelectedStatus] = useState("")
   const [search, setSearch] = useState("")
@@ -987,49 +1262,88 @@ export default function AsiaIncentiveDashboardPage() {
     })
   }
 
-  async function fetchData() {
-    try {
-      setLoading(true)
-      setError("")
-
-      const params = new URLSearchParams()
-      if (mmyy) params.append("mmyy", mmyy)
-
-      const response = await fetch(
-        `/api/asia-incentive?${params.toString()}`,
-        {
-          cache: "no-store",
-        }
-      )
-
-      const result = await response.json()
-
-      if (!response.ok) {
-        throw new Error(result.error || "Failed to fetch data")
-      }
-
-      if (Array.isArray(result)) {
-        setData(result)
-      } else if (Array.isArray(result.data)) {
-        setData(result.data)
-      } else {
-        setData([])
-      }
-    } catch (err: any) {
-      setError(err.message || "Something went wrong")
-      setData([])
-    } finally {
-      setLoading(false)
-    }
+  function changeMonth(next: string) {
+    if (next === mmyy) return
+    setLoading(true)
+    setError("")
+    setMmyy(next)
   }
 
+  function reload() {
+    setLoading(true)
+    setError("")
+    setReloadKey((key) => key + 1)
+  }
+
+  function clearFilters() {
+    setSelectedPlant("")
+    setSelectedStatus("")
+    setConditionFilters([])
+    setSearch("")
+    setFilterMinWork15(false)
+  }
+
+  // โหลดใหม่ทุกครั้งที่เปลี่ยนเดือนหรือกดโหลดใหม่
+  // ยกเลิกคำขอเก่า เพื่อไม่ให้ผลของเดือนก่อนมาทับเดือนที่เพิ่งเลือก
   useEffect(() => {
-    fetchData()
-  }, [])
+    const controller = new AbortController()
+
+    fetchIncentiveRows(mmyy, controller.signal)
+      .then((rows) => {
+        if (controller.signal.aborted) return
+
+        const plants = new Set(rows.map((row) => row.แพล้นท์ || "ไม่ระบุ"))
+        const statuses = new Set(rows.map((row) => row.สถานะ || "ไม่ระบุ"))
+
+        setData(rows)
+        setLoadedMmyy(mmyy)
+        setError("")
+        // ตัวกรองที่ไม่มีในเดือนใหม่ ต้องล้างออก ไม่งั้นตารางว่างทั้งที่ dropdown ขึ้น "ทั้งหมด"
+        setSelectedPlant((current) =>
+          current && !plants.has(current) ? "" : current
+        )
+        setSelectedStatus((current) =>
+          current && !statuses.has(current) ? "" : current
+        )
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return
+
+        setError(
+          err instanceof FetchError
+            ? err.message
+            : "โหลดข้อมูลไม่สำเร็จ กดลองอีกครั้ง ถ้ายังไม่ได้ให้แจ้งทีม IT"
+        )
+        setData([])
+        setLoadedMmyy("")
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false)
+      })
+
+    return () => controller.abort()
+  }, [mmyy, reloadKey])
 
   const calculatedData = useMemo(() => {
-    return data.map(calculateDriver)
-  }, [data])
+    const asOfCache = new Map<string, DataAsOf>()
+    const keyCount = new Map<string, number>()
+
+    return data.map((row) => {
+      const rowMmyy = row.mmyy || loadedMmyy
+      let asOf = asOfCache.get(rowMmyy)
+      if (!asOf) {
+        asOf = getDataAsOf(rowMmyy)
+        asOfCache.set(rowMmyy, asOf)
+      }
+
+      // คนเดียวกันอาจอยู่ได้หลายฟลีทในเดือนเดียว → ใช้ key ผสม และกันซ้ำ
+      const baseKey = `${row.fleet || "-"}|${row.driver_id || row.driver_name || "-"}`
+      const seen = keyCount.get(baseKey) || 0
+      keyCount.set(baseKey, seen + 1)
+
+      return calculateDriver(row, asOf, seen ? `${baseKey}|${seen}` : baseKey)
+    })
+  }, [data, loadedMmyy])
 
   const plantOptions = useMemo(() => {
     return Array.from(
@@ -1084,6 +1398,29 @@ export default function AsiaIncentiveDashboardPage() {
     return sortRows(filteredData, sortKey, sortDirection)
   }, [filteredData, sortKey, sortDirection])
 
+  const filterKey = [
+    loadedMmyy,
+    reloadKey,
+    selectedPlant,
+    selectedStatus,
+    search,
+    conditionFilters.join(","),
+    filterMinWork15,
+  ].join("|")
+
+  const detailPaging = usePagedRows(
+    sortedData,
+    `${filterKey}|${sortKey}|${sortDirection}`
+  )
+
+  const activeFilterLabels = [
+    selectedPlant ? `แพล้นท์ ${selectedPlant}` : "",
+    selectedStatus ? `ประเภท ${selectedStatus}` : "",
+    search.trim() ? `ค้นหา "${search.trim()}"` : "",
+    ...conditionFilters.map((item) => getConditionFilterLabel(item)),
+    filterMinWork15 ? "วันทำงาน > 15 วัน" : "",
+  ].filter(Boolean)
+
   const summary = useMemo(() => {
     const totalDrivers = filteredData.length
 
@@ -1123,11 +1460,16 @@ export default function AsiaIncentiveDashboardPage() {
     return new Date(Math.max(...dates)).toLocaleString("th-TH", {
       dateStyle: "medium",
       timeStyle: "short",
+      // คงไว้ตาม commit "fix timezone" (15/5/2569) — updated_at เขียนด้วย datetime.now() แบบไม่มีโซนเวลา
+      // ถ้าเครื่อง Jenkins ตั้งเป็น UTC ค่าจะช้ากว่าเวลาไทย 7 ชม. ต้องเช็กกับค่าจริงก่อนเปลี่ยน
       timeZone: "UTC",
     })
   }, [calculatedData])
 
-  const dataAsOfText = getDataAsOfText()
+  const displayMmyy = loadedMmyy || mmyy
+  const dataAsOf = getDataAsOf(displayMmyy)
+  const fileMonth = displayMmyy.replace("/", "-")
+  const initialLoading = loading && data.length === 0
 
   const monthlySummaryStats = useMemo(() => {
     const eligible = filteredData.filter((r) => r.is_eligible)
@@ -1178,7 +1520,7 @@ export default function AsiaIncentiveDashboardPage() {
           label: "รางวัลวันทำงาน",
           count: gotWork.length,
           baht: gotWork.reduce((s, r) => s + r.work_incentive, 0),
-          color: "bg-gray-900",
+          color: "bg-gray-900 dark:bg-gray-200",
           textColor: "text-gray-900",
         },
         {
@@ -1216,6 +1558,8 @@ export default function AsiaIncentiveDashboardPage() {
   const summaryTableData = useMemo(() => {
     return [...filteredData].sort((a, b) => b.total_incentive - a.total_incentive)
   }, [filteredData])
+
+  const summaryPaging = usePagedRows(summaryTableData, filterKey)
 
   const plantAnalysisData = useMemo(() => {
     const map = new Map<string, { plant: string; drivers: number; totalTrip: number; totalQ: number }>()
@@ -1261,7 +1605,7 @@ export default function AsiaIncentiveDashboardPage() {
     const buf = XLSX.write(wb, { bookType: "xlsx", type: "array" })
     saveAs(
       new Blob([buf], { type: "application/octet-stream" }),
-      `monthly-summary-${mmyy.replace("/", "-")}.xlsx`
+      `monthly-summary-${fileMonth}.xlsx`
     )
   }
 
@@ -1301,7 +1645,7 @@ export default function AsiaIncentiveDashboardPage() {
     const buf = XLSX.write(wb, { bookType: "xlsx", type: "array" })
     saveAs(
       new Blob([buf], { type: "application/octet-stream" }),
-      `asia-incentive-${mmyy.replace("/", "-")}.xlsx`
+      `asia-incentive-${fileMonth}.xlsx`
     )
   }
 
@@ -1320,46 +1664,294 @@ export default function AsiaIncentiveDashboardPage() {
               </p>
 
               <p className="mt-1 text-xs text-muted-foreground">
-                ข้อมูลแสดงถึงวันที่ {dataAsOfText} | API updated:{" "}
-                {latestUpdatedAt}
+                เดือน {formatThaiMonth(displayMmyy)}
+                {dataAsOf.status === "closed"
+                  ? ` · ปิดเดือนแล้ว ข้อมูลถึง ${dataAsOf.text}`
+                  : ` · ข้อมูลถึงวันที่ ${dataAsOf.text}`}{" "}
+                · อัปเดตล่าสุด {latestUpdatedAt}
               </p>
             </div>
 
             <button
-              onClick={fetchData}
+              type="button"
+              onClick={reload}
               disabled={loading}
-              className="rounded-xl bg-black px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-black px-4 py-2 text-sm font-medium text-white disabled:opacity-50 dark:bg-white dark:text-black"
             >
-              {loading ? "Loading..." : "Refresh"}
+              <RefreshCw
+                className={`h-4 w-4 ${loading ? "animate-spin" : ""}`}
+                aria-hidden="true"
+              />
+              {loading ? "กำลังโหลด…" : "โหลดใหม่"}
             </button>
           </div>
         </div>
 
+        <div className="rounded-2xl border bg-white p-4 shadow-sm">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-12">
+            <div className="space-y-1 lg:col-span-2">
+              <label
+                htmlFor="asia-month"
+                className="text-xs font-medium text-gray-600"
+              >
+                เดือน
+              </label>
+              <select
+                id="asia-month"
+                value={mmyy}
+                onChange={(e) => changeMonth(e.target.value)}
+                className="w-full rounded-xl border px-3 py-2 text-sm"
+              >
+                {monthOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1 lg:col-span-2">
+              <label
+                htmlFor="asia-plant"
+                className="text-xs font-medium text-gray-600"
+              >
+                แพล้นท์
+              </label>
+              <select
+                id="asia-plant"
+                value={selectedPlant}
+                onChange={(e) => setSelectedPlant(e.target.value)}
+                className="w-full rounded-xl border px-3 py-2 text-sm"
+              >
+                <option value="">ทั้งหมด</option>
+                {plantOptions.map((plant) => (
+                  <option key={plant} value={plant}>
+                    {plant}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1 lg:col-span-2">
+              <label
+                htmlFor="asia-status"
+                className="text-xs font-medium text-gray-600"
+              >
+                ประเภทพนักงาน
+              </label>
+              <select
+                id="asia-status"
+                value={selectedStatus}
+                onChange={(e) => setSelectedStatus(e.target.value)}
+                className="w-full rounded-xl border px-3 py-2 text-sm"
+              >
+                <option value="">ทั้งหมด</option>
+                {statusOptions.map((status) => (
+                  <option key={status} value={status}>
+                    {status}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1 sm:col-span-2 lg:col-span-6">
+              <label
+                htmlFor="asia-search"
+                className="text-xs font-medium text-gray-600"
+              >
+                ค้นหา
+              </label>
+              <input
+                id="asia-search"
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="รหัสคนขับ ชื่อ รหัสแพล้นท์ หรือแพล้นท์"
+                className="w-full rounded-xl border px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+
+          <div className="mt-4 space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-medium">กรองตามเงื่อนไข</p>
+                <p className="text-xs text-muted-foreground">
+                  เลือกได้หลายข้อ แสดงเฉพาะคนที่ตรงทุกข้อที่เลือก
+                </p>
+              </div>
+
+              {conditionFilters.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setConditionFilters([])}
+                  className="rounded-lg border px-3 py-2 text-xs"
+                >
+                  ล้างเงื่อนไข
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {CONDITION_OPTIONS.map((option) => {
+                const checked = conditionFilters.includes(option.value)
+
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    onClick={() => toggleConditionFilter(option.value)}
+                    aria-pressed={checked}
+                    className={`rounded-full border px-3 py-2 text-xs transition ${
+                      checked
+                        ? "border-black bg-black text-white dark:border-white dark:bg-white dark:text-black"
+                        : "bg-white hover:bg-gray-50"
+                    }`}
+                    title={option.description}
+                  >
+                    {checked ? "✓ " : ""}
+                    {option.label}
+                  </button>
+                )
+              })}
+
+              <button
+                type="button"
+                onClick={() => setFilterMinWork15((v) => !v)}
+                aria-pressed={filterMinWork15}
+                className={`rounded-full border px-3 py-2 text-xs transition ${
+                  filterMinWork15
+                    ? "border-black bg-black text-white dark:border-white dark:bg-white dark:text-black"
+                    : "bg-white hover:bg-gray-50"
+                }`}
+                title="วันทำงานจริงมากกว่า 15 วัน"
+              >
+                {filterMinWork15 ? "✓ " : ""}วันทำงาน &gt; 15 วัน
+              </button>
+            </div>
+
+            {conditionFilters.length > 0 && (
+              <ul className="space-y-1 rounded-xl bg-gray-100 px-3 py-2 text-xs text-gray-700">
+                {conditionFilters.map((item) => {
+                  const option = CONDITION_OPTIONS.find(
+                    (condition) => condition.value === item
+                  )
+
+                  return (
+                    <li key={item}>
+                      <span className="font-medium">{option?.label || item}</span>
+                      {option?.description ? ` – ${option.description}` : ""}
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </div>
+
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                changeMonth(getDefaultMMYY())
+                clearFilters()
+                setSortKey("projected_total_incentive_max_possible")
+                setSortDirection("desc")
+              }}
+              className="rounded-xl border px-4 py-2 text-sm"
+            >
+              ล้างทั้งหมด
+            </button>
+          </div>
+        </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="flex flex-col gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <span>{error}</span>
+            <button
+              type="button"
+              onClick={reload}
+              disabled={loading}
+              className="shrink-0 rounded-lg border border-red-300 bg-white px-3 py-1.5 text-xs font-medium text-red-700 disabled:opacity-50"
+            >
+              ลองอีกครั้ง
+            </button>
+          </div>
+        )}
+
+        {loading && (
+          <div
+            role="status"
+            className="rounded-xl border bg-white p-4 text-sm text-muted-foreground"
+          >
+            กำลังโหลดข้อมูลเดือน {formatThaiMonth(mmyy)}…
+          </div>
+        )}
+
         {/* Tab navigation */}
-        <div className="flex gap-1 rounded-2xl border bg-white p-1.5 shadow-sm">
+        <div
+          role="tablist"
+          aria-label="มุมมอง"
+          className="flex gap-1 rounded-2xl border bg-white p-1.5 shadow-sm"
+        >
           <button
+            type="button"
+            role="tab"
+            id="asia-tab-projection"
+            aria-selected={activeTab === "projection"}
+            aria-controls="asia-panel-projection"
             onClick={() => setActiveTab("projection")}
             className={`flex-1 rounded-xl px-4 py-2 text-sm font-medium transition-colors ${
               activeTab === "projection"
-                ? "bg-black text-white"
+                ? "bg-black text-white dark:bg-white dark:text-black"
                 : "text-gray-500 hover:bg-gray-50 hover:text-gray-900"
             }`}
           >
             ยอดคาดการณ์
           </button>
           <button
+            type="button"
+            role="tab"
+            id="asia-tab-summary"
+            aria-selected={activeTab === "summary"}
+            aria-controls="asia-panel-summary"
             onClick={() => setActiveTab("summary")}
             className={`flex-1 rounded-xl px-4 py-2 text-sm font-medium transition-colors ${
               activeTab === "summary"
-                ? "bg-black text-white"
+                ? "bg-black text-white dark:bg-white dark:text-black"
                 : "text-gray-500 hover:bg-gray-50 hover:text-gray-900"
             }`}
           >
-            Monthly Summary
+            สรุปประจำเดือน
           </button>
         </div>
 
-        {activeTab === "projection" && <>
+        {activeFilterLabels.length > 0 && (
+          <div className="flex flex-col gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 sm:flex-row sm:items-center sm:justify-between">
+            <span>
+              กรองอยู่: {activeFilterLabels.join(" + ")} · ตัวเลขด้านล่างนับเฉพาะ{" "}
+              {formatNumber(filteredData.length)} จาก{" "}
+              {formatNumber(calculatedData.length)} คน
+            </span>
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="shrink-0 rounded-lg border border-amber-300 bg-white px-3 py-1.5 font-medium text-amber-900"
+            >
+              ล้างตัวกรอง
+            </button>
+          </div>
+        )}
+
+        {activeTab === "projection" && !initialLoading && <div
+          role="tabpanel"
+          id="asia-panel-projection"
+          aria-labelledby="asia-tab-projection"
+          aria-busy={loading}
+          className={`space-y-5 ${loading ? "opacity-60" : ""}`}
+        >
 
         <div className="rounded-2xl border bg-yellow-50 p-4 text-sm text-yellow-900">
           <div className="font-semibold">เงื่อนไขรางวัล 3 ส่วน</div>
@@ -1397,167 +1989,6 @@ export default function AsiaIncentiveDashboardPage() {
           </div>
         </div>
 
-        <div className="rounded-2xl border bg-white p-4 shadow-sm">
-          <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-            <div className="space-y-1 lg:col-span-2">
-              <label className="text-xs font-medium text-gray-600">Month</label>
-              <input
-                value={mmyy}
-                onChange={(e) => setMmyy(e.target.value)}
-                placeholder="05/2026"
-                className="w-full rounded-xl border px-3 py-2 text-sm"
-              />
-            </div>
-
-            <div className="space-y-1 lg:col-span-2">
-              <label className="text-xs font-medium text-gray-600">
-                แพล้นท์
-              </label>
-              <select
-                value={selectedPlant}
-                onChange={(e) => setSelectedPlant(e.target.value)}
-                className="w-full rounded-xl border px-3 py-2 text-sm"
-              >
-                <option value="">ทั้งหมด</option>
-                {plantOptions.map((plant) => (
-                  <option key={plant} value={plant}>
-                    {plant}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="space-y-1 lg:col-span-2">
-              <label className="text-xs font-medium text-gray-600">ประเภทพนักงาน</label>
-              <select
-                value={selectedStatus}
-                onChange={(e) => setSelectedStatus(e.target.value)}
-                className="w-full rounded-xl border px-3 py-2 text-sm"
-              >
-                <option value="">ทั้งหมด</option>
-                {statusOptions.map((status) => (
-                  <option key={status} value={status}>
-                    {status}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="space-y-1 lg:col-span-6">
-              <label className="text-xs font-medium text-gray-600">Search</label>
-              <input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="ค้นหา driver_id, ชื่อ, รหัสแพล้นท์, แพล้นท์"
-                className="w-full rounded-xl border px-3 py-2 text-sm"
-              />
-            </div>
-          </div>
-
-          <div className="mt-4 space-y-3">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <p className="text-sm font-medium">Filter เงื่อนไข</p>
-                <p className="text-xs text-muted-foreground">
-                  เลือกได้หลายเงื่อนไขพร้อมกัน ระบบจะกรองแบบ AND
-                </p>
-              </div>
-
-              {conditionFilters.length > 0 && (
-                <button
-                  onClick={() => setConditionFilters([])}
-                  className="rounded-lg border px-3 py-2 text-xs"
-                >
-                  Clear condition
-                </button>
-              )}
-            </div>
-
-            <div className="flex flex-wrap gap-2">
-              {CONDITION_OPTIONS.map((option) => {
-                const checked = conditionFilters.includes(option.value)
-
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => toggleConditionFilter(option.value)}
-                    className={`rounded-full border px-3 py-2 text-xs transition ${
-                      checked
-                        ? "border-black bg-black text-white"
-                        : "bg-white hover:bg-gray-50"
-                    }`}
-                    title={option.description}
-                  >
-                    {checked ? "✓ " : ""}
-                    {option.label}
-                  </button>
-                )
-              })}
-
-              <button
-                type="button"
-                onClick={() => setFilterMinWork15((v) => !v)}
-                className={`rounded-full border px-3 py-2 text-xs transition ${
-                  filterMinWork15
-                    ? "border-black bg-black text-white"
-                    : "bg-white hover:bg-gray-50"
-                }`}
-                title="วันทำงานจริงมากกว่า 15 วัน"
-              >
-                {filterMinWork15 ? "✓ " : ""}วันทำงาน &gt; 15 วัน
-              </button>
-            </div>
-
-            {conditionFilters.length > 0 && (
-              <div className="rounded-xl bg-gray-100 px-3 py-2 text-sm text-gray-700">
-                Filter AND:{" "}
-                {conditionFilters
-                  .map((item) => getConditionFilterLabel(item))
-                  .join(" + ")}
-              </div>
-            )}
-          </div>
-
-          <div className="mt-4 flex flex-wrap gap-2">
-            <button
-              onClick={fetchData}
-              disabled={loading}
-              className="rounded-xl bg-black px-4 py-2 text-sm font-medium text-white disabled:opacity-50"
-            >
-              Search
-            </button>
-
-            <button
-              onClick={() => {
-                setMmyy(getCurrentMMYY())
-                setSelectedPlant("")
-                setSelectedStatus("")
-                setConditionFilters([])
-                setSearch("")
-                setFilterMinWork15(false)
-                setSortKey("projected_total_incentive_max_possible")
-                setSortDirection("desc")
-              }}
-              className="rounded-xl border px-4 py-2 text-sm"
-            >
-              Clear
-            </button>
-          </div>
-        </div>
-
-        {error && (
-          <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
-            {error}
-          </div>
-        )}
-
-        {loading && (
-          <div className="rounded-xl border bg-white p-4 text-sm text-muted-foreground">
-            Processing...
-          </div>
-        )}
-
         <SummaryOverviewCard
           totalDrivers={summary.totalDrivers}
           eligibleDrivers={summary.eligibleDrivers}
@@ -1569,53 +2000,65 @@ export default function AsiaIncentiveDashboardPage() {
         <div className="overflow-hidden rounded-2xl border bg-white shadow-sm">
           <div className="flex flex-col justify-between gap-3 border-b p-4 lg:flex-row lg:items-center">
             <div>
-              <h2 className="font-semibold">Driver Incentive Detail</h2>
+              <h2 className="font-semibold">รายละเอียด Incentive รายคน</h2>
               <p className="text-sm text-muted-foreground">
-                มาสายถูกหักออกจากวันทำงาน Incentive แต่ Trip/Q ยังนับรวมในค่าเฉลี่ย
+                พจส/พจร ใช้เงื่อนไขวันทำงานเดียวกัน · มาสายถูกหักออกจากวันทำงาน
+                Incentive แต่ Trip/Q ยังนับรวมในค่าเฉลี่ย
+              </p>
+              <p className="text-xs text-muted-foreground">
+                @28 = ค่าเฉลี่ยต่อวัน × 28 วัน · @Max = ค่าเฉลี่ยต่อวัน ×
+                วันทำงานสูงสุดที่ยังทำได้ในเดือน
               </p>
             </div>
 
             <div className="flex flex-wrap gap-2">
               <div className="rounded-xl bg-gray-50 px-3 py-2 text-xs text-muted-foreground">
-                Result: {formatNumber(sortedData.length)} rows
+                พบ {formatNumber(sortedData.length)} คน
               </div>
 
               <div className="rounded-xl bg-gray-50 px-3 py-2 text-xs text-muted-foreground">
-                Sort: {sortKey} /{" "}
+                เรียงตาม {SORT_LABELS[sortKey]} /{" "}
                 {sortDirection === "asc" ? "น้อยไปมาก" : "มากไปน้อย"}
               </div>
 
               <button
+                type="button"
                 onClick={exportMonthlySummary}
-                className="rounded-xl bg-blue-600 px-3 py-2 text-xs font-medium text-white hover:bg-blue-700"
+                disabled={sortedData.length === 0}
+                className="rounded-xl bg-blue-600 px-3 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
               >
-                Export Monthly Summary
+                Export สรุปเดือน (Excel)
               </button>
 
               <button
+                type="button"
                 onClick={exportToExcel}
-                className="rounded-xl bg-green-600 px-3 py-2 text-xs font-medium text-white hover:bg-green-700"
+                disabled={sortedData.length === 0}
+                className="rounded-xl bg-green-600 px-3 py-2 text-xs font-medium text-white hover:bg-green-700 disabled:opacity-50"
               >
-                Export Full Detail
+                Export รายละเอียดทั้งหมด (Excel)
               </button>
             </div>
           </div>
 
           <div className="max-h-[70vh] overflow-auto">
-            <table className="min-w-[1320px] w-full text-xs">
+            <table className="min-w-[1100px] w-full text-xs">
               <thead className="sticky top-0 z-20 bg-gray-50 shadow-sm">
                 <tr className="border-b">
-                  <th className="sticky left-0 z-30 w-[220px] bg-gray-50 px-3 py-3 text-left">
+                  <th
+                    className="sticky left-0 z-30 w-[190px] bg-gray-50 px-3 py-3 text-left"
+                    aria-sort={getAriaSort(["driver_name", "driver_id"], sortKey, sortDirection)}
+                  >
                     <div className="flex flex-col gap-1">
                       <SortButton
-                        label="Driver"
+                        label="คนขับ"
                         sortKey="driver_name"
                         activeSortKey={sortKey}
                         sortDirection={sortDirection}
                         onSort={handleSort}
                       />
                       <SortButton
-                        label="ID"
+                        label="รหัสคนขับ"
                         sortKey="driver_id"
                         activeSortKey={sortKey}
                         sortDirection={sortDirection}
@@ -1624,17 +2067,20 @@ export default function AsiaIncentiveDashboardPage() {
                     </div>
                   </th>
 
-                  <th className="w-[170px] px-3 py-3 text-left">
+                  <th
+                    className="w-[150px] px-3 py-3 text-left"
+                    aria-sort={getAriaSort(["plant", "status"], sortKey, sortDirection)}
+                  >
                     <div className="flex flex-col gap-1">
                       <SortButton
-                        label="Plant"
+                        label="แพล้นท์"
                         sortKey="plant"
                         activeSortKey={sortKey}
                         sortDirection={sortDirection}
                         onSort={handleSort}
                       />
                       <SortButton
-                        label="Status"
+                        label="ประเภท"
                         sortKey="status"
                         activeSortKey={sortKey}
                         sortDirection={sortDirection}
@@ -1643,11 +2089,14 @@ export default function AsiaIncentiveDashboardPage() {
                     </div>
                   </th>
 
-                  <th className="w-[210px] px-3 py-3 text-left">
-                    Eligibility
+                  <th className="w-[190px] px-3 py-3 text-left">
+                    สิทธิ์ AC/NC
                   </th>
 
-                  <th className="w-[240px] px-3 py-3 text-right">
+                  <th
+                    className="w-[200px] px-3 py-3 text-right"
+                    aria-sort={getAriaSort(["working_days_value", "incentive_working_days", "late_days_value"], sortKey, sortDirection)}
+                  >
                     <div className="flex flex-col items-end gap-1">
                       <SortButton
                         label="วันทำงานจริง"
@@ -1663,20 +2112,20 @@ export default function AsiaIncentiveDashboardPage() {
                         sortDirection={sortDirection}
                         onSort={handleSort}
                       />
+                      <SortButton
+                        label="มาสาย"
+                        sortKey="late_days_value"
+                        activeSortKey={sortKey}
+                        sortDirection={sortDirection}
+                        onSort={handleSort}
+                      />
                     </div>
                   </th>
 
-                  <th className="w-[90px] px-3 py-3 text-right">
-                    <SortButton
-                      label="มาสาย"
-                      sortKey="late_days_value"
-                      activeSortKey={sortKey}
-                      sortDirection={sortDirection}
-                      onSort={handleSort}
-                    />
-                  </th>
-
-                  <th className="w-[180px] px-3 py-3 text-right">
+                  <th
+                    className="w-[150px] px-3 py-3 text-right"
+                    aria-sort={getAriaSort(["trip_value", "q_value"], sortKey, sortDirection)}
+                  >
                     <div className="flex flex-col items-end gap-1">
                       <SortButton
                         label="GPM Trip"
@@ -1695,7 +2144,10 @@ export default function AsiaIncentiveDashboardPage() {
                     </div>
                   </th>
 
-                  <th className="w-[180px] px-3 py-3 text-right">
+                  <th
+                    className="w-[120px] px-3 py-3 text-right"
+                    aria-sort={getAriaSort(["projected_trip_28", "projected_q_28"], sortKey, sortDirection)}
+                  >
                     <div className="flex flex-col items-end gap-1">
                       <SortButton
                         label="Trip @28"
@@ -1714,7 +2166,10 @@ export default function AsiaIncentiveDashboardPage() {
                     </div>
                   </th>
 
-                  <th className="w-[190px] px-3 py-3 text-right">
+                  <th
+                    className="w-[120px] px-3 py-3 text-right"
+                    aria-sort={getAriaSort(["projected_trip_max", "projected_q_max"], sortKey, sortDirection)}
+                  >
                     <div className="flex flex-col items-end gap-1">
                       <SortButton
                         label="Trip @Max"
@@ -1733,7 +2188,10 @@ export default function AsiaIncentiveDashboardPage() {
                     </div>
                   </th>
 
-                  <th className="w-[170px] px-3 py-3 text-right">
+                  <th
+                    className="w-[130px] px-3 py-3 text-right"
+                    aria-sort={getAriaSort(["projected_total_incentive_max_possible"], sortKey, sortDirection)}
+                  >
                     <SortButton
                       label="คาดการณ์สูงสุด"
                       sortKey="projected_total_incentive_max_possible"
@@ -1743,16 +2201,16 @@ export default function AsiaIncentiveDashboardPage() {
                     />
                   </th>
 
-                  <th className="w-[360px] px-3 py-3 text-left">
+                  <th className="w-[300px] px-3 py-3 text-left">
                     สรุปโอกาส
                   </th>
                 </tr>
               </thead>
 
               <tbody>
-                {sortedData.map((row) => (
+                {detailPaging.pageRows.map((row) => (
                   <tr
-                    key={row.driver_id}
+                    key={row.row_key}
                     className="border-b align-top hover:bg-gray-50"
                   >
                     <td className="sticky left-0 z-10 bg-white px-3 py-3 shadow-[1px_0_0_0_#e5e7eb]">
@@ -1763,19 +2221,12 @@ export default function AsiaIncentiveDashboardPage() {
                       <div className="text-xs text-muted-foreground">
                         {row.driver_id || "-"}
                       </div>
-
-                      <div className="mt-1 text-[11px] text-muted-foreground">
-                        ข้อมูลถึง: {row.data_as_of}
-                      </div>
                     </td>
 
                     <td className="px-3 py-3">
                       <div className="font-medium">{row.แพล้นท์ || "-"}</div>
                       <div className="text-xs text-muted-foreground">
                         {row.รหัส || "-"} | {row.สถานะ || "-"}
-                      </div>
-                      <div className="mt-1 text-[11px] text-muted-foreground">
-                        พจส/พจร ใช้เงื่อนไขวันทำงานเดียวกัน
                       </div>
                     </td>
 
@@ -1808,6 +2259,17 @@ export default function AsiaIncentiveDashboardPage() {
                         <span className="font-semibold">
                           {formatNumber(row.working_days_value)} วัน
                         </span>
+                      </div>
+
+                      <div
+                        className={
+                          row.late_days_value > 0
+                            ? "font-medium text-orange-700"
+                            : "text-muted-foreground"
+                        }
+                      >
+                        มาสาย {formatNumber(row.late_days_value)} วัน
+                        {row.late_days_value > 0 ? " (หักวันทำงาน)" : ""}
                       </div>
 
                       <div>
@@ -1864,28 +2326,6 @@ export default function AsiaIncentiveDashboardPage() {
                     </td>
 
                     <td className="px-3 py-3 text-right">
-                      <div
-                        className={`font-semibold ${
-                          row.late_days_value > 0
-                            ? "text-orange-700"
-                            : "text-gray-700"
-                        }`}
-                      >
-                        {formatNumber(row.late_days_value)}
-                      </div>
-
-                      <div className="text-[11px] text-muted-foreground">
-                        วัน
-                      </div>
-
-                      {row.late_days_value > 0 && (
-                        <div className="mt-1 text-[11px] text-orange-700">
-                          หักวันทำงาน
-                        </div>
-                      )}
-                    </td>
-
-                    <td className="px-3 py-3 text-right">
                       <div>
                         <span className="text-muted-foreground">Trip:</span>{" "}
                         <span className="font-semibold">
@@ -1908,9 +2348,6 @@ export default function AsiaIncentiveDashboardPage() {
                         Avg Q {formatNumber(row.avg_q_per_day)} / วัน
                       </div>
 
-                      <div className="text-[11px] text-muted-foreground">
-                        เฉลี่ยยังนับวันมาสายรวม
-                      </div>
                     </td>
 
                     <td className="px-3 py-3 text-right">
@@ -1940,9 +2377,6 @@ export default function AsiaIncentiveDashboardPage() {
                         </span>
                       </div>
 
-                      <div className="mt-1 text-[11px] text-muted-foreground">
-                        Avg × 28 วัน
-                      </div>
                     </td>
 
                     <td className="px-3 py-3 text-right">
@@ -2001,21 +2435,6 @@ export default function AsiaIncentiveDashboardPage() {
                     <td className="px-3 py-3">
                       <div className="space-y-1 text-[11px]">
                         <div>
-                          <span className="font-medium">สถานะรวม:</span>{" "}
-                          <span
-                            className={
-                              row.status_type === "danger"
-                                ? "text-red-600"
-                                : row.status_type === "success"
-                                ? "text-green-700"
-                                : "text-yellow-700"
-                            }
-                          >
-                            {row.status_label}
-                          </span>
-                        </div>
-
-                        <div>
                           <span className="font-medium">วันทำงาน:</span>{" "}
                           <span
                             className={
@@ -2025,19 +2444,6 @@ export default function AsiaIncentiveDashboardPage() {
                             }
                           >
                             {row.work_status_message}
-                          </span>
-                        </div>
-
-                        <div>
-                          <span className="font-medium">มาสาย:</span>{" "}
-                          <span
-                            className={
-                              row.late_days_value > 0
-                                ? "text-orange-700"
-                                : "text-green-700"
-                            }
-                          >
-                            {formatNumber(row.late_days_value)} วัน
                           </span>
                         </div>
 
@@ -2089,29 +2495,46 @@ export default function AsiaIncentiveDashboardPage() {
                 {sortedData.length === 0 && !loading && (
                   <tr>
                     <td
-                      colSpan={10}
+                      colSpan={9}
                       className="px-4 py-10 text-center text-muted-foreground"
                     >
-                      No data
+                      {error
+                        ? "โหลดข้อมูลไม่สำเร็จ ดูข้อความด้านบน"
+                        : calculatedData.length === 0
+                        ? "ไม่มีข้อมูลเดือนนี้ ลองเปลี่ยนเดือน"
+                        : "ไม่พบคนที่ตรงตัวกรอง ลองล้างตัวกรอง"}
                     </td>
                   </tr>
                 )}
               </tbody>
             </table>
           </div>
+
+          <Pager
+            page={detailPaging.page}
+            pageCount={detailPaging.pageCount}
+            total={sortedData.length}
+            onPage={detailPaging.setPage}
+          />
         </div>
 
-        </> /* end projection tab */}
+        </div> /* end projection tab */}
 
-        {activeTab === "summary" && (
-          <div className="space-y-5">
+        {activeTab === "summary" && !initialLoading && (
+          <div
+            role="tabpanel"
+            id="asia-panel-summary"
+            aria-labelledby="asia-tab-summary"
+            aria-busy={loading}
+            className={`space-y-5 ${loading ? "opacity-60" : ""}`}
+          >
 
             {/* KPI Cards */}
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
               {[
                 { label: "คนขับทั้งหมด", value: formatNumber(monthlySummaryStats.totalDrivers), unit: "คน", color: "text-gray-900" },
                 { label: "รวมเงิน Incentive", value: formatMoney(monthlySummaryStats.totalIncentive), unit: "บาท", color: "text-green-700" },
-                { label: "เฉลี่ยต่อคน (eligible)", value: formatMoney(monthlySummaryStats.avgIncentive), unit: "บาท", color: "text-blue-700" },
+                { label: "เฉลี่ยต่อคน (ผ่าน AC/NC)", value: formatMoney(monthlySummaryStats.avgIncentive), unit: "บาท", color: "text-blue-700" },
                 { label: "Trip รวม", value: formatNumber(monthlySummaryStats.totalTrip), unit: "เที่ยว", color: "text-purple-700" },
                 { label: "Q รวม", value: formatNumber(monthlySummaryStats.totalQ), unit: "คิว", color: "text-orange-700" },
                 { label: "ผ่านเงื่อนไข AC/NC", value: `${formatNumber(monthlySummaryStats.eligibleDrivers)} / ${formatNumber(monthlySummaryStats.totalDrivers)}`, unit: "คน", color: "text-teal-700" },
@@ -2185,15 +2608,15 @@ export default function AsiaIncentiveDashboardPage() {
 
             {/* Plant Analysis */}
             <div className="rounded-2xl border bg-white p-4 shadow-sm">
-              <h3 className="mb-4 text-sm font-semibold">Plant Analysis — total_trip &amp; total_q</h3>
+              <h3 className="mb-4 text-sm font-semibold">แยกตามแพล้นท์ — เที่ยวรวม และคิวรวม (total_trip / total_q)</h3>
               <div className="overflow-x-auto">
                 <table className="w-full text-xs">
                   <thead>
                     <tr className="border-b">
                       <th className="pb-2 text-left text-xs font-semibold text-gray-400">แพล้นท์</th>
                       <th className="pb-2 text-right text-xs font-semibold text-gray-400">คนขับ</th>
-                      <th className="pb-2 text-right text-xs font-semibold text-gray-400">total_trip รวม</th>
-                      <th className="pb-2 text-right text-xs font-semibold text-gray-400">total_q รวม</th>
+                      <th className="pb-2 text-right text-xs font-semibold text-gray-400">เที่ยวรวม</th>
+                      <th className="pb-2 text-right text-xs font-semibold text-gray-400">คิวรวม</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-50">
@@ -2233,7 +2656,7 @@ export default function AsiaIncentiveDashboardPage() {
                           <span className="text-muted-foreground">{data.count} คน · {formatMoney(data.baht)} บาท</span>
                         </div>
                         <div className="h-1.5 w-full overflow-hidden rounded-full bg-gray-100">
-                          <div className="h-full rounded-full bg-black" style={{ width: `${pct}%` }} />
+                          <div className="h-full rounded-full bg-gray-900 dark:bg-gray-200" style={{ width: `${pct}%` }} />
                         </div>
                       </div>
                     )
@@ -2288,24 +2711,26 @@ export default function AsiaIncentiveDashboardPage() {
             <div className="overflow-hidden rounded-2xl border bg-white shadow-sm">
               <div className="flex flex-col justify-between gap-3 border-b p-4 lg:flex-row lg:items-center">
                 <div>
-                  <h2 className="font-semibold">Monthly Summary — Actual Performance</h2>
+                  <h2 className="font-semibold">สรุปประจำเดือน — ผลงานจริง</h2>
                   <p className="text-sm text-muted-foreground">
-                    ข้อมูลจริงเดือน {mmyy} · {formatNumber(summaryTableData.length)} คน · เรียงตามรวม Incentive มากไปน้อย
+                    ข้อมูลจริงเดือน {formatThaiMonth(displayMmyy)} · {formatNumber(summaryTableData.length)} คน · เรียงตามรวม Incentive มากไปน้อย
                   </p>
                 </div>
                 <button
+                  type="button"
                   onClick={exportMonthlySummary}
-                  className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700"
+                  disabled={summaryTableData.length === 0}
+                  className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50"
                 >
-                  Export Monthly Summary
+                  Export สรุปเดือน (Excel)
                 </button>
               </div>
 
               <div className="overflow-x-auto">
-                <table className="min-w-[900px] w-full text-xs">
+                <table className="min-w-[860px] w-full text-xs">
                   <thead className="sticky top-0 z-10 bg-gray-50">
                     <tr className="border-b">
-                      <th className="px-3 py-3 text-left font-semibold text-gray-500">Driver</th>
+                      <th className="px-3 py-3 text-left font-semibold text-gray-500">คนขับ</th>
                       <th className="px-3 py-3 text-left font-semibold text-gray-500">แพล้นท์</th>
                       <th className="px-3 py-3 text-left font-semibold text-gray-500">สถานะ</th>
                       <th className="px-3 py-3 text-right font-semibold text-gray-500">วันทำงาน</th>
@@ -2319,8 +2744,8 @@ export default function AsiaIncentiveDashboardPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {summaryTableData.map((row) => (
-                      <tr key={row.driver_id} className="border-b hover:bg-gray-50">
+                    {summaryPaging.pageRows.map((row) => (
+                      <tr key={row.row_key} className="border-b hover:bg-gray-50">
                         <td className="px-3 py-2">
                           <div className="font-medium text-gray-900">{row.driver_name || "—"}</div>
                           <div className="text-muted-foreground">{row.driver_id || "—"}</div>
@@ -2355,7 +2780,13 @@ export default function AsiaIncentiveDashboardPage() {
                     ))}
                     {summaryTableData.length === 0 && !loading && (
                       <tr>
-                        <td colSpan={11} className="px-4 py-10 text-center text-muted-foreground">No data</td>
+                        <td colSpan={11} className="px-4 py-10 text-center text-muted-foreground">
+                          {error
+                            ? "โหลดข้อมูลไม่สำเร็จ ดูข้อความด้านบน"
+                            : calculatedData.length === 0
+                            ? "ไม่มีข้อมูลเดือนนี้ ลองเปลี่ยนเดือน"
+                            : "ไม่พบคนที่ตรงตัวกรอง ลองล้างตัวกรอง"}
+                        </td>
                       </tr>
                     )}
                   </tbody>
@@ -2374,6 +2805,13 @@ export default function AsiaIncentiveDashboardPage() {
                   )}
                 </table>
               </div>
+
+              <Pager
+                page={summaryPaging.page}
+                pageCount={summaryPaging.pageCount}
+                total={summaryTableData.length}
+                onPage={summaryPaging.setPage}
+              />
             </div>
 
           </div>
