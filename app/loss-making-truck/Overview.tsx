@@ -44,7 +44,8 @@ function Card({ label, children, est, onClick, warn }: { label: string; children
 const Big = ({ children, className = "" }: { children: React.ReactNode; className?: string }) => <div className={`text-[26px] font-bold leading-tight tabular-nums ${className}`}>{children}</div>
 const Sub = ({ children, className = "" }: { children: React.ReactNode; className?: string }) => <div className={`text-[12px] tabular-nums ${className || clsMuted}`}>{children}</div>
 
-export function Kpis({ snap, K, nUndecided, onMeeting }: { snap: Snapshot; K: K; nUndecided: number; onMeeting: () => void }) {
+/** nUndecided = null while the meeting notes are loading or failed to load */
+export function Kpis({ snap, K, nUndecided, onMeeting }: { snap: Snapshot; K: K; nUndecided: number | null; onMeeting: () => void }) {
   const fm = snap.fleet_month; const cur = fm[fm.length - 1]; const prev = fm.length > 1 ? fm[fm.length - 2] : null
   const share = K.n ? K.n_loss / K.n : 0; const pShare = prev && prev.n ? prev.n_loss / prev.n : null
   const dShare = pShare == null ? null : (share - pShare) * 100
@@ -72,9 +73,9 @@ export function Kpis({ snap, K, nUndecided, onMeeting }: { snap: Snapshot; K: K;
       ) : (
         <Card label="คาดการณ์เดือนหน้า" est><Sub className="mt-2">ยังไม่มีข้อมูลคาดการณ์</Sub></Card>
       )}
-      <Card label="ยังไม่มีมติ" onClick={onMeeting} warn={nUndecided > 0}>
-        <Big className={nUndecided > 0 ? "text-amber-700 dark:text-amber-400" : ""}>{fmt(nUndecided)}<span className="text-[16px] font-medium text-gray-500 dark:text-gray-400">/{fmt(K.n_two)}</span></Big>
-        <Sub>คันที่ติด 2 เดือน กดไปหมวดมติ</Sub>
+      <Card label="ยังไม่มีมติ" onClick={onMeeting} warn={(nUndecided ?? 0) > 0}>
+        <Big className={(nUndecided ?? 0) > 0 ? "text-amber-700 dark:text-amber-400" : ""}>{nUndecided == null ? "…" : fmt(nUndecided)}<span className="text-[16px] font-medium text-gray-500 dark:text-gray-400">/{fmt(K.n_two)}</span></Big>
+        <Sub>{nUndecided == null ? "ยังโหลดมติไม่ได้ กดไปหมวดมติ" : "คันที่ติด 2 เดือน กดไปหมวดมติ"}</Sub>
       </Card>
     </section>
   )
@@ -102,14 +103,23 @@ export function TrendCharts({ snap }: { snap: Snapshot }) {
             <Tooltip cursor={{ fill: "#9ca3af", fillOpacity: 0.08 }} contentStyle={{ borderRadius: 10, fontSize: 13 }}
               formatter={(v, _n, item) => [`${Number(v).toFixed(1)}% · ${item?.payload?.n_loss ?? "—"} จาก ${item?.payload?.n ?? "—"} คัน`, "ขาดทุน"]} />
             <Bar dataKey="pct" fill="#f43f5e" fillOpacity={0.8} radius={[3, 3, 0, 0]} isAnimationActive={false}>
-              <LabelList dataKey="pct" position="top" formatter={(v) => `${Number(v).toFixed(0)}%`} style={{ fontSize: 10, fill: "#6b7280" }} />
-              <LabelList dataKey="n_loss" position="insideBottom" offset={4} style={{ fontSize: 10, fontWeight: 600, fill: "#ffffff" }} />
+              <LabelList dataKey="pct" content={(p) => {
+                // % on top; truck count white inside the bar, or after the % when the bar is too short to hold it
+                const r = rows[Number(p.index)]; if (!r) return null
+                const x = Number(p.x) + Number(p.width) / 2, y = Number(p.y), h = Number(p.height); const fits = h >= 14
+                return (
+                  <g>
+                    <text x={x} y={y - 4} textAnchor="middle" fontSize={10} fill="#6b7280">{`${r.pct.toFixed(0)}%${fits ? "" : ` · ${r.n_loss}`}`}</text>
+                    {fits && <text x={x} y={y + h - 4} textAnchor="middle" fontSize={10} fontWeight={600} fill="#ffffff">{r.n_loss}</text>}
+                  </g>
+                )
+              }} />
             </Bar>
           </BarChart>
         </ResponsiveContainer>
       </div>
       <div className={`mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] ${clsMuted}`}>
-        <span>EBIT รถที่ขาดทุน (ล้านบาท)<Tag kind="actual" /></span>
+        <span>EBIT รถที่ขาดทุน (ล้านบาท) · ตัวเลขใต้แท่ง = รวม<Tag kind="actual" /></span>
         <span className="inline-flex items-center gap-1"><i className="inline-block size-2 rounded-sm bg-rose-500" />วิ่ง (GPM)</span>
         <span className="inline-flex items-center gap-1"><i className="inline-block size-2 rounded-sm bg-gray-400" />ส่วนกลาง (SG&A)</span>
         <span className="inline-flex items-center gap-1"><i className="inline-block size-2 rounded-full bg-emerald-500" />EBIT บริษัท</span>
@@ -119,12 +129,17 @@ export function TrendCharts({ snap }: { snap: Snapshot }) {
           <ComposedChart data={rows} margin={{ ...margin, top: 8 }} stackOffset="sign">
             <CartesianGrid vertical={false} stroke="#9ca3af" strokeOpacity={0.15} />
             <XAxis dataKey="th" tick={tick} tickLine={false} axisLine={false} />
-            <YAxis tick={tick} tickLine={false} axisLine={false} width={34} tickCount={4} tickFormatter={(v) => `${v}M`} />
+            <YAxis tick={tick} tickLine={false} axisLine={false} width={34} tickCount={4} domain={[(m: number) => Math.min(0, m * 1.2), (m: number) => Math.max(0, m * 1.15)]}
+              tickFormatter={(v: number) => `${Number.isInteger(v) ? v : v.toFixed(1)}M`} />
             <ReferenceLine y={0} stroke="#6b7280" strokeOpacity={0.6} />
             <Tooltip cursor={{ fill: "#9ca3af", fillOpacity: 0.08 }} contentStyle={{ borderRadius: 10, fontSize: 13 }}
-              formatter={(v, n) => [`${Number(v) < 0 ? "−" : "+"}${Math.abs(Number(v)).toFixed(2)} ล้านบาท`, { gpm: "ขาดทุนจากการวิ่ง (GPM)", sga: "ส่วนกลาง (SG&A)", co: "EBIT บริษัท" }[String(n)] ?? String(n)]} />
+              formatter={(v, n) => [`${Number(v) < 0 ? "−" : "+"}${Math.abs(Number(v)).toFixed(2)} ล้านบาท`, { gpm: Number(v) < 0 ? "ขาดทุนจากการวิ่ง (GPM)" : "กำไรจากการวิ่ง (GPM)", sga: "ส่วนกลาง (SG&A)", loss: "รวม EBIT รถที่ขาดทุน", co: "EBIT บริษัท" }[String(n)] ?? String(n)]} />
             <Bar dataKey="gpm" stackId="l" fill="#f43f5e" fillOpacity={0.85} isAnimationActive={false} />
             <Bar dataKey="sga" stackId="l" fill="#9ca3af" fillOpacity={0.75} radius={[0, 0, 3, 3]} isAnimationActive={false} />
+            {/* invisible line at the month total (bottom of the stack) only to label it: every month's loss readable without hovering */}
+            <Line dataKey="loss" stroke="none" dot={false} activeDot={false} legendType="none" isAnimationActive={false}>
+              <LabelList dataKey="loss" position="bottom" offset={4} formatter={(v) => `${Number(v) < 0 ? "−" : "+"}${Math.abs(Number(v)).toFixed(1)}`} style={{ fontSize: 10, fontWeight: 600, fill: "#be123c" }} />
+            </Line>
             <Line dataKey="co" stroke="#10b981" strokeWidth={2} dot={{ r: 3, fill: "#10b981" }} isAnimationActive={false}>
               <LabelList dataKey="co" position="top" formatter={(v) => `${Number(v) >= 0 ? "+" : "−"}${Math.abs(Number(v)).toFixed(1)}`} style={{ fontSize: 10, fill: "#059669" }} />
             </Line>
@@ -162,7 +177,7 @@ export function DeptBox({ snap, two, decided, picked, onPick }: { snap: Snapshot
                   <span aria-hidden className="mt-1 flex h-1.5 overflow-hidden rounded-full bg-gray-100 dark:bg-white/6" style={{ width: `${Math.max(2, w)}%` }}>
                     <span className="h-full bg-rose-500" style={{ width: `${(Math.abs(g.gpm) / tot) * 100}%` }} /><span className="h-full bg-gray-400" style={{ width: `${(Math.abs(g.sga) / tot) * 100}%` }} />
                   </span>
-                  <span className={`mt-0.5 block text-[12px] tabular-nums ${clsMuted}`}>ขาดทุนจากการวิ่ง (GPM) {short(g.gpm)} · ส่วนกลางที่ปันมา (SG&A) {short(-g.sga)}</span>
+                  <span className={`mt-0.5 block text-[12px] tabular-nums ${clsMuted}`}>{g.gpm < 0 ? "ขาดทุนจากการวิ่ง" : "กำไรจากการวิ่ง"} (GPM) {short(g.gpm)} · ส่วนกลางที่ปันมา (SG&A) {short(-g.sga)}</span>
                 </button>
               </li>
             )

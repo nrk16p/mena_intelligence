@@ -3,7 +3,7 @@
 import Link from "next/link"
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Download, Search } from "lucide-react"
-import { EMPTY_FILTER, atmsCode, atmsMonth, truckListRows, decidedKeys, deptKey, fmt, filterTrucks, groupBy, kpis, type Filter, type Note, type Scope, type Snapshot, type Truck } from "@/lib/loss-truck"
+import { EMPTY_FILTER, atmsCode, atmsMonth, truckListRows, decidedKeys, deptKey, fmt, filterTrucks, groupBy, isChronic, kpis, type Filter, type Note, type Scope, type Snapshot, type Truck } from "@/lib/loss-truck"
 import { ATMS_CODES, ATMS_LABEL, PLANT_ERR, clsMuted, clsPanel, monthLabel, notesByTruck } from "./helpers"
 import { Detail } from "./Detail"
 import { downloadXlsx } from "./excel"
@@ -17,7 +17,7 @@ const sel = "rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-[13px] 
 /** "2026-12-01T20:54+07:00" → "1/12 20:54", "2026-11-28" → "28/11" */
 const ddmmhm = (s?: string) => { const m = s?.match(/^\d{4}-(\d{2})-(\d{2})(?:T(\d{2}:\d{2}))?/); return m ? `${Number(m[2])}/${Number(m[1])}${m[3] ? ` ${m[3]}` : ""}` : "—" }
 
-const TruckRow = memo(function TruckRow({ t, picked, nNotes, done, onPick, am }: { t: Truck; picked: boolean; nNotes: number; done: boolean; onPick: (k: string, scroll: boolean) => void; am: string | null }) {
+const TruckRow = memo(function TruckRow({ t, picked, nNotes, done, notesReady, onPick, am }: { t: Truck; picked: boolean; nNotes: number; done: boolean; notesReady: boolean; onPick: (k: string, scroll: boolean) => void; am: string | null }) {
   const a = am ? atmsMonth(t, am) : null
   const c = atmsCode(t.atms.status)
   return (
@@ -36,13 +36,12 @@ const TruckRow = memo(function TruckRow({ t, picked, nNotes, done, onPick, am }:
       <td className="whitespace-nowrap px-2">{t.atms.plant ?? t.plant}{t.atms.moved && <span className="ml-1"><Chip tone="amber" title={`GPM: ${t.plant}`}>ย้าย</Chip></span>}</td>
       <td className="px-2 text-right"><Ebit v={t.ebit} className="font-medium" /></td>
       <td className="px-2 text-right"><Ebit v={t.prev_ebit} /></td>
-      <td className="px-2 text-right tabular-nums">{t.streak}</td>
-      <td className="px-2 text-right tabular-nums">{t.loss_n}/{t.n_m}</td>
-      <td className="max-w-[160px] truncate px-2" title={t.cause ?? ""}>{t.cause ?? "—"}</td>
-      <td className="px-2 text-right tabular-nums">{fmt(t.rep.total)}</td>
+      <td className="whitespace-nowrap px-2 text-right tabular-nums" title={`ขาดทุนติดกัน ${t.streak} เดือน · ขาดทุน ${t.loss_n} จาก ${t.n_m} เดือนที่มีข้อมูล`}>{t.streak} <span className={clsMuted}>· {t.loss_n}/{t.n_m}</span></td>
+      <td className="max-w-[140px] truncate px-2" title={t.cause ?? ""}>{t.cause ?? "—"}</td>
+      <td className="hidden px-2 text-right tabular-nums 2xl:table-cell">{fmt(t.rep.total)}</td>
       <td className="px-2"><AtmsChip code={c} title={t.atms.status ?? ""} /></td>
       <td className={`px-2 text-right tabular-nums ${a && a.share < 0.65 ? "font-semibold text-rose-600 dark:text-rose-400" : ""}`} title={a ? `วิ่ง ${a.work} จาก ${a.total} วันที่มีสถานะ` : "ATMS ไม่มีข้อมูลคันนี้"}>{a ? `${a.work}/${a.total}` : "—"}</td>
-      <td className="whitespace-nowrap px-2">{done ? <Chip tone="emerald">มติ {nNotes}</Chip> : nNotes > 0 ? <Chip tone="amber" title="มีมติแต่ยังไม่มีวันเสร็จ">มติไม่ครบ</Chip> : t.streak >= 2 ? <Chip tone="amber">ยังไม่มีมติ</Chip> : <span className="text-gray-400">—</span>}</td>
+      <td className="whitespace-nowrap px-2">{!notesReady ? <span className="text-gray-400" title="ยังโหลดมติไม่ได้">…</span> : done ? <Chip tone="emerald">มติ {nNotes}</Chip> : nNotes > 0 ? <Chip tone="amber" title="มีมติแต่ยังไม่มีวันเสร็จ">มติไม่ครบ</Chip> : t.streak >= 2 ? <Chip tone="amber">ยังไม่มีมติ</Chip> : <span className="text-gray-400">—</span>}</td>
     </tr>
   )
 })
@@ -53,7 +52,8 @@ export default function LossMakingTruckPage() {
   const [snap, setSnap] = useState<Snapshot | null>(null)
   const [state, setState] = useState<"loading" | "ok" | "error">("loading")
   const [error, setError] = useState(""); const [reload, setReload] = useState(0)
-  const [notes, setNotes] = useState<Note[]>([]); const [notesErr, setNotesErr] = useState("")
+  // notes are kept with the month they belong to, so another month's (or a failed load's) decisions never show
+  const [nr, setNr] = useState<{ m: string; list: Note[]; err: string }>({ m: "", list: [], err: "" }); const [notesReload, setNotesReload] = useState(0)
   const [filter, setFilter] = useState<Filter>(EMPTY_FILTER)
   const [pickedK, setPickedK] = useState<string | null>(null)
   const [undec, setUndec] = useState(false); const [chronic, setChronic] = useState(false)
@@ -73,10 +73,15 @@ export default function LossMakingTruckPage() {
     if (!snapMonth) return
     let alive = true
     fetch(`/api/loss-truck/notes?month=${snapMonth}`, { cache: "no-store" })
-      .then(async (r) => { const j = await r.json().catch(() => null); if (!r.ok || !j?.success) throw new Error(j?.error || "โหลดมติไม่สำเร็จ"); return j.data as Note[] })
-      .then((d) => { if (alive) { setNotes(d); setNotesErr("") } }).catch((e: Error) => { if (alive) setNotesErr(e.message) })
+      .then(async (r) => { const j = await r.json().catch(() => null); if (!r.ok || !j?.success) throw new Error(j?.error || "โหลดมติไม่สำเร็จ ลองใหม่อีกครั้ง"); return j.data as Note[] })
+      .then((d) => { if (alive) setNr({ m: snapMonth, list: d, err: "" }) }).catch((e: Error) => { if (alive) setNr({ m: snapMonth, list: [], err: e.message }) })
     return () => { alive = false }
-  }, [snapMonth])
+  }, [snapMonth, notesReload])
+  const notesState: "loading" | "error" | "ok" = !snapMonth || nr.m !== snapMonth ? "loading" : nr.err ? "error" : "ok"
+  const notesErr = notesState === "error" ? nr.err : ""
+  const notesList = nr.list; const notesOk = notesState === "ok"
+  const notes = useMemo(() => (notesOk ? notesList : []), [notesOk, notesList])
+  const retryNotes = useCallback(() => { setNr((r) => ({ ...r, m: "" })); setNotesReload((n) => n + 1) }, [])
 
   const trucks = useMemo(() => snap?.trucks ?? [], [snap])
   const K = useMemo(() => kpis(trucks), [trucks])
@@ -87,11 +92,12 @@ export default function LossMakingTruckPage() {
   const nBy = useMemo(() => notesByTruck(notes), [notes])
   const decided = useMemo(() => decidedKeys(notes), [notes])
   const nUndecided = useMemo(() => two.filter((t) => !decided.has(t.k)).length, [two, decided])
-  const nChronic = K.n_chronic
+  // the button counts what the table will show when it is pressed (it switches the scope to ขาดทุนเดือนนี้)
+  const nChronic = useMemo(() => filterTrucks(trucks, { ...filter, scope: "loss" }).filter(isChronic).length, [trucks, filter])
   const rows = useMemo(() => {
     let r = filterTrucks(trucks, undec ? { ...filter, scope: "two" } : filter)
     if (undec) r = r.filter((t) => !decided.has(t.k))
-    if (chronic) r = r.filter((t) => t.ebit < 0 && t.loss_n >= 5)
+    if (chronic) r = r.filter(isChronic)
     return r
   }, [trucks, filter, undec, chronic, decided])
   const fleets = useMemo(() => [...new Set(trucks.map((t) => t.fleet))].sort(), [trucks])
@@ -99,14 +105,15 @@ export default function LossMakingTruckPage() {
 
   const pick = useCallback((k: string, scroll: boolean) => {
     setPickedK(k)
-    if (scroll) setTimeout(() => detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50)
+    // focus the slide too, so ← → work right after clicking a row
+    if (scroll) setTimeout(() => { const el = detailRef.current; el?.scrollIntoView({ behavior: "smooth", block: "start" }); el?.querySelector<HTMLElement>("[role=region]")?.focus({ preventScroll: true }) }, 50)
   }, [])
-  const onCreated = useCallback((n: Note) => setNotes((a) => [...a, n]), [])
-  const onStatus = useCallback((id: string, s: Note["status"]) => setNotes((a) => a.map((n) => (n._id === id ? { ...n, status: s } : n))), [])
-  const onDeleted = useCallback((id: string) => setNotes((a) => a.filter((n) => n._id !== id)), [])
+  const onCreated = useCallback((n: Note) => setNr((r) => ({ ...r, list: [...r.list, n] })), [])
+  const onStatus = useCallback((id: string, s: Note["status"]) => setNr((r) => ({ ...r, list: r.list.map((n) => (n._id === id ? { ...n, status: s } : n)) })), [])
+  const onDeleted = useCallback((id: string) => setNr((r) => ({ ...r, list: r.list.filter((n) => n._id !== id) })), [])
   const setF = (p: Partial<Filter>) => setFilter((f) => ({ ...f, ...p }))
   const goTo = useCallback((id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }), [])
-  const pickDept = (d: string) => { setF({ dept: filter.dept === d ? "" : d, scope: "two" }); setUndec(false); setTimeout(() => goTo("trucks"), 50) }
+  const pickDept = (d: string) => { setF({ dept: filter.dept === d ? "" : d, scope: "two" }); setUndec(false); setChronic(false); setTimeout(() => goTo("trucks"), 50) }
   const showUndecided = () => { setUndec(true); setFilter({ ...EMPTY_FILTER, scope: "two" }); setChronic(false); setTimeout(() => goTo("trucks"), 50) }
   const dirty = JSON.stringify(filter) !== JSON.stringify(EMPTY_FILTER) || undec || chronic
   const clearAll = () => { setFilter(EMPTY_FILTER); setUndec(false); setChronic(false) }
@@ -118,7 +125,8 @@ export default function LossMakingTruckPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-2xl font-bold text-gray-900 dark:text-white">รถขาดทุน (Loss-Making Truck)</h1>
           <label className="flex items-center gap-2 text-[13px]"><span className={clsMuted}>เดือน</span>
-            <select value={snap?.month ?? month ?? ""} onChange={(e) => { setState("loading"); setMonth(e.target.value) }} disabled={!months.length} className={sel}>
+            {/* bound to the month asked for (not the one on screen) and always refetches, so re-picking a month that failed loads again */}
+            <select value={month ?? snap?.month ?? ""} onChange={(e) => { setState("loading"); setMonth(e.target.value); setReload((n) => n + 1) }} disabled={!months.length} className={sel}>
               {months.length === 0 && <option value="">—</option>}{months.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
             </select></label>
         </div>
@@ -150,7 +158,7 @@ export default function LossMakingTruckPage() {
       {state === "ok" && snap && (
         <>
           <div id="overview" className="scroll-mt-14 space-y-4">
-            <Kpis snap={snap} K={K} nUndecided={nUndecided} onMeeting={() => goTo("meeting")} />
+            <Kpis snap={snap} K={K} nUndecided={notesOk ? nUndecided : null} onMeeting={() => goTo("meeting")} />
             <section aria-label="แนวโน้มและแผนกต้นเหตุ" className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
               <TrendCharts snap={snap} />
               <DeptBox snap={snap} two={two} decided={decided} picked={filter.dept} onPick={pickDept} />
@@ -170,15 +178,15 @@ export default function LossMakingTruckPage() {
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <div role="radiogroup" aria-label="ขอบเขต" className="inline-flex gap-0.5 rounded-xl bg-gray-100 p-1 dark:bg-white/5">
-                  {([["two", "ติด 2 เดือน"], ["loss", "ขาดทุนเดือนนี้"], ["all", "ทั้งหมด"], ["undec", `ยังไม่มีมติ ${nUndecided}`]] as [Scope | "undec", string][]).map(([v, l]) => {
+                  {([["two", "ติด 2 เดือน"], ["loss", "ขาดทุนเดือนนี้"], ["all", "ทั้งหมด"], ["undec", `ยังไม่มีมติ ${notesOk ? nUndecided : "…"}`]] as [Scope | "undec", string][]).map(([v, l]) => {
                     const on = v === "undec" ? undec : !undec && filter.scope === v
                     return (
-                      <button key={v} type="button" role="radio" aria-checked={on} onClick={() => (v === "undec" ? (setUndec(true), setF({ scope: "two" })) : (setUndec(false), setF({ scope: v })))}
+                      <button key={v} type="button" role="radio" aria-checked={on} onClick={() => { if (v === "two" || v === "undec") setChronic(false); if (v === "undec") { setUndec(true); setF({ scope: "two" }) } else { setUndec(false); setF({ scope: v }) } }}
                         className={`rounded-lg px-3 py-1 text-[13px] ${on ? "bg-white font-semibold text-emerald-800 ring-1 ring-emerald-200 dark:bg-[#14161f] dark:text-emerald-300 dark:ring-emerald-800/50" : "text-gray-600 dark:text-gray-400"}`}>{l}</button>
                     )
                   })}
                 </div>
-                <button type="button" aria-pressed={chronic} onClick={() => setChronic((c) => !c)} title="ขาดทุนรวม 5 เดือนขึ้นไปจากทุกเดือนที่มีข้อมูล ไม่จำเป็นต้องติดกัน"
+                <button type="button" aria-pressed={chronic} onClick={() => { if (!chronic && (undec || filter.scope === "two")) { setUndec(false); setF({ scope: "loss" }) } setChronic(!chronic) }} title="ขาดทุนเดือนนี้ และขาดทุนรวม 5 เดือนขึ้นไปจากทุกเดือนที่มีข้อมูล ไม่จำเป็นต้องติดกัน"
                   className={`rounded-lg border px-2.5 py-1.5 text-[13px] ${chronic ? "border-emerald-300 bg-emerald-50 font-medium text-emerald-800 dark:border-emerald-700/60 dark:bg-emerald-950/30 dark:text-emerald-300" : "border-gray-200 text-gray-600 dark:border-white/10 dark:text-gray-300"}`}>ขาดทุนต่อเนื่อง {nChronic}</button>
                 <select aria-label="แผนก" value={filter.dept} onChange={(e) => setF({ dept: e.target.value })} className={sel}><option value="">ทุกแผนก</option>{[...new Set(trucks.map((t) => deptKey(t.dept)))].sort().map((d) => <option key={d}>{d}</option>)}</select>
                 <select aria-label="ฟลีท" value={filter.fleet} onChange={(e) => setF({ fleet: e.target.value })} className={sel}><option value="">ทุกฟลีท</option>{fleets.map((d) => <option key={d}>{d}</option>)}</select>
@@ -199,24 +207,24 @@ export default function LossMakingTruckPage() {
                 </button>
               </div>
             </div>
-            {notesErr && <div className="mt-2"><ErrorBox msg={notesErr} /></div>}
+            {notesErr && <div className="mt-2"><ErrorBox msg={`โหลดมติไม่ได้ ช่องมติยังว่างไว้ก่อน · ${notesErr}`} onRetry={retryNotes} /></div>}
             <div className="mt-3 max-h-[440px] overflow-auto rounded-xl border border-gray-100 dark:border-white/6">
-              <table className="w-full min-w-[1080px] border-collapse">
+              <table className="w-full min-w-[900px] border-collapse">
                 <thead className={`sticky top-0 z-10 bg-gray-50 text-[12px] dark:bg-[#14161f] ${clsMuted}`}>
-                  <tr>{([["เบอร์", "l"], ["ฟลีท", "l"], ["แพล้นท์ตอนนี้", "l"], [<>EBIT {snap.month_th}<Tag kind="actual" /></>, "r"], [<>{snap.prev_th}<Tag kind="actual" /></>, "r"], ["ติดกัน (เดือน)", "r"], ["ขาดทุน x/N", "r"], ["สาเหตุ", "l"], [<>ค่าซ่อม<Tag kind="cum" /></>, "r"], ["ATMS ตอนนี้", "l"], [am ? `วิ่ง ${monthLabel(am)}` : "วิ่ง", "r"], ["มติ", "l"]] as [React.ReactNode, string][]).map(([h, a], i) => <th key={i} scope="col" className={`px-2 py-2 font-medium ${a === "r" ? "text-right" : "text-left"}`}>{h}</th>)}</tr>
+                  <tr>{([["เบอร์", "l"], ["ฟลีท", "l"], ["แพล้นท์ตอนนี้", "l"], [<>EBIT {snap.month_th}<Tag kind="actual" /></>, "r"], [<>{snap.prev_th}<Tag kind="actual" /></>, "r"], [<span key="streak" title="ขาดทุนติดกัน (เดือน) · ขาดทุน x จาก N เดือน">ติดกัน · x/N</span>, "r"], ["สาเหตุ", "l"], [<>ค่าซ่อม<Tag kind="cum" /></>, "r2xl"], ["ATMS ตอนนี้", "l"], [am ? `วิ่ง ${monthLabel(am)}` : "วิ่ง", "r"], ["มติ", "l"]] as [React.ReactNode, string][]).map(([h, a], i) => <th key={i} scope="col" className={`px-2 py-2 font-medium ${a === "l" ? "text-left" : "text-right"} ${a === "r2xl" ? "hidden 2xl:table-cell" : ""}`}>{h}</th>)}</tr>
                 </thead>
-                <tbody>{rows.map((t) => <TruckRow key={t.k} t={t} picked={t.k === pickedK} nNotes={nBy.get(t.k)?.length ?? 0} done={decided.has(t.k)} onPick={pick} am={am} />)}</tbody>
+                <tbody>{rows.map((t) => <TruckRow key={t.k} t={t} picked={t.k === pickedK} nNotes={nBy.get(t.k)?.length ?? 0} done={decided.has(t.k)} notesReady={notesOk} onPick={pick} am={am} />)}</tbody>
               </table>
               {rows.length === 0 && <div className="p-4"><EmptyBox>ไม่มีรถตามตัวกรองนี้</EmptyBox></div>}
             </div>
           </section>
 
           <div ref={detailRef} className="scroll-mt-14">
-            {picked ? <Detail snap={snap} truck={picked} list={rows} onNav={(k) => pick(k, false)} notes={nBy.get(picked.k) ?? []} onCreated={onCreated} onStatus={onStatus} onDeleted={onDeleted} />
+            {picked ? <Detail snap={snap} truck={picked} list={rows} onNav={(k) => pick(k, false)} notes={nBy.get(picked.k) ?? []} notesState={notesState} onCreated={onCreated} onStatus={onStatus} onDeleted={onDeleted} />
               : <div className={`${clsPanel} p-4`}><EmptyBox>เลือกรถจากตารางเพื่อดูว่าทำไมขาดทุน และบันทึกมติ</EmptyBox></div>}
           </div>
 
-          <Meeting snap={snap} notes={notes} onStatus={onStatus} onDeleted={onDeleted} onShowUndecided={showUndecided} />
+          <Meeting snap={snap} notes={notes} notesState={notesState} notesErr={notesErr} onRetryNotes={retryNotes} onStatus={onStatus} onDeleted={onDeleted} onShowUndecided={showUndecided} />
         </>
       )}
     </div>

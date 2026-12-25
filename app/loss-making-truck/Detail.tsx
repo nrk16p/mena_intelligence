@@ -9,7 +9,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react"
 import { ChevronLeft, ChevronRight, Info, Lightbulb, Maximize2, Minimize2 } from "lucide-react"
-import { BUCKETS, BUCKET_LABEL, TH_MONTH, atmsCode, atmsMonth, deptKey, fmt, gpmSga, historySummary, type Bucket, repairByType, short, type Note, type Snapshot, type Truck, type TruckDetail } from "@/lib/loss-truck"
+import { BUCKETS, BUCKET_LABEL, TH_MONTH, atmsCode, atmsMonth, deptKey, fmt, gpmSga, historySummary, isChronic, type Bucket, repairByType, short, type Note, type Snapshot, type Truck, type TruckDetail } from "@/lib/loss-truck"
 import { PLANT_ERR, clsMuted, monthLabel, proposalToDraft, topGaps } from "./helpers"
 import { NoteForm, NoteRow, type Draft } from "./NoteForm"
 import { AtmsChip, Chip, Ebit, EmptyBox, ErrorBox, Skeleton, Tag } from "./ui"
@@ -138,7 +138,7 @@ function Finance({ snap, truck }: { snap: Snapshot; truck: Truck }) {
   return (
     <div className="mt-2 rounded-lg bg-gray-50 px-2 py-1.5 dark:bg-white/5" aria-label={`EBIT ${monthLabel(snap.month)} แยกส่วน`}>
       {truck.gpm == null && truck.sga == null ? <p className={`text-[12px] ${clsMuted}`}>ไม่มีตัวเลข GPM / ส่วนกลางของคันนี้</p> : <>
-        {row("ขาดทุนจากการวิ่ง (GPM)", gpm, gpm < 0 ? "bg-rose-500" : "bg-gray-400")}
+        {row(gpm < 0 ? "ขาดทุนจากการวิ่ง (GPM)" : "กำไรจากการวิ่ง (GPM)", gpm, gpm < 0 ? "bg-rose-500" : "bg-gray-400")}
         {row("− ส่วนกลางที่ปันมา (SG&A)", -sga, "bg-gray-400")}
         {row("= EBIT", truck.ebit, truck.ebit < 0 ? "bg-rose-500" : "bg-gray-400", true)}
         {truck.dep != null && <div className={`mt-0.5 flex justify-between text-[12px] ${clsMuted}`}><span>ค่าเสื่อม (ไม่ใช่เงินสด)</span><span className="tabular-nums">{fmt(truck.dep)}</span></div>}
@@ -165,7 +165,7 @@ function Summary({ snap, truck, load, retry }: { snap: Snapshot; truck: Truck; l
       <div className="mt-2 flex flex-wrap gap-1.5">
         <Chip tone="rose">ขาดทุน {truck.loss_n}/{truck.n_m} เดือน</Chip>
         <Chip tone="amber">ติดกัน {truck.streak} เดือน</Chip>
-        {truck.chronic && <span title="ขาดทุนรวม 5 เดือนขึ้นไปจากทุกเดือนที่มีข้อมูล ไม่จำเป็นต้องติดกัน"><Chip tone="rose">ขาดทุนต่อเนื่อง</Chip></span>}
+        {isChronic(truck) && <span title="ขาดทุนเดือนนี้ และขาดทุนรวม 5 เดือนขึ้นไปจากทุกเดือนที่มีข้อมูล ไม่จำเป็นต้องติดกัน"><Chip tone="rose">ขาดทุนต่อเนื่อง</Chip></span>}
         <Chip tone="emerald">{deptKey(truck.dept)}</Chip>
         {truck.cause && <Chip>{truck.cause}</Chip>}
       </div>
@@ -269,9 +269,9 @@ function Latest({ snap, truck, load }: { snap: Snapshot; truck: Truck; load: Loa
   )
 }
 
-export function Detail({ snap, truck, list, onNav, notes, onCreated, onStatus, onDeleted }: {
+export function Detail({ snap, truck, list, onNav, notes, notesState = "ok", onCreated, onStatus, onDeleted }: {
   snap: Snapshot; truck: Truck; list: Truck[]; onNav: (k: string) => void
-  notes: Note[]; onCreated: (n: Note) => void; onStatus: (id: string, s: Note["status"]) => void; onDeleted: (id: string) => void
+  notes: Note[]; notesState?: "loading" | "error" | "ok"; onCreated: (n: Note) => void; onStatus: (id: string, s: Note["status"]) => void; onDeleted: (id: string) => void
 }) {
   const key = `${snap.month}|${truck.k}`
   const [, setVer] = useState(0)
@@ -382,8 +382,8 @@ export function Detail({ snap, truck, list, onNav, notes, onCreated, onStatus, o
           <Zone title="บันทึกมติ" help="พิมพ์เอง หรือเลือกข้อเสนอ">
             <NoteForm key={truck.k} truck={truck} month={snap.month} draft={myDraft} onCreated={onCreated} compact />
           </Zone>
-          <Zone title={`มติของคันนี้ (${notes.length})`} help="เปลี่ยนสถานะหรือลบได้">
-            {notes.length ? <ul className="space-y-2">{notes.map((n) => <NoteRow key={n._id} note={n} onStatus={onStatus} onDeleted={onDeleted} />)}</ul> : <EmptyBox>ยังไม่มีมติ</EmptyBox>}
+          <Zone title={notesState === "ok" ? `มติของคันนี้ (${notes.length})` : "มติของคันนี้"} help="เปลี่ยนสถานะหรือลบได้">
+            {notesState === "loading" ? <Skeleton className="h-12" /> : notesState === "error" ? <ErrorBox msg="โหลดมติไม่ได้ กดลองใหม่ที่ตารางด้านบนก่อนบันทึก จะได้ไม่ซ้ำ" /> : notes.length ? <ul className="space-y-2">{notes.map((n) => <NoteRow key={n._id} note={n} onStatus={onStatus} onDeleted={onDeleted} />)}</ul> : <EmptyBox>ยังไม่มีมติ</EmptyBox>}
           </Zone>
         </div>
       </div>

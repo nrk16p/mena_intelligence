@@ -3,7 +3,7 @@ import { getServerSession } from "next-auth/next"
 import { authOptions } from "@/lib/auth"
 import { getUserPermissions } from "@/lib/permissions"
 import clientPromise from "@/lib/mongo"
-import { COL_MAIN, COL_TRUCK, DB, LT_PERM, type Snapshot, type TruckDetail } from "@/lib/loss-truck"
+import { COL_MAIN, COL_TRUCK, DB, LT_PERM, type Snapshot, type Truck, type TruckDetail } from "@/lib/loss-truck"
 
 /**
  * Local preview without Google sign-in: only when NOT production and LOSS_TRUCK_DEV_NOAUTH=1.
@@ -11,14 +11,20 @@ import { COL_MAIN, COL_TRUCK, DB, LT_PERM, type Snapshot, type TruckDetail } fro
  */
 export const devNoAuth = () => process.env.NODE_ENV !== "production" && process.env.LOSS_TRUCK_DEV_NOAUTH === "1"
 
-/** Signed-in user with the `budget` group (admins have every group), or null. */
-export async function ltUser(): Promise<{ email: string; isAdmin: boolean } | null> {
-  if (devNoAuth()) return { email: "preview@localhost", isAdmin: true }
+export type LtUser = { email: string; isAdmin: boolean }
+/** The signed-in user with the `budget` group (admins have every group), or a Thai error the page can show as is. */
+export async function ltGate(): Promise<{ user: LtUser } | { error: string; status: 401 | 403 }> {
+  if (devNoAuth()) return { user: { email: "preview@localhost", isAdmin: true } }
   const session = await getServerSession(authOptions)
   const email = session?.user?.email
-  if (!email) return null
+  if (!email) return { error: "หมดเวลาเข้าระบบ กรุณาเข้าใหม่", status: 401 }
   const { allowedGroups, isAdmin } = await getUserPermissions(email)
-  return allowedGroups.includes(LT_PERM) ? { email, isAdmin } : null
+  return allowedGroups.includes(LT_PERM) ? { user: { email, isAdmin } } : { error: "ไม่มีสิทธิ์ใช้หน้านี้ (ต้องอยู่กลุ่มงบประมาณ) ติดต่อแอดมิน", status: 403 }
+}
+/** Signed-in user with the `budget` group (admins have every group), or null. */
+export async function ltUser(): Promise<LtUser | null> {
+  const g = await ltGate()
+  return "user" in g ? g.user : null
 }
 
 export const MONTH_RE = /^\d{4}-\d{2}$/
@@ -41,6 +47,15 @@ export async function readSnapshot(month: string | null): Promise<{ snap: Snapsh
   const id = month ?? months[0]
   const snap = id ? await col.findOne({ _id: id }, { maxTimeMS: 15000 }) : null
   return { snap, months }
+}
+
+/** One truck of a month's snapshot (the note route only needs its facts), without loading the whole snapshot. */
+export async function readSnapshotTruck(month: string, k: string): Promise<Truck | null> {
+  const dev = devFile()
+  if (dev) return dev.main._id === month ? dev.main.trucks.find((t) => t.k === k) ?? null : null
+  const col = (await clientPromise).db(DB).collection<Snapshot>(COL_MAIN)
+  const d = await col.findOne({ _id: month }, { projection: { trucks: { $elemMatch: { k } } }, maxTimeMS: 10000 })
+  return d?.trucks?.[0] ?? null
 }
 
 export async function readTruck(month: string, k: string): Promise<TruckDetail | null> {

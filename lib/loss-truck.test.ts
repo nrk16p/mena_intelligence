@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { decidedKeys, expectState, gpmSga, groupSplit, isDecided, isoDatePlus, parseExpect, repairDays, resumeGroup, shortSigned, atmsCode, atmsMonth, truckListRows, deptKey, deptSheets, EMPTY_FILTER, filterTrucks, groupBy, historySummary, kpis, NoteInput, repairByType, reportText, short, sortNotes, type Note, type Truck } from "./loss-truck"
+import { bahtText, bkkTime, isChronic, thDate, decidedKeys, expectState, gpmSga, groupSplit, isDecided, isoDatePlus, parseExpect, repairDays, resumeGroup, shortSigned, atmsCode, atmsMonth, truckListRows, deptKey, deptSheets, EMPTY_FILTER, filterTrucks, groupBy, historySummary, kpis, NoteInput, repairByType, reportText, short, sortNotes, type Note, type Truck } from "./loss-truck"
 
 const T = (o: Partial<Truck>): Truck => ({
   k: "สบ.1", no: "X1", fleet: "Asia", size: "โม่ใหญ่", plant: "บางกรวย", brand: null, age: 10, unit: "คิว",
@@ -60,6 +60,23 @@ describe("loss-truck", () => {
     const txt = reportText("ต.ค. 69", kpis(trucks), ns)
     expect(txt).toContain("ยานยนต์ (2 รายการ)")
     expect(txt).not.toMatch(/[#*|]/)
+  })
+  it("text money, dates and note times read the way office staff write them", () => {
+    expect(bahtText(-1234567)).toBe("−1.23 ล้านบาท")
+    expect(bahtText(-450000)).toBe("−450,000 บาท")
+    expect(thDate("2027-01-07")).toBe("7/1/70")
+    expect(thDate("")).toBe("")
+    expect(bkkTime("2026-12-02T02:30:00.000Z")).toBe("2026-12-02 09:30")
+    expect(bkkTime("2026-12-01T20:00:00.000Z")).toBe("2026-12-02 03:00")
+    expect(bkkTime("bad")).toBe("bad")
+    const txt = reportText("ต.ค. 69", kpis(trucks), [note({ due: "2027-01-07" })])
+    expect(txt).toContain("ภายใน 7/1/70")
+    expect(txt).not.toMatch(/\dM /)
+  })
+  it("chronic = losing now and lost 5+ months", () => {
+    expect(isChronic({ ebit: -1, loss_n: 5 })).toBe(true)
+    expect(isChronic({ ebit: 10, loss_n: 8 })).toBe(false)
+    expect(isChronic({ ebit: -1, loss_n: 4 })).toBe(false)
   })
   it("a department's Excel has its decisions and its loss trucks", () => {
     const [a, b] = deptSheets("ยานยนต์", trucks, [note({})])

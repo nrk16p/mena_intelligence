@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react"
 import { Trash2 } from "lucide-react"
-import { DECISIONS, DEPTS, NOTE_STATUS, deptKey, isoDatePlus, type Note, type Truck } from "@/lib/loss-truck"
+import { DECISIONS, DEPTS, NOTE_STATUS, deptKey, isoDatePlus, thDate, type Note, type Truck } from "@/lib/loss-truck"
 import { createNote, deleteNote, patchNote } from "./NotesApi"
 import { Chip, ErrorBox } from "./ui"
 
@@ -77,7 +77,8 @@ export function NoteRow({ note, onStatus, onDeleted, showTruck }: { note: Note; 
       <div className="flex flex-wrap items-center gap-1.5">
         {showTruck && <b className="tabular-nums">{note.no}</b>}
         <Chip tone="emerald">{note.dept}</Chip><Chip>{note.decision}</Chip>
-        {note.due && <span className="text-[12px] text-gray-500 tabular-nums dark:text-gray-400">ภายใน {note.due}</span>}
+        {note.due && <span className="text-[12px] text-gray-500 tabular-nums dark:text-gray-400">ภายใน {thDate(note.due)}</span>}
+        {note.due && note.status !== "เสร็จ" && note.due < isoDatePlus(new Date(), 0) && <Chip tone="rose">เลยกำหนด</Chip>}
       </div>
       <p className="mt-1 whitespace-pre-wrap">{note.text}</p>
       {note.kpi && <p className="text-[12px] text-gray-500 dark:text-gray-400">วัดผล: {note.kpi}</p>}

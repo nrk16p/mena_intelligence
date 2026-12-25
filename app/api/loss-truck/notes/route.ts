@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { ObjectId } from "mongodb"
 import clientPromise from "@/lib/mongo"
 import { COL_NOTES, DB, deptKey, NoteInput, NotePatch } from "@/lib/loss-truck"
-import { devNoAuth, ltUser, MONTH_RE, readSnapshot } from "@/lib/loss-truck-server"
+import { devNoAuth, ltGate, MONTH_RE, readSnapshotTruck } from "@/lib/loss-truck-server"
 
 export const dynamic = "force-dynamic"
 
@@ -29,26 +29,27 @@ const oid = (s: string | null) => (s && ObjectId.isValid(s) ? new ObjectId(s) : 
 const out = (d: Record<string, unknown>) => ({ ...d, _id: String(d._id) })
 
 export async function GET(req: NextRequest) {
-  if (!(await ltUser())) return bad("Forbidden", 403)
+  const g = await ltGate()
+  if ("error" in g) return bad(g.error, g.status)
   const month = req.nextUrl.searchParams.get("month") ?? ""
   if (!MONTH_RE.test(month)) return bad("month ต้องเป็น YYYY-MM")
   try {
     const rows = await (await col()).find({ month }, { maxTimeMS: 10000 }).sort({ created_at: 1 }).limit(2000).toArray()
     return NextResponse.json({ success: true, data: rows.map(out) })
   } catch (e: unknown) {
-    console.error("loss-truck notes GET:", e); return bad(e instanceof Error ? e.message : "Internal Server Error", 500)
+    console.error("loss-truck notes GET:", e); return bad("โหลดมติไม่สำเร็จ ลองใหม่อีกครั้ง", 500)
   }
 }
 
 export async function POST(req: NextRequest) {
-  const user = await ltUser()
-  if (!user) return bad("Forbidden", 403)
+  const g = await ltGate()
+  if ("error" in g) return bad(g.error, g.status)
+  const { user } = g
   const parsed = NoteInput.safeParse(await req.json().catch(() => null))
   if (!parsed.success) return bad("ข้อมูลโน้ตไม่ครบหรือไม่ถูกต้อง")
   const n = parsed.data
   try {
-    const { snap } = await readSnapshot(n.month)
-    const t = snap?.trucks.find((x) => x.k === n.k)
+    const t = await readSnapshotTruck(n.month, n.k)
     if (!t) return bad("ไม่พบรถคันนี้ในเดือนนี้", 404)
     const now = new Date().toISOString()
     const doc = { ...n, no: t.no, plate: t.k, fleet: t.fleet, ebit: t.ebit, streak: t.streak, cause_dept: deptKey(t.dept), cause: t.cause ?? "",
@@ -56,13 +57,14 @@ export async function POST(req: NextRequest) {
     const r = await (await col()).insertOne(doc)
     return NextResponse.json({ success: true, data: out({ ...doc, _id: r.insertedId }) })
   } catch (e: unknown) {
-    console.error("loss-truck notes POST:", e); return bad(e instanceof Error ? e.message : "Internal Server Error", 500)
+    console.error("loss-truck notes POST:", e); return bad("บันทึกมติไม่สำเร็จ ลองใหม่อีกครั้ง", 500)
   }
 }
 
 export async function PATCH(req: NextRequest) {
-  const user = await ltUser()
-  if (!user) return bad("Forbidden", 403)
+  const g = await ltGate()
+  if ("error" in g) return bad(g.error, g.status)
+  const { user } = g
   const id = oid(req.nextUrl.searchParams.get("id"))
   const p = NotePatch.safeParse(await req.json().catch(() => null))
   if (!id || !p.success) return bad("ต้องมี id และสถานะที่ถูกต้อง")
@@ -70,13 +72,14 @@ export async function PATCH(req: NextRequest) {
     const r = await (await col()).updateOne({ _id: id }, { $set: { status: p.data.status, updated_at: new Date().toISOString(), updated_by: user.email } })
     return r.matchedCount ? NextResponse.json({ success: true }) : bad("ไม่พบโน้ตนี้", 404)
   } catch (e: unknown) {
-    console.error("loss-truck notes PATCH:", e); return bad(e instanceof Error ? e.message : "Internal Server Error", 500)
+    console.error("loss-truck notes PATCH:", e); return bad("เปลี่ยนสถานะไม่สำเร็จ ลองใหม่อีกครั้ง", 500)
   }
 }
 
 export async function DELETE(req: NextRequest) {
-  const user = await ltUser()
-  if (!user) return bad("Forbidden", 403)
+  const g = await ltGate()
+  if ("error" in g) return bad(g.error, g.status)
+  const { user } = g
   const id = oid(req.nextUrl.searchParams.get("id"))
   if (!id) return bad("ต้องมี id")
   try {
@@ -86,6 +89,6 @@ export async function DELETE(req: NextRequest) {
     await c.deleteOne({ _id: id })
     return NextResponse.json({ success: true })
   } catch (e: unknown) {
-    console.error("loss-truck notes DELETE:", e); return bad(e instanceof Error ? e.message : "Internal Server Error", 500)
+    console.error("loss-truck notes DELETE:", e); return bad("ลบมติไม่สำเร็จ ลองใหม่อีกครั้ง", 500)
   }
 }

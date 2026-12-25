@@ -117,12 +117,15 @@ export function groupBy(trucks: Truck[], key: (t: Truck) => string): Group[] {
   return [...m.values()].sort((a, b) => a.ebit - b.ebit)
 }
 
+/** ขาดทุนต่อเนื่อง: losing this month and lost in 5+ of the months with data (not necessarily in a row). Table filter and chip use this. */
+export const isChronic = (t: Pick<Truck, "ebit" | "loss_n">) => t.ebit < 0 && t.loss_n >= 5
+
 export function kpis(trucks: Truck[]) {
   const loss = trucks.filter((t) => t.ebit < 0); const two = trucks.filter((t) => t.streak >= 2)
   const sum = (a: Truck[], f: (t: Truck) => number) => a.reduce((s, t) => s + f(t), 0)
   return {
     n: trucks.length, n_loss: loss.length, ebit_loss: sum(loss, (t) => t.ebit), n_two: two.length, ebit_two: sum(two, (t) => t.ebit),
-    ebit_two2: sum(two, (t) => t.ebit + (t.prev_ebit ?? 0)), n_chronic: loss.filter((t) => t.loss_n >= 5).length, ebit_all: sum(trucks, (t) => t.ebit),
+    ebit_two2: sum(two, (t) => t.ebit + (t.prev_ebit ?? 0)), n_chronic: trucks.filter(isChronic).length, ebit_all: sum(trucks, (t) => t.ebit),
   }
 }
 
@@ -193,14 +196,30 @@ export function sortNotes(notes: Note[]): Note[] {
   return [...notes].sort((a, b) => rank(a.dept) - rank(b.dept) || a.created_at.localeCompare(b.created_at))
 }
 
+/** Money for text people read: "−1.23 ล้านบาท" from 1 million up, else "−450,000 บาท". */
+export function bahtText(n: number): string {
+  return Math.abs(n) >= 1e6 ? `${n < 0 ? "−" : ""}${(Math.abs(n) / 1e6).toFixed(2)} ล้านบาท` : `${fmt(n)} บาท`
+}
+/** "2027-01-07" → "7/1/70" (day/month/Buddhist year, 2 digits); anything else is returned as is. */
+export function thDate(iso: string): string {
+  const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  return m ? `${Number(m[3])}/${Number(m[2])}/${String(Number(m[1]) + 543).slice(2)}` : iso
+}
+/** ISO time (UTC, as notes are saved) → "2026-12-02 09:30" in Bangkok time. A string without a zone is read as UTC. */
+export function bkkTime(iso: string): string {
+  const d = new Date(/(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(iso) ? iso : `${iso}Z`)
+  if (Number.isNaN(d.getTime())) return iso
+  return new Date(d.getTime() + 7 * 3600e3).toISOString().slice(0, 16).replace("T", " ")
+}
+
 /** Plain text summary to paste into LINE or email (no markdown). */
 export function reportText(monthTh: string, k: ReturnType<typeof kpis>, notes: Note[]): string {
   const ns = sortNotes(notes); const lines = [`สรุปประชุมรถขาดทุน ${monthTh}`]
-  lines.push(`รถบริษัทขาดทุน ${k.n_loss} จาก ${k.n} คัน ขาดทุนติดกัน 2 เดือน ${k.n_two} คัน EBIT เดือนนี้ของกลุ่มนี้ ${short(k.ebit_two)} บาท`)
+  lines.push(`รถบริษัทขาดทุน ${k.n_loss} จาก ${k.n} คัน ขาดทุนติดกัน 2 เดือน ${k.n_two} คัน EBIT เดือนนี้ของกลุ่มนี้ ${bahtText(k.ebit_two)}`)
   lines.push(`ที่ประชุมลงมติ ${ns.length} รายการ รวม ${new Set(ns.map((n) => n.k)).size} คัน`)
   for (const d of [...new Set(ns.map((n) => n.dept))]) {
     const v = ns.filter((n) => n.dept === d); lines.push("", `${d} (${v.length} รายการ)`)
-    for (const n of v) lines.push(`- ${n.no} ${n.plate}: ${n.decision} ${n.text}${n.kpi ? ` วัดผล ${n.kpi}` : ""}${n.due ? ` ภายใน ${n.due}` : ""}`)
+    for (const n of v) lines.push(`- ${n.no} ${n.plate}: ${n.decision} ${n.text}${n.kpi ? ` วัดผล ${n.kpi}` : ""}${n.due ? ` ภายใน ${thDate(n.due)}` : ""}`)
   }
   if (!ns.length) lines.push("ยังไม่มีมติ")
   return lines.join("\n")
@@ -210,7 +229,7 @@ export function reportText(monthTh: string, k: ReturnType<typeof kpis>, notes: N
 export function deptSheets(dept: string, trucks: Truck[], notes: Note[]): { name: string; rows: (string | number | null)[][] }[] {
   const ns = sortNotes(notes).filter((n) => n.dept === dept)
   const noteRows: (string | number | null)[][] = [["เบอร์", "ทะเบียน", "ฟลีท", "EBIT เดือนล่าสุด", "ขาดทุนติดกัน (เดือน)", "ต้นเหตุ (แผนก)", "สาเหตุหลัก", "มติ", "รายละเอียด", "ตัววัดผล / เป้า", "กำหนดเสร็จ", "สถานะ", "ที่มา", "ผู้บันทึก", "บันทึกเมื่อ", "ผลติดตาม (แผนกกรอก)"]]
-  for (const n of ns) noteRows.push([n.no, n.plate, n.fleet, n.ebit, n.streak, n.cause_dept, n.cause, n.decision, n.text, n.kpi, n.due, n.status, n.src, n.created_by, n.created_at.slice(0, 16).replace("T", " "), ""])
+  for (const n of ns) noteRows.push([n.no, n.plate, n.fleet, n.ebit, n.streak, n.cause_dept, n.cause, n.decision, n.text, n.kpi, n.due, n.status, n.src, n.created_by, bkkTime(n.created_at), ""])
   const keys = new Set(ns.map((n) => n.k))
   const ts = trucks.filter((t) => t.ebit < 0 && (deptKey(t.dept) === dept || keys.has(t.k))).sort((a, b) => a.ebit - b.ebit)
   const tRows: (string | number | null)[][] = [["เบอร์", "ทะเบียน", "ฟลีท", "แพล้นท์ GPM", "อายุ (ปี)", "EBIT เดือนล่าสุด", "EBIT เดือนก่อน", "ขาดทุนติดกัน", "ขาดทุน x/N", "EBIT สะสม", "แผนกต้นเหตุ", "สาเหตุหลัก", "ทำไม (เทียบคันปกติ)", "สถานะ ATMS", "แพล้นท์ ATMS", "คนขับ", "อู่", "คาดเสร็จ", "ค่าซ่อมรวม 3 ปี", "จ่ายมากสุด 3 อันดับ", "มติที่ประชุม"]]

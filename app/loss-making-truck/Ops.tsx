@@ -125,7 +125,8 @@ export function Ops({ snap, trucks, am, onPick }: { snap: Snapshot; trucks: Truc
   return (
     <section id="ops" aria-label="ฝั่งปฏิบัติการ" className="scroll-mt-14">
       <h2 className="mb-2 text-[16px] font-semibold">ฝั่งปฏิบัติการ</h2>
-      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
+      {/* side by side only when the ยานยนต์ table fits without sideways scroll; on 1366–1536 laptops the cards stack */}
+      <div className="grid grid-cols-1 items-start gap-4 min-[1600px]:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
         {am && am > snap.month ? <BackStuck snap={snap} trucks={trucks} am={am} onPick={onPick} />
           : <div className={`${clsPanel} p-4`}><EmptyBox>ยังไม่มีสถานะ ATMS เดือนหลัง GPM</EmptyBox></div>}
         <Yanyon snap={snap} trucks={trucks} am={am} onPick={onPick} />
