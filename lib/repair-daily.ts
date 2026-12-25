@@ -65,6 +65,31 @@ export function toThaiDate(dateStr: string): string {
   return `${parseInt(d)}/${parseInt(m)}/${parseInt(y) + 543}`
 }
 
+/** "2026-06-05" → "5/6" (chart axis label) */
+export function toThaiDayMonth(dateStr: string): string {
+  const [, m, d] = dateStr.split("-")
+  return `${parseInt(d)}/${parseInt(m)}`
+}
+
+const THAI_MONTHS_SHORT = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."]
+
+/** (2026, 12) → "ธ.ค. 2569" */
+export function toThaiMonthLabel(year: number, month: number): string {
+  return `${THAI_MONTHS_SHORT[month - 1]} ${year + 543}`
+}
+
+/** whole, non-negative car count from an input value */
+export function toCount(v: unknown): number {
+  const n = Math.floor(Number(v))
+  return Number.isFinite(n) && n > 0 ? n : 0
+}
+
+// missing field → "0" (old or partial records), anything else as saved
+function num(v: unknown): string {
+  if (v == null || v === "" || (typeof v === "number" && !Number.isFinite(v))) return "0"
+  return String(v)
+}
+
 export function todayISO(): string {
   return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Bangkok" })
 }
@@ -74,50 +99,106 @@ export function renderTemplate(template: string, vars: Record<string, string>): 
 }
 
 export function vsToTemplateVars(r: VSRecord): Record<string, string> {
-  const change = r.backlog_change
+  const change = Number.isFinite(Number(r.backlog_change)) ? Number(r.backlog_change) : 0
+  const out = r.garage_out_status ?? ({} as Partial<GarageOutStatus>)
   return {
     date_thai: toThaiDate(r.date),
-    opening_backlog: String(r.opening_backlog),
-    new_repairs: String(r.new_repairs),
-    completed_today: String(r.completed_today),
-    closing_backlog: String(r.closing_backlog),
+    opening_backlog: num(r.opening_backlog),
+    new_repairs: num(r.new_repairs),
+    completed_today: num(r.completed_today),
+    closing_backlog: num(r.closing_backlog),
     backlog_change: change >= 0 ? `+${change}` : String(change),
     backlog_change_abs: String(Math.abs(change)),
-    completed_in: String(r.completed_in),
-    completed_out: String(r.completed_out),
-    garage_in_count: String(r.garage_in_count),
-    garage_out_count: String(r.garage_out_count),
-    waiting_assessment: String(r.garage_out_status.waiting_assessment),
-    waiting_approval: String(r.garage_out_status.waiting_approval),
-    waiting_parts: String(r.garage_out_status.waiting_parts),
-    in_progress: String(r.garage_out_status.in_progress),
-    out_completed: String(r.garage_out_status.completed),
-    vs_followup_count: String(r.vs_followup_count),
-    notes: r.notes,
+    backlog_change_word: change > 0 ? "เพิ่ม" : change < 0 ? "ลด" : "คงที่",
+    completed_in: num(r.completed_in),
+    completed_out: num(r.completed_out),
+    garage_in_count: num(r.garage_in_count),
+    garage_out_count: num(r.garage_out_count),
+    waiting_assessment: num(out.waiting_assessment),
+    waiting_approval: num(out.waiting_approval),
+    waiting_parts: num(out.waiting_parts),
+    in_progress: num(out.in_progress),
+    out_completed: num(out.completed),
+    vs_followup_count: num(r.vs_followup_count),
+    notes: r.notes ?? "",
   }
 }
 
 export function garageToTemplateVars(r: GarageRecord): Record<string, string> {
-  const change = r.backlog_change
+  const change = Number.isFinite(Number(r.backlog_change)) ? Number(r.backlog_change) : 0
+  const st = r.status ?? ({} as Partial<GarageStatus>)
+  const nd = r.next_day ?? ({} as Partial<NextDayPlan>)
   return {
     date_thai: toThaiDate(r.date),
-    opening_backlog: String(r.opening_backlog),
-    received_today: String(r.received_today),
-    completed_today: String(r.completed_today),
-    closing_backlog: String(r.closing_backlog),
+    opening_backlog: num(r.opening_backlog),
+    received_today: num(r.received_today),
+    completed_today: num(r.completed_today),
+    closing_backlog: num(r.closing_backlog),
     backlog_change: change >= 0 ? `+${change}` : String(change),
-    waiting_queue: String(r.status.waiting_queue),
-    in_repair: String(r.status.in_repair),
-    waiting_parts: String(r.status.waiting_parts),
-    waiting_qc: String(r.status.waiting_qc),
-    on_hold: String(r.status.on_hold),
-    overdue_count: String(r.overdue_count),
-    target_complete: String(r.next_day.target_complete),
-    urgent_close: String(r.next_day.urgent_close),
-    urgent_parts: String(r.next_day.urgent_parts),
-    team_reallocation: String(r.next_day.team_reallocation),
-    support_needed: r.next_day.support_needed || "………………………………………",
+    waiting_queue: num(st.waiting_queue),
+    in_repair: num(st.in_repair),
+    waiting_parts: num(st.waiting_parts),
+    waiting_qc: num(st.waiting_qc),
+    on_hold: num(st.on_hold),
+    overdue_count: num(r.overdue_count),
+    target_complete: num(nd.target_complete),
+    urgent_close: num(nd.urgent_close),
+    urgent_parts: num(nd.urgent_parts),
+    team_reallocation: num(nd.team_reallocation),
+    support_needed: nd.support_needed || "………………………………………",
   }
+}
+
+/** Variable names each template can use (shown on the settings page). */
+export const VS_TEMPLATE_VARS: { key: string; label: string }[] = [
+  { key: "date_thai", label: "วันที่" },
+  { key: "opening_backlog", label: "คงค้างต้นวัน" },
+  { key: "new_repairs", label: "รับแจ้งใหม่" },
+  { key: "completed_today", label: "ซ่อมเสร็จ" },
+  { key: "closing_backlog", label: "คงค้างสิ้นวัน" },
+  { key: "backlog_change", label: "เพิ่ม/ลด (+/-)" },
+  { key: "backlog_change_word", label: "คำว่า เพิ่ม/ลด/คงที่" },
+  { key: "backlog_change_abs", label: "จำนวนที่เพิ่ม/ลด" },
+  { key: "completed_in", label: "อู่ในเสร็จ" },
+  { key: "completed_out", label: "อู่นอกเสร็จ" },
+  { key: "garage_in_count", label: "คงค้างอู่ใน" },
+  { key: "garage_out_count", label: "คงค้างอู่นอก" },
+  { key: "waiting_assessment", label: "รอประเมิน" },
+  { key: "waiting_approval", label: "รออนุมัติซ่อม" },
+  { key: "waiting_parts", label: "รออะไหล่" },
+  { key: "in_progress", label: "อยู่ระหว่างซ่อม" },
+  { key: "out_completed", label: "สถานะอู่นอก: เสร็จ" },
+  { key: "vs_followup_count", label: "ต้องเร่งติดตาม" },
+  { key: "notes", label: "หมายเหตุ" },
+]
+
+export const GARAGE_TEMPLATE_VARS: { key: string; label: string }[] = [
+  { key: "date_thai", label: "วันที่" },
+  { key: "opening_backlog", label: "คงค้างต้นวัน" },
+  { key: "received_today", label: "รับเข้าวันนี้" },
+  { key: "completed_today", label: "ซ่อมเสร็จ" },
+  { key: "closing_backlog", label: "คงค้างสิ้นวัน" },
+  { key: "backlog_change", label: "เพิ่ม/ลด (+/-)" },
+  { key: "waiting_queue", label: "รอขึ้นซ่อม" },
+  { key: "in_repair", label: "กำลังซ่อม" },
+  { key: "waiting_parts", label: "รออะไหล่" },
+  { key: "waiting_qc", label: "รอ QC / ส่งมอบ" },
+  { key: "on_hold", label: "ชะลอซ่อม" },
+  { key: "overdue_count", label: "เกินกำหนด" },
+  { key: "target_complete", label: "เป้าซ่อมเสร็จ" },
+  { key: "urgent_close", label: "ต้องเร่งปิด" },
+  { key: "urgent_parts", label: "ต้องเร่งอะไหล่" },
+  { key: "team_reallocation", label: "ต้องโยกทีม" },
+  { key: "support_needed", label: "ขอ Support" },
+]
+
+/**
+ * The first default VS template always said "Backlog ลด" even when the backlog
+ * went up. Templates saved from that default keep the old line, so swap it for
+ * the word variable when the template is loaded.
+ */
+export function upgradeVsTemplate(template: string): string {
+  return template.replace("Backlog ลด : {{backlog_change_abs}}", "Backlog {{backlog_change_word}} : {{backlog_change_abs}}")
 }
 
 export const DEFAULT_VS_TEMPLATE = `📌 รายงานสรุปการแจ้งซ่อมทั้งหมด โดย VS
@@ -130,7 +211,7 @@ export const DEFAULT_VS_TEMPLATE = `📌 รายงานสรุปการ
 ✅ ซ่อมเสร็จส่งมอบวันนี้ : {{completed_today}} คัน
 📌 คงค้างสิ้นวันรวม: {{closing_backlog}} คัน
 
-📊 Backlog ลด : {{backlog_change_abs}} คัน
+📊 Backlog {{backlog_change_word}} : {{backlog_change_abs}} คัน
 สาเหตุภาพรวม : อู่ในเสร็จ {{completed_in}} คัน อู่นอกเสร็จ {{completed_out}} คัน
 
 🔧 แยกคงค้างสิ้นวัน
